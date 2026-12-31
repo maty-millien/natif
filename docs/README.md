@@ -430,4 +430,4 @@ Your server must allow requests from the site's domain (CORS).
 | `crates/kit-cli` | The `kit` command and the project templates |
 | `examples` | A blank app and a complete one |
 
-Before sending a change, run `scripts/ci.sh`. It needs `cargo-llvm-cov`.
+Before sending a change, run `scripts/check.sh`. It needs `cargo-llvm-cov`.

@@ -1,2 +1,2 @@
-- After completing your task, always run `scripts/ci.sh`.
+- After completing your task, always run `scripts/check.sh`.
 - Don't write comments in code unless asked.
