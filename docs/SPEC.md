@@ -1,4 +1,4 @@
-# Natif specification
+# natif specification
 
 Version 7, December 30, 2026.
 

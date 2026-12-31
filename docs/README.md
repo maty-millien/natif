@@ -1,8 +1,15 @@
-# Natif
+<img src="assets/cover.webp" alt="natif: iOS, Android and web apps, shown on phones and in a browser" width="100%">
 
-Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system.
+# natif
 
-The reasons behind the design, and what is planned later, are in [SPEC.md](SPEC.md).
+**Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system.**
+
+- **One code**: the same Rust app runs on the three systems.
+- **Real components**: each system shows its own buttons, fields and switches.
+- **Everything included**: pages, data, animations, saved values, camera and location.
+- **Quick tests**: the app's tests run without a phone.
+
+[Start](#start) | [Write an app](#write-an-app) | [Publish an app](#publish-an-app) | [Current limits](#current-limits) | [Repository](#repository) | [Design notes](SPEC.md)
 
 ## Start
 
@@ -26,7 +33,8 @@ Run these commands in the folder of the app. After a code change, run the comman
 
 A complete app is in `examples/recipes`.
 
-## What you need
+<details>
+<summary><b>What you need</b></summary>
 
 These commands are only tested on a Mac with an Apple chip. If a tool is missing, the command says which one and how to install it.
 
@@ -42,6 +50,8 @@ These commands are only tested on a Mac with an Apple chip. If a tool is missing
 | `DEVICE` | iPhone simulator to start, `iPhone 17` by default |
 | `PORT` | Port of the local web server, 8000 by default |
 | `JAVA_HOME`, `ANDROID_HOME` | Set them if Homebrew did not install these tools |
+
+</details>
 
 ## Write an app
 
@@ -70,7 +80,8 @@ fn counts_taps() {
 
 A screen function runs once. After that, only what reads a changed value is updated. Write `move ||` in front of anything that must follow a value.
 
-### Values
+<details>
+<summary><b>Values</b></summary>
 
 | Function | Meaning |
 |---|---|
@@ -82,7 +93,10 @@ A screen function runs once. After that, only what reads a changed value is upda
 - The same key always gives the same value.
 - If an update of the app can no longer read a saved value, the default is used. The old text is kept under `<key>-unreadable`.
 
-### Views
+</details>
+
+<details>
+<summary><b>Views</b></summary>
 
 | View | Settings |
 |---|---|
@@ -106,7 +120,10 @@ A screen function runs once. After that, only what reads a changed value is upda
 - Content can be a view, a tuple of up to 12 views, a `Vec`, an `Option`, or a `move ||` that returns one of them. If the branches return different views, end each one with `.any()`.
 - `alert(title, message)` and `confirm(title, message, button, Role::Danger, action)` show a message.
 
-### Style
+</details>
+
+<details>
+<summary><b>Style</b></summary>
 
 One step is 4 points, so `.p(4)` gives 16 points of space.
 
@@ -133,7 +150,10 @@ col((text("Pasta").semibold(), text("15 min").small().color(Muted)))
 - `Accent.alpha(20)` makes a color transparent, in percent. 0 is invisible and 100 is opaque.
 - To change the main color, add `.theme(Theme::accent(color))` to what `app()` returns.
 
-### Animations
+</details>
+
+<details>
+<summary><b>Animations</b></summary>
 
 ```rust
 icon(Icon::Heart)
@@ -144,7 +164,10 @@ icon(Icon::Heart)
 
 With `animate`, a change of style is animated, here in 250 milliseconds. `enter` is the look a view starts from when it appears. If the user asked the system for less motion, only the opacity is animated.
 
-### Fonts and icons
+</details>
+
+<details>
+<summary><b>Fonts and icons</b></summary>
 
 Put the files next to the app's `Cargo.toml`. There is nothing to declare.
 
@@ -153,7 +176,10 @@ Put the files next to the app's `Cargo.toml`. There is nothing to declare.
 | `assets/fonts/*.ttf` or `.otf`, one per weight | `.family("Young Serif")` on a view, or `Theme::accent(color).family("Young Serif")` for the whole app. The name is the family name written in the font file |
 | `assets/icons/*.svg`, square, with one color | `Icon::Custom("filter")` shows `assets/icons/filter.svg`. Texts must be turned into shapes |
 
-### Pages
+</details>
+
+<details>
+<summary><b>Pages</b></summary>
 
 ```rust
 #[page("/recipes/{id}")]
@@ -173,7 +199,10 @@ fn app() -> impl View {
 - `.opens(detail(3))` opens a page on tap. `go(detail(3))`, `back()` and `open("/recipes/3")` do it from code.
 - `panel(|| screen("Filters").content(...))` opens a panel above the page, and `close_panel()` closes it. Create the values to keep in the page, because those created in the panel are lost when it closes.
 
-### Data
+</details>
+
+<details>
+<summary><b>Data</b></summary>
 
 ```rust
 fn recipe(id: u64) -> Call<Recipe> {
@@ -197,7 +226,10 @@ fn recipe(id: u64) -> Call<Recipe> {
 - On logout, call `delete_offline_copies()`. Up to 100 copies are kept.
 - While a send is running, `.sending()` is true and a second `start` does nothing. If the page is closed, `then` and `failed` do not run, but `refreshes` does.
 
-### Native components
+</details>
+
+<details>
+<summary><b>Native components</b></summary>
 
 When natif has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in `src/native`.
 
@@ -309,7 +341,10 @@ packages = ["leaflet@1.9.4"]
 | **Android** | Libraries from Google's repository and Maven Central |
 | **Web** | npm packages. Node must be installed. The files in `src/native/web/` can then import each other, CSS and images |
 
-### Camera, location and notifications
+</details>
+
+<details>
+<summary><b>Camera, location and notifications</b></summary>
 
 Declare what the app needs, with the reason shown to users.
 
@@ -330,11 +365,19 @@ location = "Show the shops near you"
 - `image(photo)` shows a photo. It is lost when the app is closed, so send it to your server to keep it, with `post(url).file("photo", photo)`. If the request also has a `.json(...)` body, it becomes the part named `data`.
 - The function does not run if its page was closed in the meantime.
 
-### Tests
+</details>
+
+<details>
+<summary><b>Tests</b></summary>
 
 `natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo or a position. See `examples/recipes/src/tests.rs`.
 
+</details>
+
 ## Publish an app
+
+<details>
+<summary><b>Settings and build</b></summary>
 
 The settings are in the app's `Cargo.toml`. The version comes from `version` under `[package]`.
 
@@ -364,7 +407,10 @@ The `name` under `[lib]` must be different from the name of the package. If seve
 
 Run `cargo run build` with the system, for example `cargo run build web`. If something is missing, it lists it and stops. Nothing is ever sent to a store. With `--unsigned`, `cargo run build` skips signing, to test the build without a certificate.
 
-### iPhone
+</details>
+
+<details>
+<summary><b>iPhone</b></summary>
 
 1. In the Apple developer site, create the app identifier, an **Apple Distribution** certificate and an **App Store** profile. Turn on Associated Domains if you use `domains`.
 2. Install the certificate in the Keychain of the Mac.
@@ -375,7 +421,10 @@ Keep the `.dSYM` folder next to it. It makes crash reports readable.
 
 The app declares that it only uses the system's encryption (HTTPS), and that it does not collect data. If your app collects data, such as an email, declare it in App Store Connect.
 
-### Android
+</details>
+
+<details>
+<summary><b>Android</b></summary>
 
 ```sh
 export NATIF_ANDROID_KEYSTORE=/full/path/upload.jks
@@ -386,7 +435,10 @@ cargo run build android
 
 If the key has its own password, also set `NATIF_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
 
-### Web
+</details>
+
+<details>
+<summary><b>Web</b></summary>
 
 Run `cargo run build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
 
@@ -413,6 +465,8 @@ location /.well-known/ {
 
 Your server must allow requests from the site's domain (CORS).
 
+</details>
+
 ## Current limits
 
 - One list per page.
@@ -420,6 +474,9 @@ Your server must allow requests from the site's domain (CORS).
 - The site has no page prepared by a server, so search engines may read it poorly.
 
 ## Repository
+
+<details>
+<summary><b>Folders and how to contribute</b></summary>
 
 | Folder | Role |
 |---|---|
@@ -433,3 +490,5 @@ Your server must allow requests from the site's domain (CORS).
 Before sending a change, run `scripts/check.sh`. It needs `cargo-llvm-cov`.
 
 To release a version, change `version` in the root `Cargo.toml` and push to `main`. GitHub then creates the tag and the release.
+
+</details>
