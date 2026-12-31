@@ -1,8 +1,10 @@
+#![cfg(target_os = "android")]
+
 use jni::objects::{JClass, JString};
 use jni::{EnvUnowned, JavaVM, errors::Error, errors::ThrowRuntimeExAndDefault};
 use jni::{jni_sig, jni_str};
 
-use crate::{Op, View};
+use kit_core::{Op, View};
 
 unsafe extern "C" {
     safe fn kit_main();
@@ -25,7 +27,7 @@ pub fn run<V: View>(app: fn() -> V) {
         })
         .unwrap()
     };
-    crate::start(host, app);
+    kit_core::start(host, app);
 }
 
 #[unsafe(no_mangle)]
@@ -40,7 +42,7 @@ extern "system" fn Java_dev_kit_Kit_start(mut env: EnvUnowned, _: JClass) {
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_kit_Kit_tap(mut env: EnvUnowned, _: JClass, id: i32) {
     env.with_env(|_| {
-        crate::tap(id as usize);
+        kit_core::tap(id as usize);
         Ok::<_, Error>(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
@@ -53,6 +55,6 @@ extern "system" fn Java_dev_kit_Kit_row<'a>(
     id: i32,
     index: i32,
 ) -> JString<'a> {
-    env.with_env(|env| env.new_string(crate::row(id as usize, index as usize)))
+    env.with_env(|env| env.new_string(kit_core::row(id as usize, index as usize)))
         .resolve::<ThrowRuntimeExAndDefault>()
 }

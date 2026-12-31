@@ -1,0 +1,11 @@
+[package]
+name = "recipes"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "app"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+kit.workspace = true

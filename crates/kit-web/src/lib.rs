@@ -1,4 +1,6 @@
-use crate::{Kind, Op, View};
+#![cfg(target_arch = "wasm32")]
+
+use kit_core::{Kind, Op, View};
 use wasm_bindgen::prelude::*;
 use web_sys::{Document, Element, HtmlElement};
 
@@ -6,7 +8,7 @@ const BATCH: u32 = 100;
 
 pub fn run<V: View>(app: fn() -> V) {
     let document = web_sys::window().unwrap().document().unwrap();
-    crate::start(move |op| apply(&document, op), app);
+    kit_core::start(move |op| apply(&document, op), app);
 }
 
 fn apply(document: &Document, op: Op) {
@@ -27,7 +29,7 @@ fn apply(document: &Document, op: Op) {
             let element = append(&document.body().unwrap(), tag);
             element.set_id(&id.to_string());
             if kind == Kind::Button {
-                let click = Closure::<dyn Fn()>::new(move || crate::tap(id)).into_js_value();
+                let click = Closure::<dyn Fn()>::new(move || kit_core::tap(id)).into_js_value();
                 element.set_onclick(Some(click.unchecked_ref()));
             }
         }
@@ -59,7 +61,7 @@ fn apply(document: &Document, op: Op) {
 fn add_rows(list: &Element, id: usize, count: usize, more: u32) {
     let loaded = list.child_element_count() as usize;
     for index in loaded..count.min(loaded + more as usize) {
-        append(list, "li").set_text_content(Some(&crate::row(id, index)));
+        append(list, "li").set_text_content(Some(&kit_core::row(id, index)));
     }
 }
 

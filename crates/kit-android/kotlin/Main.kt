@@ -22,7 +22,7 @@ object Kit {
     val elements = mutableStateListOf<Element>()
 
     init {
-        System.loadLibrary("recettes")
+        System.loadLibrary("app")
         start()
     }
 

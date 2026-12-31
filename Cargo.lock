@@ -136,10 +136,39 @@ dependencies = [
 name = "kit"
 version = "0.1.0"
 dependencies = [
+ "kit-android",
+ "kit-core",
+ "kit-ios",
+ "kit-web",
+]
+
+[[package]]
+name = "kit-android"
+version = "0.1.0"
+dependencies = [
  "jni",
+ "kit-core",
+]
+
+[[package]]
+name = "kit-core"
+version = "0.1.0"
+
+[[package]]
+name = "kit-ios"
+version = "0.1.0"
+dependencies = [
+ "kit-core",
  "objc2",
  "objc2-foundation",
  "objc2-ui-kit",
+]
+
+[[package]]
+name = "kit-web"
+version = "0.1.0"
+dependencies = [
+ "kit-core",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -337,6 +366,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "recipes"
+version = "0.1.0"
+dependencies = [
+ "kit",
 ]
 
 [[package]]

@@ -1,3 +1,5 @@
+#![cfg(target_os = "ios")]
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
@@ -7,7 +9,7 @@ use objc2::{ClassType, MainThreadMarker, MainThreadOnly, Message, define_class, 
 use objc2_foundation::{NSIndexPath, NSInteger, NSString, ns_string};
 use objc2_ui_kit::*;
 
-use crate::{Kind, Op};
+use kit_core::{Kind, Op};
 
 type Host = Box<dyn Fn(Op)>;
 
@@ -16,8 +18,8 @@ thread_local! {
     static COUNTS: RefCell<HashMap<NSInteger, usize>> = RefCell::default();
 }
 
-pub fn run<V: crate::View + 'static>(app: fn() -> V) {
-    START.with(|s| s.set(Box::new(move |host| crate::start(host, app))).ok());
+pub fn run<V: kit_core::View + 'static>(app: fn() -> V) {
+    START.with(|s| s.set(Box::new(move |host| kit_core::start(host, app))).ok());
     Scene::class();
     UIApplication::main(None, None, MainThreadMarker::new().unwrap());
 }
@@ -51,7 +53,7 @@ define_class!(
     impl Scene {
         #[unsafe(method(tap:))]
         fn tap(&self, button: &UIButton) {
-            crate::tap(button.tag() as usize);
+            kit_core::tap(button.tag() as usize);
         }
     }
 
@@ -66,7 +68,7 @@ define_class!(
             let cell =
                 table.dequeueReusableCellWithIdentifier_forIndexPath(ns_string!("row"), path);
             let content = cell.defaultContentConfiguration();
-            let text = crate::row(table.tag() as usize, path.row() as usize);
+            let text = kit_core::row(table.tag() as usize, path.row() as usize);
             content.setText(Some(&NSString::from_str(&text)));
             cell.setContentConfiguration(Some(ProtocolObject::from_ref(&*content)));
             cell

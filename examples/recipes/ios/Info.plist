@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>dev.kit.recettes</string>
+	<string>dev.kit.recipes</string>
 	<key>CFBundleName</key>
-	<string>Recettes</string>
+	<string>Recipes</string>
 	<key>CFBundleExecutable</key>
-	<string>recettes</string>
+	<string>recipes</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>

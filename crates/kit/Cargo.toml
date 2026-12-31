@@ -1,0 +1,16 @@
+[package]
+name = "kit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kit-core.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+kit-ios.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+kit-android.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+kit-web.workspace = true

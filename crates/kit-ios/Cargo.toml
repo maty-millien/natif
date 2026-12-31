@@ -1,0 +1,10 @@
+[package]
+name = "kit-ios"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+kit-core.workspace = true
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-ui-kit = "0.3"

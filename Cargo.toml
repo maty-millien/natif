@@ -1,24 +1,14 @@
-[package]
-name = "kit"
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 
-[[example]]
-name = "recettes"
-
-[[example]]
-name = "recettes_android"
-path = "examples/recettes.rs"
-crate-type = ["cdylib"]
-
-[target.'cfg(target_os = "ios")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = "0.3"
-objc2-ui-kit = "0.3"
-
-[target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22"
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "Node", "Event", "EventTarget"] }
+[workspace.dependencies]
+kit = { path = "crates/kit" }
+kit-android = { path = "crates/kit-android" }
+kit-core = { path = "crates/kit-core" }
+kit-ios = { path = "crates/kit-ios" }
+kit-web = { path = "crates/kit-web" }
