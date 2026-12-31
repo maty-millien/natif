@@ -7,13 +7,15 @@ The reasons behind the design, and what is planned later, are in [DESIGN.md](DES
 ## Start
 
 ```sh
-cargo install --path crates/natif-cli
+cargo install --git https://github.com/maty-millien/natif --tag v0.1.0 natif-cli
 natif new my-notes
 cd my-notes
 natif run web
 ```
 
-The new app can be in any folder. It uses this copy of natif. To use a Git repository instead, add `--git <url>` to `natif new`.
+The new app can be in any folder. It uses the same version of natif as the installed command. The versions are listed on the [releases page](https://github.com/maty-millien/natif/releases).
+
+To work on natif itself, clone the repository and run `cargo install --path crates/natif-cli`. New apps then use that copy. To use the latest code of a Git repository, add `--git <url>` to `natif new`.
 
 | Command | Result |
 |---|---|
@@ -431,3 +433,5 @@ Your server must allow requests from the site's domain (CORS).
 | `examples` | A blank app and a complete one |
 
 Before sending a change, run `scripts/check.sh`. It needs `cargo-llvm-cov`.
+
+To release a version, change `version` in the root `Cargo.toml` and push to `main`. GitHub then creates the tag and the release.

@@ -20,15 +20,24 @@ pub fn create(name: &str, git: Option<&str>) -> Result {
     let natif = match git {
         Some(url) => format!("{{ git = {} }}", quoted(url)),
         None => {
-            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("natif");
-            if !folder.is_dir() {
-                return Err(format!(
-                    "natif is no longer in {}, use --git <url>",
-                    folder.display()
+            let source = env!("CARGO_MANIFEST_DIR");
+            if source.contains("/git/checkouts/") {
+                format!(
+                    "{{ git = {}, tag = {} }}",
+                    quoted(env!("CARGO_PKG_REPOSITORY")),
+                    quoted(concat!("v", env!("CARGO_PKG_VERSION")))
                 )
-                .into());
+            } else {
+                let folder = Path::new(source).with_file_name("natif");
+                if !folder.is_dir() {
+                    return Err(format!(
+                        "natif is no longer in {}, use --git <url>",
+                        folder.display()
+                    )
+                    .into());
+                }
+                format!("{{ path = {} }}", quoted(&folder.to_string_lossy()))
             }
-            format!("{{ path = {} }}", quoted(&folder.to_string_lossy()))
         }
     };
     let folder = Path::new(name);
