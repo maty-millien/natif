@@ -97,8 +97,10 @@ fn unused(app: &App, platform: Platform) -> Option<String> {
         ),
         Platform::Web => ("web", "js", "packages", app.web.packages.is_empty()),
     };
-    let files = app.files(folder, extension).unwrap_or_default();
+    let files = app
+        .files(&format!("src/native/{folder}"), extension)
+        .unwrap_or_default();
     (!empty && files.is_empty()).then(|| {
-        format!("a file in {folder}/*.{extension}: without one, {setting} in [package.metadata.natif.{folder}] is unused")
+        format!("a file in src/native/{folder}/*.{extension}: without one, {setting} in [package.metadata.natif.{folder}] is unused")
     })
 }

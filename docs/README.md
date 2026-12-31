@@ -150,8 +150,8 @@ Put the files next to the app's `Cargo.toml`. There is nothing to declare.
 
 | Files | Use |
 |---|---|
-| `fonts/*.ttf` or `.otf`, one per weight | `.family("Young Serif")` on a view, or `Theme::accent(color).family("Young Serif")` for the whole app. The name is the family name written in the font file |
-| `icons/*.svg`, square, with one color | `Icon::Custom("filter")` shows `icons/filter.svg`. Texts must be turned into shapes |
+| `assets/fonts/*.ttf` or `.otf`, one per weight | `.family("Young Serif")` on a view, or `Theme::accent(color).family("Young Serif")` for the whole app. The name is the family name written in the font file |
+| `assets/icons/*.svg`, square, with one color | `Icon::Custom("filter")` shows `assets/icons/filter.svg`. Texts must be turned into shapes |
 
 ### Pages
 
@@ -199,7 +199,7 @@ fn recipe(id: u64) -> Call<Recipe> {
 
 ### Native components
 
-When natif has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in folders next to the app's `Cargo.toml`.
+When natif has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in `src/native`.
 
 ```rust
 let volume = state("0.5".to_string());
@@ -210,7 +210,7 @@ native("Slider", volume)
     .label("Volume")
 ```
 
-`ios/Slider.swift`
+`src/native/ios/Slider.swift`
 
 ```swift
 import UIKit
@@ -240,7 +240,7 @@ final class NatifSlider: UIView {
 }
 ```
 
-`android/Components.kt`
+`src/native/android/Components.kt`
 
 ```kotlin
 package dev.natif
@@ -256,7 +256,7 @@ val components: Map<String, @Composable (value: String, send: (String) -> Unit, 
 )
 ```
 
-`web/slider.js`
+`src/native/web/slider.js`
 
 ```js
 customElements.define("natif-slider", class extends HTMLElement {
@@ -280,7 +280,7 @@ customElements.define("natif-slider", class extends HTMLElement {
 | Rule | iPhone | Android | Web |
 |---|---|---|---|
 | **Name for `"Slider"`** | `@objc(NatifSlider)` | `"Slider"` in `components` | `<natif-slider>` |
-| **Files** | `ios/*.swift` | `android/*.kt`, with one `components` map | `web/*.js`, which can import each other only with an npm package |
+| **Files** | `src/native/ios/*.swift` | `src/native/android/*.kt`, with one `components` map | `src/native/web/*.js`, which can import each other only with an npm package |
 
 - The value and the events are texts. Use JSON to send several values.
 - The size comes from the style. The default height is 200 points.
@@ -307,7 +307,7 @@ packages = ["leaflet@1.9.4"]
 |---|---|
 | **iPhone** | Swift packages, with an exact version. Their resources are included |
 | **Android** | Libraries from Google's repository and Maven Central |
-| **Web** | npm packages. Node must be installed. The files in `web/` can then import each other, CSS and images |
+| **Web** | npm packages. Node must be installed. The files in `src/native/web/` can then import each other, CSS and images |
 
 ### Camera, location and notifications
 

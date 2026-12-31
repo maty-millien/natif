@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 name = "Recipes"
 id = "dev.natif.recipes"
 scheme = "natifrecipes"
-icon = "icon.png"
+icon = "assets/icon.png"
 
 [package.metadata.natif.permissions]
 camera = "Take a photo of your recipe"

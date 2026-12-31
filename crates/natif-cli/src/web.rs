@@ -104,7 +104,7 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
 }
 
 fn components(app: &App, target_dir: &Path, folder: &Path, release: bool) -> Result<String> {
-    let files = app.files("web", "js")?;
+    let files = app.files("src/native/web", "js")?;
     if files.is_empty() {
         return Ok(String::new());
     }

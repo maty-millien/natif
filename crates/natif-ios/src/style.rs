@@ -51,7 +51,7 @@ fn font(style: Style) -> Retained<UIFont> {
         let family = style.family.or(theme().family).and_then(|family| {
             let name = NSString::from_str(family);
             if UIFont::fontNamesForFamilyName(&name).is_empty() {
-                log(&format!("fonts/ has no family named {family}"));
+                log(&format!("assets/fonts/ has no family named {family}"));
                 return None;
             }
             let traits = NSDictionary::from_slices(
@@ -447,7 +447,7 @@ pub fn symbol(icon: Icon) -> Retained<UIImage> {
             if let Some(image) = UIImage::imageNamed(&NSString::from_str(name)) {
                 return image;
             }
-            log(&format!("icons/ has no {name}.svg"));
+            log(&format!("assets/icons/ has no {name}.svg"));
             "questionmark"
         }
     };

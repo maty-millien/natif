@@ -330,7 +330,9 @@ impl Node {
         let class = NSClassFromString(&NSString::from_str(&format!("Natif{name}")));
         let object = class.map(|class| -> Retained<NSObject> { unsafe { msg_send![class, new] } });
         let Some(view) = object.and_then(|object| object.downcast::<UIView>().ok()) else {
-            return log(&format!("ios/ has no UIView with @objc(Natif{name})"));
+            return log(&format!(
+                "src/native/ios/ has no UIView with @objc(Natif{name})"
+            ));
         };
         let id = self.id;
         let send = RcBlock::new(move |text: NonNull<NSString>| {

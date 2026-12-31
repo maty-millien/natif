@@ -159,7 +159,7 @@ fn project(
         )?;
     }
 
-    let components = app.files("android", "kt")?;
+    let components = app.files("src/native/android", "kt")?;
     if components.is_empty() {
         fs::write(
             project.join("kotlin/app/Components.kt"),

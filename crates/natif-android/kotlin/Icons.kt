@@ -20,7 +20,7 @@ private val built = HashMap<String, ImageVector>()
 fun icon(name: Any): Painter {
     val custom = (name as? JSONObject)?.getString("Custom") ?: return rememberVectorPainter(shape(name as String))
     icons[custom]?.let { return painterResource(it) }
-    LaunchedEffect(custom) { Log.e("natif", "No icon is named $custom in icons/*.svg") }
+    LaunchedEffect(custom) { Log.e("natif", "No icon is named $custom in assets/icons/*.svg") }
     return rememberVectorPainter(shape("Warning"))
 }
 

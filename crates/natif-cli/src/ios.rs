@@ -192,7 +192,7 @@ fn bundle(app: &App, release: bool) -> Result<PathBuf> {
 }
 
 fn compile_swift(app: &App, sdk: &str, folder: &Path) -> Result<Vec<String>> {
-    let files = app.files("ios", "swift")?;
+    let files = app.files("src/native/ios", "swift")?;
     if files.is_empty() {
         return Ok(vec![]);
     }
@@ -244,7 +244,7 @@ fn build_packages(
     let project = components.join(hash(manifest.as_bytes()));
     empty_folder(&project.join("Sources"))?;
     fs::write(project.join("Package.swift"), manifest)?;
-    for file in app.files("ios", "swift")? {
+    for file in app.files("src/native/ios", "swift")? {
         fs::copy(
             &file,
             project.join("Sources").join(file.file_name().unwrap()),

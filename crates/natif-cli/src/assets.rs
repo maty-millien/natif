@@ -22,8 +22,8 @@ pub struct Icon {
 }
 
 pub fn fonts(app: &App) -> Result<Vec<Font>> {
-    let mut files = app.files("fonts", "ttf")?;
-    files.extend(app.files("fonts", "otf")?);
+    let mut files = app.files("assets/fonts", "ttf")?;
+    files.extend(app.files("assets/fonts", "otf")?);
     files.into_iter().map(font).collect()
 }
 
@@ -57,7 +57,7 @@ fn font(file: PathBuf) -> Result<Font> {
 }
 
 pub fn icons(app: &App) -> Result<Vec<Icon>> {
-    let files = app.files("icons", "svg")?;
+    let files = app.files("assets/icons", "svg")?;
     files.into_iter().map(icon).collect()
 }
 

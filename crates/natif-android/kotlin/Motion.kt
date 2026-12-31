@@ -29,7 +29,7 @@ internal fun Motion(node: Node) {
 @Composable
 internal fun family(name: String?): FontFamily? {
     fonts[name ?: return null]?.let { return it }
-    LaunchedEffect(name) { Log.e("natif", "No font family is named $name in fonts/") }
+    LaunchedEffect(name) { Log.e("natif", "No font family is named $name in assets/fonts/") }
     return FontFamily.Default
 }
 

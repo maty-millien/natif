@@ -171,7 +171,7 @@ private fun NativeView(node: Node, modifier: Modifier) {
     val name = node.props["Native"] as String
     val component = components[name]
     if (component == null) {
-        LaunchedEffect(name) { Log.e("natif", "No native component is named $name in android/*.kt") }
+        LaunchedEffect(name) { Log.e("natif", "No native component is named $name in src/native/android/*.kt") }
         Box(modifier)
     } else {
         component(node.props["Value"] as String? ?: "", { Natif.input(node.id, it.encodeToByteArray()) }, modifier)

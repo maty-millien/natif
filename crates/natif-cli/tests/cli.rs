@@ -19,7 +19,13 @@ impl Project {
         if root.exists() {
             fs::remove_dir_all(&root).unwrap();
         }
-        for folder in ["src", "icons", "tools", "java/bin", "sdk/platform-tools"] {
+        for folder in [
+            "src",
+            "assets/icons",
+            "tools",
+            "java/bin",
+            "sdk/platform-tools",
+        ] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
         fs::create_dir_all(root.join("sdk/ndk/29/toolchains")).unwrap();
@@ -158,7 +164,7 @@ fn an_svg_becomes_an_android_drawable() {
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size}"><g transform="scale(2)"><path d="M1 1h4" fill="none" stroke="red"/></g></svg>"#
         );
-        fs::write(project.0.join("icons/line.svg"), svg).unwrap();
+        fs::write(project.0.join("assets/icons/line.svg"), svg).unwrap();
     };
     icon("24 24");
     project.run(&["android"]);
@@ -276,9 +282,9 @@ fingerprints = ["AA:BB"]"#;
     icon.put_pixel(512, 512, Rgba([0; 4]));
     icon.save(project.0.join("i.png")).unwrap();
     for (folder, file) in [
-        ("fonts", "YoungSerif-Regular.ttf"),
-        ("icons", "filter.svg"),
-        ("web", "video.js"),
+        ("assets/fonts", "YoungSerif-Regular.ttf"),
+        ("assets/icons", "filter.svg"),
+        ("src/native/web", "video.js"),
     ] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/recipes")
@@ -322,7 +328,10 @@ ios.packages = [{ url = "https://a.com", version = "1.0.0", products = ["A"] }]"
     ] {
         project.expect_error(&["build", "web"], message);
     }
-    for message in ["com.example.notes is an example", "a file in ios/*.swift"] {
+    for message in [
+        "com.example.notes is an example",
+        "a file in src/native/ios/*.swift",
+    ] {
         project.expect_error(&["build", "ios", "--unsigned"], message);
     }
 }
