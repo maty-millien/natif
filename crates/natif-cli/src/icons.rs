@@ -6,7 +6,6 @@ use image::{DynamicImage, Rgba, RgbaImage, imageops};
 use crate::Result;
 
 const SIZE: u32 = 1024;
-const BLUE: Rgba<u8> = Rgba([0x25, 0x63, 0xEB, 0xFF]);
 const WHITE: Rgba<u8> = Rgba([0xFF; 4]);
 
 pub fn problem(path: &Path) -> Option<String> {
@@ -26,13 +25,10 @@ pub fn problem(path: &Path) -> Option<String> {
         .then(|| "your own icon: icon.png is still the default one".into())
 }
 
-pub fn default() -> RgbaImage {
-    RgbaImage::from_fn(SIZE, SIZE, |x, y| {
-        let distance = (x as f32 - 511.5).hypot(y as f32 - 511.5);
-        let part = (260.0 - distance).clamp(0.0, 1.0);
-        let mix = |blue: u8, white: u8| (blue as f32 + (white as f32 - blue as f32) * part) as u8;
-        Rgba(std::array::from_fn(|i| mix(BLUE[i], WHITE[i])))
-    })
+fn default() -> RgbaImage {
+    image::load_from_memory(include_bytes!("../../../examples/blank/icon.png"))
+        .unwrap()
+        .to_rgba8()
 }
 
 pub fn ios(icon: &Path, catalog: &Path) -> Result {
@@ -125,7 +121,7 @@ mod tests {
         let flat = folder.join("Assets.xcassets/AppIcon.appiconset/icon.png");
         assert!(!image::open(flat).unwrap().color().has_alpha());
         let color = fs::read_to_string(folder.join("res/values/icon.xml")).unwrap();
-        assert!(color.contains("#2563EB"));
+        assert!(color.contains("#124FB8"));
         fs::remove_dir_all(folder).unwrap();
     }
 }

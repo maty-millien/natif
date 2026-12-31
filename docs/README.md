@@ -7,31 +7,28 @@ The reasons behind the design, and what is planned later, are in [SPEC.md](SPEC.
 ## Start
 
 ```sh
-cargo install --git https://github.com/maty-millien/natif --tag v0.1.0 natif-cli
-natif new my-notes
-cd my-notes
-natif run web
+curl -fsSL https://raw.githubusercontent.com/maty-millien/natif/main/scripts/new.sh | sh -s my-app
+cd my-app
+cargo run web
 ```
 
-The new app can be in any folder. It uses the same version of natif as the installed command. The versions are listed on the [releases page](https://github.com/maty-millien/natif/releases).
+The script creates an app in the current folder, with an icon and a test. The app uses the latest version of natif, written in its `Cargo.toml`. The versions are listed on the [releases page](https://github.com/maty-millien/natif/releases).
 
-To work on natif itself, clone the repository and run `cargo install --path crates/natif-cli`. New apps then use that copy. To use the latest code of a Git repository, add `--git <url>` to `natif new`.
+To work on natif itself, clone the repository and run its `scripts/new.sh my-app` from the folder where you want the app. The new app then uses that copy.
 
 | Command | Result |
 |---|---|
-| `natif new <name>` | Creates an app, with an icon and a test |
-| `natif run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000 |
-| `natif check` | Lists what is missing before publishing |
-| `natif build <ios, android or web>` | Builds the files to publish, in `target/dist/` |
+| `cargo run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000 |
+| `cargo run build <ios, android or web>` | Lists what is missing before publishing, or builds the files in `target/dist/` |
 | `cargo test` | Runs the app's tests, without a phone |
 
-Inside an app, `cargo run` does the same as `natif`, for example `cargo run web`. After a code change, run the command again.
+Run these commands in the folder of the app. After a code change, run the command again.
 
 A complete app is in `examples/recipes`.
 
 ## What you need
 
-These commands are only tested on a Mac with an Apple chip. If a tool is missing, `natif` says which one and how to install it.
+These commands are only tested on a Mac with an Apple chip. If a tool is missing, the command says which one and how to install it.
 
 | System | Tools |
 |---|---|
@@ -365,14 +362,14 @@ fingerprints = ["12:34:..."]
 
 The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
 
-Run `natif check`, then `natif build`. Nothing is ever sent to a store. With `--unsigned`, `natif build` skips signing, to test the build without a certificate.
+Run `cargo run build` with the system, for example `cargo run build web`. If something is missing, it lists it and stops. Nothing is ever sent to a store. With `--unsigned`, `cargo run build` skips signing, to test the build without a certificate.
 
 ### iPhone
 
 1. In the Apple developer site, create the app identifier, an **Apple Distribution** certificate and an **App Store** profile. Turn on Associated Domains if you use `domains`.
 2. Install the certificate in the Keychain of the Mac.
 3. Set `NATIF_IOS_PROFILE` to the path of the `.mobileprovision` file. Set `NATIF_IOS_CERTIFICATE` only if the certificate has another name.
-4. Run `natif build ios`, then send the `.ipa` with Apple's Transporter app.
+4. Run `cargo run build ios`, then send the `.ipa` with Apple's Transporter app.
 
 Keep the `.dSYM` folder next to it. It makes crash reports readable.
 
@@ -384,14 +381,14 @@ The app declares that it only uses the system's encryption (HTTPS), and that it 
 export NATIF_ANDROID_KEYSTORE=/full/path/upload.jks
 export NATIF_ANDROID_KEYSTORE_PASSWORD=...
 export NATIF_ANDROID_KEY_ALIAS=upload
-natif build android
+cargo run build android
 ```
 
 If the key has its own password, also set `NATIF_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
 
 ### Web
 
-Run `natif build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
+Run `cargo run build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
 
 | Address | Rule |
 |---|---|
@@ -429,8 +426,9 @@ Your server must allow requests from the site's domain (CORS).
 | `crates/natif` | What apps import |
 | `crates/natif-core`, `crates/natif-macros` | Views, state, data, pages and the commands sent to each system |
 | `crates/natif-ios`, `crates/natif-android`, `crates/natif-web` | Display on each system |
-| `crates/natif-cli` | The `natif` command and the project templates |
+| `crates/natif-cli` | The `cargo run` commands of an app and the project templates |
 | `examples` | A blank app and a complete one |
+| `scripts/new.sh` | Creates an app |
 
 Before sending a change, run `scripts/check.sh`. It needs `cargo-llvm-cov`.
 

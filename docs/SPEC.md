@@ -106,7 +106,7 @@ Each page has an address, on the web as well as on phones. It is used to share a
 - **The dev organizes their files as they like.** Moving or renaming a file does not change the addresses.
 - **Rust checks links before launch.** A forgotten `id` or a page that does not exist prevents the app from being built.
 - **The back button follows the address.** A link to `/recipes/42` leads back to `/recipes`.
-- **`natif publish` connects the site and the app**, so that a link opens the app when it is installed.
+- **`cargo run publish` connects the site and the app**, so that a link opens the app when it is installed.
 
 ### Data
 
@@ -354,17 +354,16 @@ A new building block is accepted if it follows three rules.
 
 | Command | Result |
 |---|---|
-| `natif new recipes` | An app ready to launch |
-| `natif run` | The app opened on iPhone, Android or in the browser, then relaunched on each change |
-| `natif test` | The app's tests |
-| `natif check` | What is missing before publishing, such as an icon or a permission |
-| `natif publish` | The app signed and sent to the stores, and the site put online with its server |
+| `scripts/new.sh recipes` | An app ready to launch |
+| `cargo run <ios, android or web>` | The app opened on iPhone, Android or in the browser, then relaunched on each change |
+| `cargo test` | The app's tests |
+| `cargo run publish` | What is missing, such as an icon or a permission, or the app signed and sent to the stores, and the site put online with its server |
 
 For now, each change rebuilds the app. This is simpler and safer. Seeing changes without relaunching the app may come later.
 
 ## 9. Publishing and fixing an app
 
-We do it like Swift. Each code change goes through the store, and `natif publish` takes care of sending it.
+We do it like Swift. Each code change goes through the store, and `cargo run publish` takes care of sending it.
 
 Texts, images and settings can come from your server. On the web, a fix is visible as soon as the site is updated.
 
@@ -459,7 +458,7 @@ Step 1 is the most important. It shows very early whether the same code really w
 |---|---|
 | Icon set on Android and the web | Step 2 |
 | Exact form of the escape hatch | Step 2 |
-| Site host offered by `natif publish` | Step 4 |
+| Site host offered by `cargo run publish` | Step 4 |
 | Pages prepared only once at publishing, chosen page by page | After version 1 |
 | Rust translated into JavaScript instead of WebAssembly, if a tool becomes solid | After version 1 |
 | Writing the server functions in the same project as the app | After version 1 |

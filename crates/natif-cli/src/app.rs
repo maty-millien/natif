@@ -86,7 +86,7 @@ fn first_build() -> u32 {
 impl App {
     pub fn load() -> Result<Self> {
         let folder = std::env::var("CARGO_MANIFEST_DIR")
-            .map_err(|_| "run this command with cargo run or natif, in the folder of an app")?;
+            .map_err(|_| "run this command with cargo run, in the folder of an app")?;
         let metadata = output(Command::new("cargo").current_dir(&folder).args([
             "metadata",
             "--no-deps",

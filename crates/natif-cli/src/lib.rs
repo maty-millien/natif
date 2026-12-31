@@ -6,7 +6,6 @@ mod assets;
 mod check;
 mod icons;
 mod ios;
-mod new;
 mod server;
 mod template;
 mod web;
@@ -21,12 +20,10 @@ use app::App;
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "Commands:
-  new <name> [--git <url>]              Create an app
-  run <ios|android|web>                 Build and open the app
-  check [ios|android|web]               List what is missing before publishing
-  build <ios|android|web> [--unsigned]  Build the files to publish";
+  cargo run <ios|android|web>                     Build and open the app
+  cargo run build <ios|android|web> [--unsigned]  Build the files to publish";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Platform {
     Ios,
     Android,
@@ -34,8 +31,6 @@ enum Platform {
 }
 
 impl Platform {
-    const ALL: [Self; 3] = [Self::Ios, Self::Android, Self::Web];
-
     fn parse(name: &str) -> Result<Self> {
         match name {
             "ios" => Ok(Self::Ios),
@@ -47,40 +42,19 @@ impl Platform {
 }
 
 pub fn main() {
-    start(false)
-}
-
-pub fn natif() {
-    start(true)
-}
-
-fn start(installed: bool) {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let Err(error) = command(&args, installed) {
+    if let Err(error) = command(&args) {
         eprintln!("{error}");
         exit(1);
     }
 }
 
-fn command(args: &[&str], installed: bool) -> Result {
+fn command(args: &[&str]) -> Result {
     match args {
-        ["new", name] => new::create(name, None),
-        ["new", name, "--git", url] => new::create(name, Some(url)),
-        ["run" | "build" | "check", ..] if installed => {
-            let status = Command::new("cargo")
-                .args(["run", "--quiet", "--"])
-                .args(args)
-                .status()?;
-            exit(status.code().unwrap_or(1))
-        }
-        ["run", platform] | [platform @ ("ios" | "android" | "web")] => {
-            launch(Platform::parse(platform)?)
-        }
+        [platform] => launch(Platform::parse(platform)?),
         ["build", platform] => build(Platform::parse(platform)?, true),
         ["build", platform, "--unsigned"] => build(Platform::parse(platform)?, false),
-        ["check"] => check::report(&App::load()?, &Platform::ALL),
-        ["check", platform] => check::report(&App::load()?, &[Platform::parse(platform)?]),
         _ => Err(USAGE.into()),
     }
 }

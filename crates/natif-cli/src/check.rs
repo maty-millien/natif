@@ -1,28 +1,7 @@
 use std::process::Command;
 
 use crate::app::App;
-use crate::{Platform, Result, android, assets, icons, ios, new, output, web};
-
-pub fn report(app: &App, platforms: &[Platform]) -> Result {
-    let mut ready = true;
-    for &platform in platforms {
-        let problems = publishing(app, platform, true);
-        ready &= problems.is_empty();
-        let state = if problems.is_empty() {
-            "ready"
-        } else {
-            "missing"
-        };
-        println!("{platform:?}: {state}");
-        for problem in problems {
-            println!("- {problem}");
-        }
-    }
-    if !ready {
-        return Err("Not ready to publish".into());
-    }
-    Ok(())
-}
+use crate::{Platform, android, assets, icons, ios, output, web};
 
 pub fn tools(app: &App, platform: Platform, release: bool) -> Vec<String> {
     let mut problems = vec![];
@@ -80,7 +59,7 @@ pub fn publishing(app: &App, platform: Platform, signed: bool) -> Vec<String> {
         }
     }
     problems.extend(unused(app, platform));
-    if platform != Platform::Web && app.id.starts_with(new::EXAMPLE_ID) {
+    if platform != Platform::Web && app.id.starts_with("com.example.") {
         problems.push(format!("your own id: {} is an example", app.id));
     }
     if platform == Platform::Ios && app.version.contains(['-', '+']) {
