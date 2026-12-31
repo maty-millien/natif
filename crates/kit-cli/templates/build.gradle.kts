@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.kit.recipes"
+    namespace = "{{id}}"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         minSdk = 29
@@ -12,8 +12,8 @@ android {
     }
     sourceSets["main"].apply {
         manifest.srcFile("AndroidManifest.xml")
-        kotlin.srcDir("../../../crates/kit-android/kotlin")
-        jniLibs.srcDir("../../../target/android/jni")
+        kotlin.srcDir("kotlin")
+        jniLibs.srcDir("jni")
     }
 }
 

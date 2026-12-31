@@ -9,3 +9,7 @@ crate-type = ["lib", "cdylib"]
 
 [dependencies]
 kit.workspace = true
+
+[package.metadata.kit]
+name = "Recipes"
+id = "dev.kit.recipes"
