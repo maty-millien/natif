@@ -1,97 +1,101 @@
-mod state;
+mod data;
+mod device;
+mod list;
+mod nav;
+mod node;
+mod protocol;
+mod runtime;
+mod style;
+pub mod test;
 mod view;
 
-use std::cell::{Cell, RefCell};
+pub use nav::{open, panel_closed, popped, selected};
+pub use protocol::*;
+pub use view::View;
 
-pub use state::{State, state};
-pub use view::{Content, View, button, list, screen, text};
-
-#[derive(Debug, PartialEq)]
-pub enum Op {
-    Add(usize, Kind),
-    Text(usize, String),
-    Count(usize, usize),
+pub mod api {
+    pub use crate::data::{
+        Call, Error, Load, Query, Retry, Sender, States, before_request, delete,
+        delete_offline_copies, get, post, put, query, saved, secret, send,
+    };
+    pub use crate::device::{Location, Photo, Refusal, ask, choose_photo, location, take_photo};
+    pub use crate::list::list;
+    pub use crate::nav::{
+        Page, Route, Section, alert, back, close_panel, confirm, encode, go, open, panel, section,
+        sections,
+    };
+    pub use crate::protocol::{
+        Align, Direction, Icon, Input, Justify, Permission, Place, Request, Role, Shadow as Size,
+        Shadow::*, Theme,
+    };
+    pub use crate::runtime::{State, state};
+    pub use crate::style::{Color, Style, colors::*, style};
+    pub use crate::view::{
+        AnyView, View, button, col, date, field, grid, icon, image, layers, native, row, screen,
+        select, slider, spinner, text, toggle,
+    };
+    pub use Load::*;
+    pub use inventory::submit;
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Kind {
-    Title,
-    Text,
-    Button,
-    List,
-}
-
-#[derive(Clone, Copy)]
-enum Event {
-    None,
-    Tap(&'static dyn Fn()),
-    Row(&'static dyn Fn(usize) -> String),
-}
-
-thread_local! {
-    static HOST: Cell<&'static dyn Fn(Op)> = const { Cell::new(&|_| {}) };
-    static EVENTS: RefCell<Vec<Event>> = const { RefCell::new(vec![]) };
-}
-
-pub fn start<V: View>(host: impl Fn(Op) + 'static, app: fn() -> V) {
-    HOST.set(leak(host));
-    EVENTS.take();
-    app().build();
-}
-
-pub fn tap(id: usize) {
-    if let Event::Tap(action) = event(id) {
-        action()
-    }
-}
-
-pub fn row(id: usize, index: usize) -> String {
-    match event(id) {
-        Event::Row(row) => row(index),
-        _ => String::new(),
-    }
-}
-
-fn event(id: usize) -> Event {
-    EVENTS.with_borrow(|events| events[id])
-}
-
-fn leak<T>(value: T) -> &'static T {
-    Box::leak(Box::new(value))
-}
-
-fn send(op: Op) {
-    HOST.get()(op)
-}
-
-fn add(kind: Kind, event: Event) -> usize {
-    let id = EVENTS.with_borrow_mut(|e| {
-        e.push(event);
-        e.len() - 1
+pub fn start<V: View>(host: impl Host, app: fn() -> V) {
+    runtime::reset(host);
+    node::reset();
+    style::reset();
+    data::reset();
+    device::reset();
+    runtime::batch(|| {
+        let sections = app().sections();
+        runtime::send(Op::Theme(style::theme()));
+        nav::launch(sections);
     });
-    send(Op::Add(id, kind));
-    id
 }
 
-#[test]
-fn only_readers_update() {
-    let ops: &'static RefCell<Vec<Op>> = leak(RefCell::default());
-    start(
-        |op| ops.borrow_mut().push(op),
-        || {
-            let n = state(1);
-            screen(
-                "T",
-                (
-                    text(move || n.get().to_string()),
-                    button("+", move || n.update(|n| *n += 1)),
-                    list(move || n.get(), |i| i.to_string()),
-                ),
-            )
-        },
-    );
-    ops.take();
-    tap(2);
-    assert_eq!(ops.take(), [Op::Text(1, "2".into()), Op::Count(3, 2)]);
-    assert_eq!(row(3, 7), "7");
+pub fn tap(id: Id) {
+    node::handle(id, |node| node.tap.clone(), |tap| tap());
+}
+
+pub fn submitted(id: Id) {
+    tap(id);
+}
+
+pub fn input(id: Id, text: String) {
+    node::handle(id, |node| node.input.clone(), |change| change(text));
+}
+
+pub fn toggled(id: Id, on: bool) {
+    node::handle(id, |node| node.toggle.clone(), |change| change(on));
+}
+
+pub fn chosen(id: Id, index: usize) {
+    node::handle(id, |node| node.choose.clone(), |choose| choose(index));
+}
+
+pub fn slid(id: Id, value: f64) {
+    node::handle(id, |node| node.slide.clone(), |slide| slide(value));
+}
+
+pub fn replied(id: Id, reply: Result<String, String>) {
+    runtime::batch(|| device::replied(id, reply));
+}
+
+pub fn row(list: Id, index: usize) -> Id {
+    let build = node::read(list, |node| node.row.clone());
+    build.map_or(0, |build| runtime::batch(|| build(index)))
+}
+
+pub fn free_row(row: Id) {
+    node::free(row);
+}
+
+pub fn fetched(id: Id, result: Result<Response, String>) {
+    runtime::batch(|| data::fetched(id, result));
+}
+
+pub fn answered(alert: Id, button: usize) {
+    runtime::batch(|| nav::answered(alert, button));
+}
+
+pub fn resized(width: f32) {
+    style::set_width(width);
 }

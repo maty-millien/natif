@@ -1,0 +1,314 @@
+use serde::{Deserialize, Serialize};
+
+pub type Id = usize;
+
+pub trait Host: 'static {
+    fn apply(&self, ops: Vec<Op>);
+    fn load(&self, store: Store, key: &str) -> Option<String>;
+    fn save(&self, store: Store, key: &str, value: Option<&str>);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Store {
+    Plain,
+    Secret,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Op {
+    Theme(Theme),
+    Create(Id, Kind),
+    Set(Id, Prop),
+    Insert { parent: Id, child: Id, index: usize },
+    Remove(Id),
+    Rows(Id, Vec<u64>),
+    Tabs(Vec<Tab>),
+    Select(usize),
+    Push { screen: Id, path: String },
+    Pop,
+    Panel(Id),
+    ClosePanel,
+    Alert(Alert),
+    Fetch(Id, Request),
+    Ask(Id, Permission),
+    Photo(Id, PhotoSource),
+    Locate(Id),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Permission {
+    Camera,
+    Microphone,
+    Location,
+    Notifications,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum PhotoSource {
+    Camera,
+    Library,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Kind {
+    Screen,
+    Action,
+    Col,
+    Row,
+    Layers,
+    Grid,
+    Text,
+    Button,
+    Field,
+    Toggle,
+    Slider,
+    Select,
+    Date,
+    Native,
+    Image,
+    Icon,
+    Spinner,
+    List,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Prop {
+    Text(String),
+    Value(String),
+    Placeholder(String),
+    Input(Input),
+    On(bool),
+    Enabled(bool),
+    Source(String),
+    Icon(Icon),
+    Label(String),
+    Search(String),
+    Scrolls(bool),
+    Tappable(bool),
+    Options(Vec<String>),
+    Choice(Option<usize>),
+    Native(String),
+    Style(Style),
+    Range { min: f64, max: f64, step: f64 },
+    Number(f64),
+    Enter(Style),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Input {
+    #[default]
+    Text,
+    Multiline,
+    Email,
+    Password,
+    Number,
+    Url,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tab {
+    pub title: String,
+    pub icon: Icon,
+    pub screen: Id,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Alert {
+    pub id: Id,
+    pub title: String,
+    pub message: String,
+    pub buttons: Vec<AlertButton>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AlertButton {
+    pub title: String,
+    pub role: Role,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Role {
+    Normal,
+    Cancel,
+    Danger,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Request {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+    pub files: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Rgb {
+    pub light: u32,
+    pub dark: u32,
+    pub alpha: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Theme {
+    pub accent: Rgb,
+    pub on_accent: Rgb,
+    pub background: Rgb,
+    pub surface: Rgb,
+    pub foreground: Rgb,
+    pub muted: Rgb,
+    pub border: Rgb,
+    pub danger: Rgb,
+    pub family: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Style {
+    pub padding: Edges,
+    pub gap: f32,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub max_width: Option<f32>,
+    pub grow: bool,
+    pub align: Option<Align>,
+    pub justify: Option<Justify>,
+    pub background: Option<Rgb>,
+    pub color: Option<Rgb>,
+    pub radius: f32,
+    pub border: Option<(f32, Rgb)>,
+    pub shadow: Option<Shadow>,
+    pub font: Option<Font>,
+    pub weight: Option<Weight>,
+    pub text_align: Option<Align>,
+    pub max_lines: Option<u32>,
+    pub place: Option<Place>,
+    pub columns: Option<u32>,
+    pub gradient: Option<Gradient>,
+    pub family: Option<&'static str>,
+    pub text_size: Option<f32>,
+    pub opacity: Option<f32>,
+    pub scale: Option<f32>,
+    pub rotate: Option<f32>,
+    pub offset: Option<(f32, f32)>,
+    pub animate: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Gradient {
+    pub from: Rgb,
+    pub to: Rgb,
+    pub direction: Direction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Direction {
+    Down,
+    End,
+    DownEnd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Place {
+    TopStart,
+    Top,
+    TopEnd,
+    Start,
+    Center,
+    End,
+    BottomStart,
+    Bottom,
+    BottomEnd,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Edges {
+    pub top: f32,
+    pub end: f32,
+    pub bottom: f32,
+    pub start: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Justify {
+    Start,
+    Center,
+    End,
+    Between,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Shadow {
+    Sm,
+    Md,
+    Lg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Font {
+    Small,
+    Body,
+    Large,
+    Title,
+    Display,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Weight {
+    Regular,
+    Medium,
+    Semibold,
+    Bold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Icon {
+    Add,
+    Back,
+    Bell,
+    Book,
+    Calendar,
+    Camera,
+    Cart,
+    Check,
+    Close,
+    Delete,
+    Down,
+    Edit,
+    Heart,
+    HeartFilled,
+    Home,
+    Info,
+    List,
+    Lock,
+    Mail,
+    More,
+    Next,
+    Person,
+    Phone,
+    Pin,
+    Refresh,
+    Search,
+    Send,
+    Settings,
+    Share,
+    Star,
+    StarFilled,
+    Up,
+    Warning,
+    Custom(&'static str),
+}

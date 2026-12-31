@@ -2,9 +2,19 @@
 name = "kit-ios"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
 kit-core.workspace = true
 objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-location = "0.3"
 objc2-foundation = "0.3"
+objc2-photos-ui = "0.3"
+objc2-quartz-core = "0.3"
+objc2-security = "0.3"
 objc2-ui-kit = "0.3"
+objc2-user-notifications = "0.3"
+taffy = { version = "0.16", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }

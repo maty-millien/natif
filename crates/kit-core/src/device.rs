@@ -1,0 +1,108 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+
+use crate::runtime::{batch, in_scope, new_id, send};
+use crate::{Id, Op, Permission, PhotoSource};
+
+type Reply = Result<String, String>;
+type Done = Box<dyn FnOnce(Reply)>;
+
+thread_local! {
+    static WAITING: RefCell<HashMap<Id, Done>> = RefCell::default();
+}
+
+pub fn reset() {
+    WAITING.take();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refusal {
+    Denied,
+    Blocked,
+    Undeclared,
+    Cancelled,
+    Unavailable,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Denied => "You refused the permission.",
+            Self::Blocked => "Allow it in the settings of the device.",
+            Self::Undeclared => "This app did not declare the permission.",
+            Self::Cancelled => "Cancelled.",
+            Self::Unavailable => "This is not available right now.",
+        })
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(error: String) -> Self {
+        match error.as_str() {
+            "denied" => Self::Denied,
+            "blocked" => Self::Blocked,
+            "undeclared" => Self::Undeclared,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Photo(String);
+
+impl From<Photo> for String {
+    fn from(photo: Photo) -> Self {
+        photo.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Location {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+fn request(op: impl FnOnce(Id) -> Op, done: impl FnOnce(Result<String, Refusal>) + 'static) {
+    let id = new_id();
+    let done = in_scope(move |reply: Reply| done(reply.map_err(Refusal::from)));
+    WAITING.with_borrow_mut(|waiting| waiting.insert(id, Box::new(done)));
+    batch(|| send(op(id)));
+}
+
+pub fn replied(id: Id, reply: Reply) {
+    if let Some(done) = WAITING.with_borrow_mut(|waiting| waiting.remove(&id)) {
+        done(reply);
+    }
+}
+
+pub fn ask(permission: Permission, done: impl FnOnce(Result<(), Refusal>) + 'static) {
+    request(|id| Op::Ask(id, permission), |reply| done(reply.map(drop)));
+}
+
+pub fn take_photo(done: impl FnOnce(Result<Photo, Refusal>) + 'static) {
+    photo(PhotoSource::Camera, done);
+}
+
+pub fn choose_photo(done: impl FnOnce(Result<Photo, Refusal>) + 'static) {
+    photo(PhotoSource::Library, done);
+}
+
+fn photo(source: PhotoSource, done: impl FnOnce(Result<Photo, Refusal>) + 'static) {
+    request(|id| Op::Photo(id, source), |reply| done(reply.map(Photo)));
+}
+
+pub fn location(done: impl FnOnce(Result<Location, Refusal>) + 'static) {
+    request(Op::Locate, |reply| {
+        done(reply.and_then(|text| parse(&text).ok_or(Refusal::Unavailable)))
+    });
+}
+
+fn parse(text: &str) -> Option<Location> {
+    let (latitude, longitude) = text.split_once(',')?;
+    Some(Location {
+        latitude: latitude.parse().ok()?,
+        longitude: longitude.parse().ok()?,
+    })
+}

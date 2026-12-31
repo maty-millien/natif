@@ -1,0 +1,349 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use serde::Serialize;
+
+use crate::{Alert, Host, Id, Kind, Op, Prop, Request, Response, Store, Tab, View};
+
+#[derive(Default)]
+struct Node {
+    kind: Option<Kind>,
+    parent: Id,
+    text: String,
+    placeholder: String,
+    value: String,
+    enabled: bool,
+    on: bool,
+    tappable: bool,
+    options: Vec<String>,
+    children: Vec<Id>,
+    keys: Vec<u64>,
+    rows: HashMap<u64, Id>,
+}
+
+#[derive(Default)]
+struct Model {
+    nodes: HashMap<Id, Node>,
+    tabs: Vec<Tab>,
+    current: usize,
+    stacks: Vec<Vec<Id>>,
+    panel: Option<Id>,
+    alerts: Vec<Alert>,
+    fetches: Vec<(Id, Request)>,
+    asked: Vec<Id>,
+    disk: HashMap<(Store, String), String>,
+}
+
+struct TestHost(Rc<RefCell<Model>>);
+
+impl Host for TestHost {
+    fn apply(&self, ops: Vec<Op>) {
+        let model = &mut *self.0.borrow_mut();
+        ops.into_iter().for_each(|op| model.apply(op));
+    }
+
+    fn load(&self, store: Store, key: &str) -> Option<String> {
+        self.0.borrow().disk.get(&(store, key.into())).cloned()
+    }
+
+    fn save(&self, store: Store, key: &str, value: Option<&str>) {
+        let disk = &mut self.0.borrow_mut().disk;
+        let key = (store, key.to_string());
+        match value {
+            Some(value) => disk.insert(key, value.into()),
+            None => disk.remove(&key),
+        };
+    }
+}
+
+impl Model {
+    fn apply(&mut self, op: Op) {
+        match op {
+            Op::Theme(_) => {}
+            Op::Create(id, kind) => {
+                let node = Node {
+                    kind: Some(kind),
+                    enabled: true,
+                    tappable: matches!(kind, Kind::Button | Kind::Action | Kind::Toggle),
+                    ..Default::default()
+                };
+                self.nodes.insert(id, node);
+            }
+            Op::Set(id, prop) => {
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    match prop {
+                        Prop::Text(text) | Prop::Label(text) => node.text = text,
+                        Prop::Placeholder(text) | Prop::Search(text) => node.placeholder = text,
+                        Prop::Native(name) => node.placeholder = name,
+                        Prop::Value(value) => node.value = value,
+                        Prop::Number(number) => node.value = number.to_string(),
+                        Prop::Options(options) => node.options = options,
+                        Prop::Choice(choice) => {
+                            let label = choice.map(|index| node.options[index].clone());
+                            node.value = label.unwrap_or_default();
+                        }
+                        Prop::Enabled(enabled) => node.enabled = enabled,
+                        Prop::On(on) => node.on = on,
+                        Prop::Tappable(tappable) => node.tappable = tappable,
+                        _ => {}
+                    }
+                }
+            }
+            Op::Insert {
+                parent,
+                child,
+                index,
+            } => {
+                self.node(child).parent = parent;
+                self.node(parent).children.insert(index, child);
+            }
+            Op::Remove(id) => self.remove(id),
+            Op::Rows(id, keys) => self.node(id).keys = keys,
+            Op::Tabs(tabs) => {
+                self.stacks = tabs.iter().map(|tab| vec![tab.screen]).collect();
+                self.tabs = tabs;
+            }
+            Op::Select(tab) => self.current = tab,
+            Op::Push { screen, .. } => self.stacks[self.current].push(screen),
+            Op::Pop => drop(self.stacks[self.current].pop()),
+            Op::Panel(screen) => self.panel = Some(screen),
+            Op::ClosePanel => self.panel = None,
+            Op::Alert(alert) => self.alerts.push(alert),
+            Op::Fetch(id, request) => self.fetches.push((id, request)),
+            Op::Ask(id, _) | Op::Photo(id, _) | Op::Locate(id) => self.asked.push(id),
+        }
+    }
+
+    fn node(&mut self, id: Id) -> &mut Node {
+        self.nodes.get_mut(&id).expect("this node does not exist")
+    }
+
+    fn remove(&mut self, id: Id) {
+        let node = self
+            .nodes
+            .remove(&id)
+            .expect("this node was already removed");
+        if let Some(parent) = self.nodes.get_mut(&node.parent) {
+            parent.children.retain(|child| *child != id);
+        }
+        let rows = node.rows.into_values();
+        for child in node.children.into_iter().chain(rows) {
+            if self.nodes.contains_key(&child) {
+                self.remove(child);
+            }
+        }
+    }
+}
+
+pub struct App<V: View> {
+    model: Rc<RefCell<Model>>,
+    app: fn() -> V,
+}
+
+impl<V: View> App<V> {
+    pub fn launch(app: fn() -> V) -> Self {
+        let model = Rc::default();
+        Self { model, app }.update(app)
+    }
+
+    pub fn relaunch(&self) {
+        self.update(self.app);
+    }
+
+    pub fn update<W: View>(&self, app: fn() -> W) -> App<W> {
+        let disk = std::mem::take(&mut self.model.borrow_mut().disk);
+        self.model.replace(Model {
+            disk,
+            ..Default::default()
+        });
+        crate::start(TestHost(self.model.clone()), app);
+        let model = self.model.clone();
+        App { model, app }
+    }
+
+    fn shown(&self) -> Vec<Id> {
+        let model = self.model.borrow();
+        let page = model.stacks[model.current].last().copied();
+        let screen = model.panel.or(page);
+        drop(model);
+        self.walk(screen.unwrap_or_default())
+    }
+
+    fn walk(&self, id: Id) -> Vec<Id> {
+        let keys = self.model.borrow_mut().node(id).keys.clone();
+        for (index, key) in keys.iter().enumerate() {
+            if !self.model.borrow_mut().node(id).rows.contains_key(key) {
+                let row = crate::row(id, index);
+                self.model.borrow_mut().node(id).rows.insert(*key, row);
+            }
+        }
+        let mut children = self.model.borrow_mut().node(id).children.clone();
+        children.extend(
+            keys.iter()
+                .map(|key| self.model.borrow().nodes[&id].rows[key]),
+        );
+        let below = children.into_iter().flat_map(|child| self.walk(child));
+        std::iter::once(id).chain(below).collect()
+    }
+
+    pub fn texts(&self) -> Vec<String> {
+        let shown = self.shown();
+        let model = self.model.borrow();
+        let alert = model.alerts.last().into_iter();
+        let alert = alert.flat_map(|alert| [alert.title.clone(), alert.message.clone()]);
+        let nodes = shown.iter().map(|id| &model.nodes[id]);
+        nodes
+            .flat_map(|node| [&node.text, &node.placeholder, &node.value])
+            .cloned()
+            .chain(alert)
+            .filter(|text| !text.is_empty())
+            .collect()
+    }
+
+    #[track_caller]
+    pub fn expect(&self, text: &str) {
+        let texts = self.texts();
+        assert!(
+            texts.iter().any(|t| t == text),
+            "{text:?} is not in {texts:?}"
+        );
+    }
+
+    #[track_caller]
+    pub fn expect_none(&self, text: &str) {
+        let texts = self.texts();
+        assert!(!texts.iter().any(|t| t == text), "{text:?} is in {texts:?}");
+    }
+
+    #[track_caller]
+    fn find(&self, text: &str, accepts: impl Fn(&Node) -> bool) -> Id {
+        let shown = self.shown();
+        let model = self.model.borrow();
+        let has_text = |id: &&Id| {
+            let node = &model.nodes[*id];
+            accepts(node) && [&node.text, &node.placeholder].contains(&&text.to_string())
+        };
+        let found = shown.iter().find(has_text).copied();
+        drop(model);
+        found.unwrap_or_else(|| panic!("{text:?} is not in {:?}", self.texts()))
+    }
+
+    #[track_caller]
+    pub fn tap(&self, text: &str) {
+        let alert = self.model.borrow_mut().alerts.pop();
+        if let Some(alert) = alert {
+            let button = alert.buttons.iter().position(|button| button.title == text);
+            let button = button.unwrap_or_else(|| panic!("{text:?} is not in {alert:?}"));
+            return crate::answered(alert.id, button);
+        }
+        let mut id = self.find(text, |node| node.kind != Some(Kind::Screen) && node.enabled);
+        while let Some(node) = self.model.borrow().nodes.get(&id)
+            && !node.tappable
+        {
+            id = node.parent;
+        }
+        let model = self.model.borrow();
+        let toggle = model
+            .nodes
+            .get(&id)
+            .filter(|node| node.kind == Some(Kind::Toggle));
+        let on = toggle.map(|node| !node.on);
+        drop(model);
+        match on {
+            Some(on) => crate::toggled(id, on),
+            None => crate::tap(id),
+        }
+    }
+
+    #[track_caller]
+    pub fn type_in(&self, placeholder: &str, text: &str) {
+        let id = self.find(placeholder, |node| {
+            let kind = node.kind.unwrap_or(Kind::Text);
+            let accepts = [Kind::Field, Kind::Screen, Kind::Date, Kind::Native];
+            node.enabled && accepts.contains(&kind)
+        });
+        crate::input(id, text.into());
+    }
+
+    #[track_caller]
+    pub fn choose(&self, label: &str, option: &str) {
+        let id = self.find(label, |node| {
+            node.kind == Some(Kind::Select) && node.enabled
+        });
+        let options = self.model.borrow().nodes[&id].options.clone();
+        let index = options.iter().position(|text| text == option);
+        crate::chosen(
+            id,
+            index.unwrap_or_else(|| panic!("{option:?} is not in {options:?}")),
+        );
+    }
+
+    #[track_caller]
+    pub fn slide(&self, label: &str, value: f64) {
+        let id = self.find(label, |node| {
+            node.kind == Some(Kind::Slider) && node.enabled
+        });
+        crate::slid(id, value);
+    }
+
+    #[track_caller]
+    pub fn reply(&self, reply: Result<&str, &str>) {
+        let mut model = self.model.borrow_mut();
+        assert!(!model.asked.is_empty(), "the app asked for nothing");
+        let id = model.asked.remove(0);
+        drop(model);
+        crate::replied(id, reply.map(String::from).map_err(String::from));
+    }
+
+    pub fn select(&self, tab: &str) {
+        let mut model = self.model.borrow_mut();
+        let index = model.tabs.iter().position(|section| section.title == tab);
+        model.current = index.unwrap_or_else(|| panic!("there is no section {tab:?}"));
+        let current = model.current;
+        drop(model);
+        crate::selected(current);
+    }
+
+    pub fn back(&self) {
+        let mut model = self.model.borrow_mut();
+        if model.panel.take().is_some() {
+            drop(model);
+            return crate::panel_closed();
+        }
+        let current = model.current;
+        assert!(
+            model.stacks[current].len() > 1,
+            "this page is the first one"
+        );
+        model.stacks[current].pop();
+        drop(model);
+        crate::popped();
+    }
+
+    #[track_caller]
+    fn take_request(&self, url: &str) -> (Id, Request) {
+        let fetches = &mut self.model.borrow_mut().fetches;
+        match fetches
+            .iter()
+            .position(|(_, request)| request.url.contains(url))
+        {
+            Some(index) => fetches.remove(index),
+            None => panic!("no request to {url:?} in {fetches:?}"),
+        }
+    }
+
+    #[track_caller]
+    pub fn answer(&self, url: &str, status: u16, body: impl Serialize) -> Request {
+        let (id, request) = self.take_request(url);
+        let body = serde_json::to_string(&body).expect("the body cannot be written in JSON");
+        crate::fetched(id, Ok(Response { status, body }));
+        request
+    }
+
+    #[track_caller]
+    pub fn disconnect(&self, url: &str) {
+        let (id, _) = self.take_request(url);
+        crate::fetched(id, Err("no network".into()));
+    }
+}

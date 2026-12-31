@@ -1,0 +1,196 @@
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_foundation::{
+    NSArray, NSDateComponents, NSDictionary, NSIndexPath, NSInteger, NSNotification, NSString,
+    NSValue,
+};
+use objc2_photos_ui::*;
+use objc2_ui_kit::*;
+
+use crate::app::{app, later, node};
+use crate::list::RowCell;
+use crate::{date, device};
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "KitEvents"]
+    pub struct Events;
+
+    unsafe impl NSObjectProtocol for Events {}
+
+    impl Events {
+        #[unsafe(method(tap:))]
+        fn tap(&self, sender: &AnyObject) {
+            let id: NSInteger = unsafe { msg_send![sender, tag] };
+            kit_core::tap(id as usize);
+        }
+
+        #[unsafe(method(touch:))]
+        fn touch(&self, gesture: &UITapGestureRecognizer) {
+            if let Some(view) = gesture.view() {
+                kit_core::tap(view.tag() as usize);
+            }
+        }
+
+        #[unsafe(method(typed:))]
+        fn typed(&self, field: &UITextField) {
+            input(field, field.text());
+        }
+
+        #[unsafe(method(submitted:))]
+        fn submitted(&self, field: &UITextField) {
+            kit_core::submitted(field.tag() as usize);
+        }
+
+        #[unsafe(method(toggled:))]
+        fn toggled(&self, switch: &UISwitch) {
+            kit_core::toggled(switch.tag() as usize, switch.isOn());
+        }
+
+        #[unsafe(method(openCalendar:))]
+        fn open_calendar(&self, button: &UIButton) {
+            if let Some(node) = node(button.tag() as usize) {
+                date::open(&node);
+            }
+        }
+
+        #[unsafe(method(closePanel:))]
+        fn close_panel(&self, _: &UIBarButtonItem) {
+            app().close_panel();
+        }
+
+        #[unsafe(method(slid:))]
+        fn slid(&self, slider: &UISlider) {
+            if let Some(node) = node(slider.tag() as usize) {
+                node.slid(slider);
+            }
+        }
+
+        #[unsafe(method(keyboard:))]
+        fn keyboard(&self, notification: &NSNotification) {
+            let frame = notification.userInfo().and_then(|info| {
+                let key: &AnyObject = unsafe { UIKeyboardFrameEndUserInfoKey };
+                info.objectForKey(key)?.downcast::<NSValue>().ok()
+            });
+            if let Some(frame) = frame {
+                app().avoid_keyboard(unsafe { frame.CGRectValue() });
+            }
+        }
+    }
+
+    unsafe impl UITabBarControllerDelegate for Events {
+        #[unsafe(method(tabBarController:didSelectViewController:))]
+        fn tab_selected(&self, _: &UITabBarController, _: &UIViewController) {
+            app().tab_selected();
+        }
+    }
+
+    unsafe impl UINavigationControllerDelegate for Events {
+        #[unsafe(method(navigationController:didShowViewController:animated:))]
+        fn page_shown(&self, navigation: &UINavigationController, _: &UIViewController, _: bool) {
+            app().page_shown(navigation);
+        }
+    }
+
+    unsafe impl UIAdaptivePresentationControllerDelegate for Events {
+        #[unsafe(method(adaptivePresentationStyleForPresentationController:traitCollection:))]
+        fn adaptive_style(
+            &self,
+            _: &UIPresentationController,
+            _: &UITraitCollection,
+        ) -> UIModalPresentationStyle {
+            UIModalPresentationStyle::None
+        }
+
+        #[unsafe(method(presentationControllerDidDismiss:))]
+        fn modal_dismissed(&self, controller: &UIPresentationController) {
+            app().modal_dismissed(&controller.presentedViewController());
+        }
+    }
+
+    unsafe impl UICalendarSelectionSingleDateDelegate for Events {
+        #[unsafe(method(dateSelection:didSelectDate:))]
+        fn date_picked(
+            &self,
+            _: &UICalendarSelectionSingleDate,
+            date: Option<&NSDateComponents>,
+        ) {
+            date::picked(date);
+        }
+    }
+
+    unsafe impl PHPickerViewControllerDelegate for Events {
+        #[unsafe(method(picker:didFinishPicking:))]
+        fn photo_chosen(&self, _: &UIViewController, photos: &NSArray<PHPickerResult>) {
+            device::photo_chosen(photos.firstObject());
+        }
+    }
+
+    unsafe impl UIImagePickerControllerDelegate for Events {
+        #[unsafe(method(imagePickerController:didFinishPickingMediaWithInfo:))]
+        fn photo_taken(&self, _: &UIImagePickerController, info: &NSDictionary) {
+            let key: &AnyObject = unsafe { UIImagePickerControllerOriginalImage };
+            let image = info.objectForKey(key);
+            device::photo_taken(image.and_then(|image| image.downcast().ok()));
+        }
+
+        #[unsafe(method(imagePickerControllerDidCancel:))]
+        fn photo_cancelled(&self, _: &UIImagePickerController) {
+            device::photo_taken(None);
+        }
+    }
+
+    unsafe impl UIBarPositioningDelegate for Events {}
+
+    unsafe impl UISearchBarDelegate for Events {
+        #[unsafe(method(searchBar:textDidChange:))]
+        fn searched(&self, bar: &UISearchBar, text: &NSString) {
+            kit_core::input(bar.tag() as usize, text.to_string());
+        }
+
+        #[unsafe(method(searchBarCancelButtonClicked:))]
+        fn search_cancelled(&self, bar: &UISearchBar) {
+            kit_core::input(bar.tag() as usize, String::new());
+        }
+    }
+
+    unsafe impl UITextViewDelegate for Events {
+        #[unsafe(method(textViewDidChange:))]
+        fn text_view_typed(&self, area: &UITextView) {
+            if let Some(node) = node(area.tag() as usize) {
+                node.text_changed();
+            }
+            input(area, Some(area.text()));
+            later(|| app().reveal_focus());
+        }
+    }
+
+    unsafe impl UIScrollViewDelegate for Events {}
+
+    unsafe impl UITableViewDelegate for Events {
+        #[unsafe(method(tableView:shouldHighlightRowAtIndexPath:))]
+        fn highlights(&self, table: &UITableView, path: &NSIndexPath) -> bool {
+            RowCell::at(table, path).is_some_and(|row| row.tappable.get())
+        }
+
+        #[unsafe(method(tableView:didSelectRowAtIndexPath:))]
+        fn row_selected(&self, table: &UITableView, path: &NSIndexPath) {
+            table.deselectRowAtIndexPath_animated(path, true);
+            if let Some(row) = RowCell::at(table, path) {
+                kit_core::tap(row.id);
+            }
+        }
+    }
+);
+
+impl Events {
+    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        unsafe { msg_send![Self::alloc(mtm), init] }
+    }
+}
+
+fn input(view: &UIView, text: Option<Retained<NSString>>) {
+    kit_core::input(view.tag() as usize, text.unwrap_or_default().to_string());
+}

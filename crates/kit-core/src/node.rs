@@ -1,0 +1,144 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::runtime::{batch, close, current_scope, effect, new_id, on_cleanup, send, within};
+use crate::{Id, Kind, Op, Prop, view::Value};
+
+#[derive(Default)]
+pub struct Node {
+    kind: Option<Kind>,
+    parent: Option<Id>,
+    children: Vec<Id>,
+    scope: Id,
+    pub tap: Option<Rc<dyn Fn()>>,
+    pub input: Option<Rc<dyn Fn(String)>>,
+    pub toggle: Option<Rc<dyn Fn(bool)>>,
+    pub choose: Option<Rc<dyn Fn(usize)>>,
+    pub slide: Option<Rc<dyn Fn(f64)>>,
+    pub range: Option<(f64, f64)>,
+    pub row: Option<Rc<dyn Fn(usize) -> Id>>,
+}
+
+type Nodes = HashMap<Id, Node>;
+
+thread_local! {
+    static NODES: RefCell<Nodes> = RefCell::default();
+}
+
+pub fn reset() {
+    NODES.take();
+}
+
+pub fn read<R>(id: Id, f: impl FnOnce(&Node) -> Option<R>) -> Option<R> {
+    NODES.with_borrow(|nodes| f(nodes.get(&id)?))
+}
+
+pub fn edit(id: Id, f: impl FnOnce(&mut Node)) {
+    NODES.with_borrow_mut(|nodes| nodes.get_mut(&id).map(f));
+}
+
+pub fn create(kind: Option<Kind>, parent: Option<Id>) -> Id {
+    let id = new_id();
+    let node = Node {
+        kind,
+        parent,
+        scope: current_scope(),
+        ..Default::default()
+    };
+    NODES.with_borrow_mut(|nodes| nodes.insert(id, node));
+    if let Some(kind) = kind {
+        send(Op::Create(id, kind));
+    }
+    on_cleanup(move || remove(id));
+    id
+}
+
+pub fn attach(id: Id) {
+    NODES.with_borrow_mut(|nodes| {
+        if let Some(parent) = nodes[&id].parent.and_then(|parent| nodes.get_mut(&parent)) {
+            parent.children.push(id);
+        }
+        if nodes[&id].kind.is_some() {
+            let (parent, index) = position(nodes, id);
+            let child = id;
+            send(Op::Insert {
+                parent,
+                child,
+                index,
+            });
+        }
+    });
+}
+
+fn position(nodes: &Nodes, id: Id) -> (Id, usize) {
+    let parent = nodes[&id].parent.unwrap_or_default();
+    let before = nodes[&parent]
+        .children
+        .iter()
+        .take_while(|child| **child != id);
+    let index = before.map(|child| visible(nodes, *child).len()).sum();
+    if nodes[&parent].kind.is_some() {
+        return (parent, index);
+    }
+    let (parent, start) = position(nodes, parent);
+    (parent, start + index)
+}
+
+fn visible(nodes: &Nodes, id: Id) -> Vec<Id> {
+    match &nodes[&id] {
+        Node { kind: Some(_), .. } => vec![id],
+        group => group
+            .children
+            .iter()
+            .flat_map(|child| visible(nodes, *child))
+            .collect(),
+    }
+}
+
+fn remove(id: Id) {
+    NODES.with_borrow_mut(|nodes| {
+        let parent = nodes[&id].parent;
+        if parent.is_none_or(|parent| nodes.contains_key(&parent)) {
+            visible(nodes, id)
+                .into_iter()
+                .for_each(|id| send(Op::Remove(id)));
+        }
+        nodes.remove(&id);
+        if let Some(parent) = parent.and_then(|parent| nodes.get_mut(&parent)) {
+            parent.children.retain(|child| *child != id);
+        }
+    });
+}
+
+pub fn free(id: Id) {
+    if let Some(scope) = read(id, |node| Some(node.scope)) {
+        close(scope);
+    }
+}
+
+pub fn screen_of(id: Id) -> Id {
+    match read(id, |node| {
+        node.parent.filter(|_| node.kind != Some(Kind::Screen))
+    }) {
+        Some(parent) => screen_of(parent),
+        None => id,
+    }
+}
+
+pub fn bind<T: 'static>(id: Id, value: impl Value<T>, prop: fn(T) -> Prop) {
+    let sent = RefCell::new(None);
+    effect(move || {
+        let prop = prop(value.read());
+        if sent.replace(Some(prop.clone())).as_ref() != Some(&prop) {
+            send(Op::Set(id, prop));
+        }
+    });
+}
+
+pub fn handle<F>(id: Id, handler: fn(&Node) -> Option<F>, call: impl FnOnce(F)) {
+    if let Some(handler) = read(id, handler) {
+        let page = read(screen_of(id), |node| Some(node.scope));
+        batch(|| within(page.unwrap_or_default(), || call(handler)));
+    }
+}

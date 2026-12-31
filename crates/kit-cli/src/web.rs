@@ -1,51 +1,274 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{Result, app::App, output, run};
+use serde_json::json;
 
-const TARGET: &str = "wasm32-unknown-unknown";
+use crate::app::{self, App};
+use crate::template::{fill, xml};
+use crate::{Result, assets, empty_folder, hash, icons, output, run, server};
+
+pub const TARGET: &str = "wasm32-unknown-unknown";
+
+const HEADERS: &str = "/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Cache-Control: no-cache
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+/.well-known/*
+  Content-Type: application/json
+";
 
 pub fn launch(app: &App) -> Result {
+    let site = app.root.join("target/web/site").join(&app.package);
+    make(app, &site, false)?;
+    server::serve(&site)
+}
+
+pub fn build(app: &App) -> Result<PathBuf> {
+    let site = app.dist().join("web");
+    make(app, &site, true)?;
+    fs::write(site.join("_redirects"), "/* /index.html 200\n")?;
+    fs::write(site.join("_headers"), HEADERS)?;
+    links(app, &site.join(".well-known"))?;
+    Ok(site)
+}
+
+fn make(app: &App, site: &Path, release: bool) -> Result {
     let target_dir = app.root.join("target/web");
-    let site = target_dir.join("site").join(&app.package);
+    let mut cargo = app.cargo("build", &target_dir);
+    cargo.args(["--bin", &app.package, "--target", TARGET]);
+    app::release(&mut cargo, release);
+    run(&mut cargo)?;
+
     let package = output(
         Command::new("cargo")
             .current_dir(&app.root)
             .args(["pkgid", "wasm-bindgen"]),
     )?;
     let version = package.trim().rsplit(['@', '#']).next().unwrap_or_default();
-    run(Command::new("cargo")
-        .args([
-            "install",
-            "--quiet",
-            "wasm-bindgen-cli",
-            "--version",
-            version,
-        ])
-        .arg("--root")
-        .arg(&target_dir))?;
-    run(app
-        .cargo(&target_dir)
-        .args(["--release", "--bin", &app.package, "--target", TARGET]))?;
+    install(&target_dir, "wasm-bindgen-cli", version)?;
 
-    fs::create_dir_all(&site)?;
-    run(Command::new(target_dir.join("bin/wasm-bindgen"))
+    empty_folder(site)?;
+    let assets = site.join("assets");
+    let mut bindgen = Command::new(target_dir.join("bin/wasm-bindgen"));
+    bindgen
         .args(["--target", "web", "--no-typescript", "--out-name", "app"])
         .arg("--out-dir")
-        .arg(&site)
+        .arg(&assets)
         .arg(
             target_dir
                 .join(TARGET)
                 .join("release")
                 .join(format!("{}.wasm", app.package)),
-        ))?;
-    fs::write(
-        site.join("index.html"),
-        include_str!("../templates/index.html"),
-    )?;
+        );
+    run(&mut bindgen)?;
 
-    println!("Open http://localhost:8000");
-    run(Command::new("python3")
-        .args(["-m", "http.server", "8000", "--directory"])
-        .arg(&site))
+    let (mut script, mut wasm) = ("app.js".to_string(), "app_bg.wasm".to_string());
+    if release {
+        install(&target_dir, "wasm-opt", "0.133.0")?;
+        run(Command::new(target_dir.join("bin/wasm-opt"))
+            .args(["-Oz", "-o"])
+            .arg(assets.join(&wasm))
+            .arg(assets.join(&wasm)))?;
+        let hashed = format!("app-{}.wasm", hash(&fs::read(assets.join(&wasm))?));
+        fs::rename(assets.join(&wasm), assets.join(&hashed))?;
+        let code = fs::read_to_string(assets.join(&script))?.replace(&wasm, &hashed);
+        fs::remove_file(assets.join(&script))?;
+        wasm = hashed;
+        script = format!("app-{}.js", hash(code.as_bytes()));
+        fs::write(assets.join(&script), code)?;
+    }
+
+    fs::write(site.join("manifest.webmanifest"), manifest(app)?)?;
+    let mut head = String::from(r#"<link rel="manifest" href="/manifest.webmanifest" />"#);
+    if let Some(icon) = &app.icon {
+        icons::web(icon, site)?;
+        head += r#"<link rel="icon" type="image/png" href="/icon-32.png" /><link rel="apple-touch-icon" href="/icon-180.png" />"#;
+    }
+    head += &components(app, &target_dir, &assets.join("components"), release)?;
+    head += &fonts_and_icons(app, &assets)?;
+    let page = fill(
+        include_str!("../templates/index.html"),
+        &[
+            ("name", xml(&app.name)),
+            ("script", format!("/assets/{script}")),
+            ("wasm", format!("/assets/{wasm}")),
+            ("head", head),
+        ],
+    )?;
+    fs::write(site.join("index.html"), page)?;
+    Ok(())
+}
+
+fn components(app: &App, target_dir: &Path, folder: &Path, release: bool) -> Result<String> {
+    let files = app.files("web", "js")?;
+    if files.is_empty() {
+        return Ok(String::new());
+    }
+    fs::create_dir_all(folder)?;
+    if app.web.packages.is_empty() {
+        for file in &files {
+            fs::write(folder.join(hashed(file)?), fs::read(file)?)?;
+        }
+    } else {
+        bundle(app, target_dir, &files, folder, release)?;
+    }
+    let mut names = fs::read_dir(folder)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>>>()?;
+    names.sort();
+    let tag = |name: String| {
+        let address = format!("/assets/components/{}", xml(&name));
+        match Path::new(&name).extension()?.to_str()? {
+            "js" => Some(format!(
+                r#"<script type="module" src="{address}"></script>"#
+            )),
+            "css" => Some(format!(r#"<link rel="stylesheet" href="{address}" />"#)),
+            _ => None,
+        }
+    };
+    Ok(names.into_iter().filter_map(tag).collect())
+}
+
+fn bundle(app: &App, target_dir: &Path, files: &[PathBuf], out: &Path, release: bool) -> Result {
+    let folder = target_dir.join("npm").join(&app.package);
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("package.json"), r#"{"private":true}"#)?;
+    run(Command::new("npm")
+        .current_dir(&folder)
+        .args([
+            "install",
+            "--silent",
+            "--prefer-offline",
+            "--ignore-scripts",
+        ])
+        .arg("esbuild@0.28.2")
+        .args(&app.web.packages))?;
+    let mut esbuild = Command::new(folder.join("node_modules/.bin/esbuild"));
+    esbuild
+        .env("NODE_PATH", folder.join("node_modules"))
+        .args([
+            "--bundle",
+            "--splitting",
+            "--format=esm",
+            "--log-level=warning",
+        ])
+        .args([
+            "--public-path=/assets/components",
+            "--entry-names=[name]-[hash]",
+        ])
+        .args([
+            "--chunk-names=files/[name]-[hash]",
+            "--asset-names=files/[name]-[hash]",
+        ])
+        .args(
+            ["png", "jpg", "svg", "gif", "woff", "woff2", "ttf"]
+                .map(|end| format!("--loader:.{end}=file")),
+        )
+        .arg(format!("--outdir={}", out.display()))
+        .args(files);
+    if release {
+        esbuild.arg("--minify");
+    }
+    run(&mut esbuild)
+}
+
+fn fonts_and_icons(app: &App, assets: &Path) -> Result<String> {
+    let (fonts, icons) = (assets::fonts(app)?, assets::icons(app)?);
+    if fonts.is_empty() && icons.is_empty() {
+        return Ok(String::new());
+    }
+    fs::create_dir_all(assets.join("fonts"))?;
+    fs::create_dir_all(assets.join("icons"))?;
+    let mut rules = String::new();
+    for font in fonts {
+        let name = hashed(&font.file)?;
+        fs::copy(&font.file, assets.join("fonts").join(&name))?;
+        rules += &format!(
+            "@font-face {{ font-family: {}; font-weight: {}; font-style: {}; font-display: swap; src: url(\"/assets/fonts/{name}\"); }}",
+            json!(font.family),
+            font.weight,
+            if font.italic { "italic" } else { "normal" },
+        );
+    }
+    for icon in icons {
+        let svg = icon.svg();
+        let name = format!("{}-{}.svg", icon.name, hash(svg.as_bytes()));
+        fs::write(assets.join("icons").join(&name), svg)?;
+        rules += &format!(
+            ":root {{ --icon-{}: url(/assets/icons/{name}); }}",
+            icon.name
+        );
+    }
+    Ok(format!("<style>{}</style>", rules.replace('<', "")))
+}
+
+fn hashed(file: &Path) -> Result<String> {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = file.extension().unwrap_or_default().to_string_lossy();
+    Ok(format!(
+        "{}-{}.{extension}",
+        name.replace(' ', "-"),
+        hash(&fs::read(file)?)
+    ))
+}
+
+fn install(folder: &Path, tool: &str, version: &str) -> Result {
+    run(Command::new("cargo")
+        .args(["install", "--quiet", "--locked", tool, "--version", version])
+        .arg("--root")
+        .arg(folder))
+}
+
+fn manifest(app: &App) -> Result<String> {
+    let mut manifest = json!({
+        "id": "/",
+        "name": app.name,
+        "short_name": app.name,
+        "start_url": "/",
+        "display": "standalone",
+    });
+    if app.icon.is_some() {
+        manifest["icons"] = json!([
+            { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+            { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+        ]);
+    }
+    Ok(serde_json::to_string(&manifest)?)
+}
+
+fn links(app: &App, folder: &Path) -> Result {
+    if app.domains.is_empty() {
+        return Ok(());
+    }
+    fs::create_dir_all(folder)?;
+    if let Some(team) = &app.team {
+        let association = json!({
+            "applinks": {
+                "details": [{
+                    "appIDs": [format!("{team}.{}", app.id)],
+                    "components": [{ "/": "*" }],
+                }],
+            },
+        });
+        fs::write(
+            folder.join("apple-app-site-association"),
+            association.to_string(),
+        )?;
+    }
+    if !app.fingerprints.is_empty() {
+        let association = json!([{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": app.id,
+                "sha256_cert_fingerprints": app.fingerprints,
+            },
+        }]);
+        fs::write(folder.join("assetlinks.json"), association.to_string())?;
+    }
+    Ok(())
 }

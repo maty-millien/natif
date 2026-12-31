@@ -2,82 +2,432 @@
 
 Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system. The name `kit` is provisional.
 
-The project is at an early stage. For now, it has four parts: `screen`, `text`, `button` and `list`. The full plan is in [design.md](design.md).
+The reasons behind the design, and what is planned later, are in [DESIGN.md](DESIGN.md).
 
-## Run the example
+## Start
 
 ```sh
-cd examples/blank
-cargo run web
+cargo install --path crates/kit-cli
+kit new my-notes
+cd my-notes
+kit run web
 ```
+
+The new app can be in any folder. It uses this copy of kit. To use a Git repository instead, add `--git <url>` to `kit new`.
 
 | Command | Result |
 |---|---|
-| `cargo run ios` | Opens in the iPhone simulator |
-| `cargo run android` | Opens in the Android emulator |
-| `cargo run web` | Served at http://localhost:8000 until you press Ctrl+C |
+| `kit new <name>` | Creates an app, with an icon and a test |
+| `kit run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000 |
+| `kit check` | Lists what is missing before publishing |
+| `kit build <ios, android or web>` | Builds the files to publish, in `target/dist/` |
+| `cargo test` | Runs the app's tests, without a phone |
 
-After a code change, run the command again.
+Inside an app, `cargo run` does the same as `kit`, for example `cargo run web`. After a code change, run the command again.
+
+A complete app is in `examples/recipes`.
 
 ## What you need
 
-These commands are only tested on a Mac with an Apple chip.
+These commands are only tested on a Mac with an Apple chip. If a tool is missing, `kit` says which one and how to install it.
 
 | System | Tools |
 |---|---|
 | **All** | Rust |
-| **iPhone** | Xcode with an iOS 26 simulator or newer, and `rustup target add aarch64-apple-ios-sim` |
-| **Android** | Java 21, Gradle, the Android command line tools with the NDK, an emulator named `kit`, and `rustup target add aarch64-linux-android` |
-| **Web** | Python 3, and `rustup target add wasm32-unknown-unknown` |
+| **iPhone** | Xcode with an iOS 26 simulator or newer |
+| **Android** | Java 21, Gradle, the Android command line tools with the NDK, and an emulator named `kit` or a connected phone |
+| **Web** | Nothing more, or Node if the app uses npm packages. The first build installs two tools in `target/` and takes a few minutes |
 
-If no iPhone simulator is open, `cargo run ios` starts `iPhone 17`. Set `DEVICE` to use another one.
-
-For Android, Java and the Android tools are expected where Homebrew installs them. Set `JAVA_HOME` and `ANDROID_HOME` if yours are elsewhere.
-
-## Create an app
-
-Copy `examples/blank` to a new folder in `examples/`. It must stay in this repository for now, because it uses the settings of the root `Cargo.toml`.
-
-Then change these values in its `Cargo.toml`:
-
-| Setting | Meaning |
+| Variable | Use |
 |---|---|
-| `name` under `[package]` | Name of the project |
-| `name` under `[package.metadata.kit]` | Name shown to users |
-| `id` under `[package.metadata.kit]` | Unique identifier, like `com.example.notes` |
+| `DEVICE` | iPhone simulator to start, `iPhone 17` by default |
+| `PORT` | Port of the local web server, 8000 by default |
+| `JAVA_HOME`, `ANDROID_HOME` | Set them if Homebrew did not install these tools |
 
-Keep `name = "app"` under `[lib]`. The Android build needs it.
+## Write an app
 
-The app itself is in `src/lib.rs`:
+The app is in `src/lib.rs`.
 
 ```rust
 use kit::*;
 
 fn app() -> impl View {
     let count = state(0);
-
-    screen(
-        "Counter",
-        (
-            text(move || format!("{} taps", count.get())),
-            button("Add", move || count.update(|n| *n += 1)),
-        ),
-    )
+    screen("Counter").content((
+        text(move || format!("{} taps", count.get())),
+        button("Add", move || count.update(|n| *n += 1)),
+    ))
 }
 
 kit::main!(app);
+
+#[test]
+fn counts_taps() {
+    let app = kit::test::App::launch(app);
+    app.tap("Add");
+    app.expect("1 taps");
+}
 ```
 
-The Android, iPhone and web project files are generated in `target/` on each run. There is nothing to edit there.
+A screen function runs once. After that, only what reads a changed value is updated. Write `move ||` in front of anything that must follow a value.
+
+### Values
+
+| Function | Meaning |
+|---|---|
+| `state(value)` | Kept while the page is open |
+| `saved("key", default)` | Kept on the device |
+| `secret("key")` | Text kept in the system's vault, for a login token. On the web, it is only kept until the tab is closed |
+
+- `get`, `set` and `update` read and change a value. `peek` reads it without following its changes.
+- The same key always gives the same value.
+- If an update of the app can no longer read a saved value, the default is used. The old text is kept under `<key>-unreadable`.
+
+### Views
+
+| View | Settings |
+|---|---|
+| `screen(title)` | `.search(placeholder, state)`, `.action(icon, label, action)`, `.content(view)` |
+| `text(value)`, `image(url)`, `icon(Icon::Heart)`, `spinner()` | |
+| `button(title, action)` | `.icon`, `.plain`, `.danger` |
+| `field(state)` | `.kind(Input::Password)`, `.placeholder`, `.on_submit` |
+| `toggle(state)` | |
+| `select(state, [(value, "Label"), ...])` | `.placeholder` |
+| `slider(state, 0.0..=10.0)` | `.step(0.5)`. The state is a number (`f64`) |
+| `date(state)` | `.placeholder`. The text is `YYYY-MM-DD`, or empty for no date |
+| `grid(columns, views)` | Equal columns. `.gap`, and `.md(style().columns(4))` for wide windows |
+| `row(views)`, `col(views)` | `.gap`, `.align`, `.justify`. A row can scroll sideways with `.scrolls()` |
+| `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)` |
+| `list(items, key, row)` | `.empty(view)` |
+
+- `.enabled(...)` works on `button`, `toggle`, `field`, `select`, `slider` and `date`.
+- For `select` options that change, put the `select` inside `move ||`.
+- To keep a layer away from the edge, wrap it in a `row` with `.p(...)`, and put `.place` on that row.
+- Every view accepts `.label` for screen readers, `.on_tap` and `.opens(page)`.
+- Content can be a view, a tuple of up to 12 views, a `Vec`, an `Option`, or a `move ||` that returns one of them. If the branches return different views, end each one with `.any()`.
+- `alert(title, message)` and `confirm(title, message, button, Role::Danger, action)` show a message.
+
+### Style
+
+One step is 4 points, so `.p(4)` gives 16 points of space.
+
+```rust
+const CARD: Style = style().p(4).rounded(Lg).bg(Surface);
+
+col((text("Pasta").semibold(), text("15 min").small().color(Muted)))
+    .gap(1)
+    .style(CARD)
+    .when(selected, style().border(2, Accent))
+    .md(style().p(8))
+```
+
+| Topic | Settings |
+|---|---|
+| **Space** | `p`, `px`, `py`, `pt`, `pb`, `ps`, `pe`, `gap` |
+| **Size** | `w`, `h`, `size`, `max_w`, `grow` |
+| **Look** | `bg`, `color`, `border`, `rounded`, `rounded_full`, `shadow` |
+| **Text** | `small`, `large`, `title`, `display`, `medium`, `semibold`, `bold`, `text_align`, `max_lines`, `truncate`, `family`, `text_size` in points |
+| **Effects** | `opacity`, `scale`, `rotate` in degrees, `offset` in points, `gradient(Direction::Down, from, to)` |
+| **Wide windows** | `sm`, `md`, `lg`, `xl` |
+| **Colors** | `Accent`, `OnAccent`, `Background`, `Surface`, `Foreground`, `Muted`, `Border`, `Danger`, or `Color::hex(0x7C3AED).dark(0xA78BFA)` |
+
+- `Accent.alpha(20)` makes a color transparent, in percent. 0 is invisible and 100 is opaque.
+- To change the main color, add `.theme(Theme::accent(color))` to what `app()` returns.
+
+### Animations
+
+```rust
+icon(Icon::Heart)
+    .when(liked, style().scale(1.2).color(Danger))
+    .animate(250)
+    .enter(style().opacity(0.0))
+```
+
+With `animate`, a change of style is animated, here in 250 milliseconds. `enter` is the look a view starts from when it appears. If the user asked the system for less motion, only the opacity is animated.
+
+### Fonts and icons
+
+Put the files next to the app's `Cargo.toml`. There is nothing to declare.
+
+| Files | Use |
+|---|---|
+| `fonts/*.ttf` or `.otf`, one per weight | `.family("Young Serif")` on a view, or `Theme::accent(color).family("Young Serif")` for the whole app. The name is the family name written in the font file |
+| `icons/*.svg`, square, with one color | `Icon::Custom("filter")` shows `icons/filter.svg`. Texts must be turned into shapes |
+
+### Pages
+
+```rust
+#[page("/recipes/{id}")]
+fn detail(id: u64) -> impl View {
+    screen("Recipe").content(query(api::recipe(id)).show(recipe_page))
+}
+
+fn app() -> impl View {
+    sections([
+        section("Recipes", Icon::Book, recipes()),
+        section("Profile", Icon::Person, profile()),
+    ])
+}
+```
+
+- Pages are found automatically. The arguments have the same names and order as in the address.
+- `.opens(detail(3))` opens a page on tap. `go(detail(3))`, `back()` and `open("/recipes/3")` do it from code.
+- `panel(|| screen("Filters").content(...))` opens a panel above the page, and `close_panel()` closes it. Create the values to keep in the page, because those created in the panel are lost when it closes.
+
+### Data
+
+```rust
+fn recipe(id: u64) -> Call<Recipe> {
+    get(format!("https://example.com/recipes/{id}"))
+}
+```
+
+| Need | Code |
+|---|---|
+| Describe a request | `get`, `post`, `put` or `delete`, then `.json(&body)` and `.header(name, value)` |
+| Load and show | `query(call).show(view)` or `.list(items, key, row)` |
+| Keep a copy for offline use | `query(call).keep_offline()` |
+| Replace the loading or error screen | `.loading(view)`, `.error(view)`, or `.states(States::new()...)` for the whole app |
+| Handle each case yourself | `.state()` gives `Loading`, `Failed(error)` or `Ready(data)` |
+| Send | `send(move \|\| call).refreshes(call).then(...).failed(...)`, then `.start()` |
+| Add a login token | `before_request(\|request\| ...)` |
+
+- The data type needs `Clone`, `PartialEq` and `Deserialize`.
+- Create the query outside `move ||`.
+- In `before_request`, check `request.url` first, so that the token only goes to your own server.
+- On logout, call `delete_offline_copies()`. Up to 100 copies are kept.
+- While a send is running, `.sending()` is true and a second `start` does nothing. If the page is closed, `then` and `failed` do not run, but `refreshes` does.
+
+### Native components
+
+When kit has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in folders next to the app's `Cargo.toml`.
+
+```rust
+let volume = state("0.5".to_string());
+
+native("Slider", volume)
+    .on_event(move |text| volume.set(text))
+    .h(12)
+    .label("Volume")
+```
+
+`ios/Slider.swift`
+
+```swift
+import UIKit
+
+@objc(KitSlider)
+final class KitSlider: UIView {
+    private let slider = UISlider()
+
+    @objc var send: ((String) -> Void)?
+
+    @objc var value: String {
+        get { String(slider.value) }
+        set { slider.value = Float(newValue) ?? 0 }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        slider.frame = bounds
+        slider.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        slider.addAction(UIAction { [unowned self] _ in send?(value) }, for: .valueChanged)
+        addSubview(slider)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError()
+    }
+}
+```
+
+`android/Components.kt`
+
+```kotlin
+package dev.kit
+
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+
+val components: Map<String, @Composable (value: String, send: (String) -> Unit, modifier: Modifier) -> Unit> = mapOf(
+    "Slider" to { value, send, modifier ->
+        Slider(value.toFloatOrNull() ?: 0f, { send(it.toString()) }, modifier)
+    },
+)
+```
+
+`web/slider.js`
+
+```js
+customElements.define("kit-slider", class extends HTMLElement {
+  static observedAttributes = ["value"];
+
+  input = Object.assign(document.createElement("input"), { type: "range", max: 1, step: "any" });
+
+  connectedCallback() {
+    this.input.style.width = "100%";
+    this.input.oninput = () =>
+      this.dispatchEvent(new CustomEvent("send", { detail: this.input.value, bubbles: true }));
+    this.append(this.input);
+  }
+
+  attributeChangedCallback(name, old, value) {
+    this.input.value = value;
+  }
+});
+```
+
+| Rule | iPhone | Android | Web |
+|---|---|---|---|
+| **Name for `"Slider"`** | `@objc(KitSlider)` | `"Slider"` in `components` | `<kit-slider>` |
+| **Files** | `ios/*.swift` | `android/*.kt`, with one `components` map | `web/*.js`, which can import each other only with an npm package |
+
+- The value and the events are texts. Use JSON to send several values.
+- The size comes from the style. The default height is 200 points.
+- For a permission that kit does not ask for itself, such as contacts, declare it as below. The component must ask the user.
+
+#### Libraries
+
+```toml
+[package.metadata.kit.ios]
+plist = { NSContactsUsageDescription = "Find your friends" }
+packages = [
+    { url = "https://github.com/onevcat/Kingfisher", version = "8.9.0", products = ["Kingfisher"] },
+]
+
+[package.metadata.kit.android]
+permissions = ["android.permission.READ_CONTACTS"]
+libraries = ["com.airbnb.android:lottie-compose:6.6.7"]
+
+[package.metadata.kit.web]
+packages = ["leaflet@1.9.4"]
+```
+
+| System | What can be added |
+|---|---|
+| **iPhone** | Swift packages, with an exact version. Their resources are included |
+| **Android** | Libraries from Google's repository and Maven Central |
+| **Web** | npm packages. Node must be installed. The files in `web/` can then import each other, CSS and images |
+
+### Camera, location and notifications
+
+Declare what the app needs, with the reason shown to users.
+
+```toml
+[package.metadata.kit.permissions]
+camera = "Take a photo of your recipe"
+location = "Show the shops near you"
+```
+
+| Need | Code | Permission |
+|---|---|---|
+| Take a photo | `take_photo(\|result\| ...)` | `camera` |
+| Choose a photo | `choose_photo(\|result\| ...)` | None |
+| Get the position | `location(\|result\| ...)` | `location` |
+| Only ask the user | `ask(Permission::Notifications, \|result\| ...)` | `camera`, `microphone`, `location` or `notifications` |
+
+- kit asks the user when needed. A refusal is `Denied`, `Blocked` (only the system settings can change it), `Undeclared`, `Cancelled` or `Unavailable`. `to_string()` gives a message to show.
+- `image(photo)` shows a photo. It is lost when the app is closed, so send it to your server to keep it, with `post(url).file("photo", photo)`. If the request also has a `.json(...)` body, it becomes the part named `data`.
+- The function does not run if its page was closed in the meantime.
+
+### Tests
+
+`kit::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo or a position. See `examples/recipes/src/tests.rs`.
+
+## Publish an app
+
+The settings are in the app's `Cargo.toml`. The version comes from `version` under `[package]`.
+
+```toml
+[package.metadata.kit]
+name = "My notes"
+id = "com.mycompany.notes"
+build = 1
+icon = "icon.png"
+scheme = "mynotes"
+domains = ["notes.mycompany.com"]
+team = "ABCDE12345"
+fingerprints = ["12:34:..."]
+```
+
+| Setting | Meaning |
+|---|---|
+| `name`, `id` | Name shown to users, and unique identifier. Use only letters, digits and dots in the identifier |
+| `build` | Increase it for each file sent to a store. The `KIT_BUILD` variable replaces it |
+| `icon` | PNG of 1024 by 1024 pixels. The other sizes are made from it |
+| `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
+| `domains` | Optional. Links to these sites open the app |
+| `team` | Apple team ID. Needed for iPhone, and for `domains` |
+| `fingerprints` | SHA-256 of the signing key shown by the Play Console. Needed for `domains` |
+
+Keep `name = "app"` under `[lib]`. The Android build needs it.
+
+Run `kit check`, then `kit build`. Nothing is ever sent to a store. With `--unsigned`, `kit build` skips signing, to test the build without a certificate.
+
+### iPhone
+
+1. In the Apple developer site, create the app identifier, an **Apple Distribution** certificate and an **App Store** profile. Turn on Associated Domains if you use `domains`.
+2. Install the certificate in the Keychain of the Mac.
+3. Set `KIT_IOS_PROFILE` to the path of the `.mobileprovision` file. Set `KIT_IOS_CERTIFICATE` only if the certificate has another name.
+4. Run `kit build ios`, then send the `.ipa` with Apple's Transporter app.
+
+Keep the `.dSYM` folder next to it. It makes crash reports readable.
+
+The app declares that it only uses the system's encryption (HTTPS), and that it does not collect data. If your app collects data, such as an email, declare it in App Store Connect.
+
+### Android
+
+```sh
+export KIT_ANDROID_KEYSTORE=/full/path/upload.jks
+export KIT_ANDROID_KEYSTORE_PASSWORD=...
+export KIT_ANDROID_KEY_ALIAS=upload
+kit build android
+```
+
+If the key has its own password, also set `KIT_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
+
+### Web
+
+Run `kit build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
+
+| Address | Rule |
+|---|---|
+| An address with no file | Answer with `index.html` and status 200 |
+| `/assets/*` | Keep for one year. The names change with the content |
+| Everything else | Check for a new version on each visit |
+
+Hosts that read `_redirects` and `_headers`, such as Netlify, need nothing else. For nginx:
+
+```nginx
+location / {
+    add_header Cache-Control "no-cache";
+    try_files $uri /index.html;
+}
+location /assets/ {
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+location /.well-known/ {
+    default_type application/json;
+}
+```
+
+Your server must allow requests from the site's domain (CORS).
+
+## Current limits
+
+- One list per page.
+- The built-in words, such as "Try again", are in English.
+- The site has no page prepared by a server, so search engines may read it poorly.
 
 ## Repository
 
 | Folder | Role |
 |---|---|
 | `crates/kit` | What apps import |
-| `crates/kit-core` | Views, state and the commands sent to each system |
+| `crates/kit-core`, `crates/kit-macros` | Views, state, data, pages and the commands sent to each system |
 | `crates/kit-ios`, `crates/kit-android`, `crates/kit-web` | Display on each system |
-| `crates/kit-cli` | Builds and launches apps, and holds the project file templates |
-| `examples/blank` | Starting point for a new app |
+| `crates/kit-cli` | The `kit` command and the project templates |
+| `examples` | A blank app and a complete one |
 
 Before sending a change, run `scripts/ci.sh`. It needs `cargo-llvm-cov`.

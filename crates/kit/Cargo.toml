@@ -2,9 +2,12 @@
 name = "kit"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 kit-core.workspace = true
+kit-macros.workspace = true
+serde_json = "1"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 kit-ios.workspace = true

@@ -1,0 +1,139 @@
+package dev.kit
+
+import android.Manifest.permission.*
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.location.Location
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
+import android.util.Log
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.core.location.LocationManagerCompat
+import java.io.File
+import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.math.max
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+private const val LONGEST = 2048f
+
+private class Refusal(message: String) : Exception(message)
+
+object Device {
+    var activity: MainActivity? = null
+    var result = CompletableDeferred<Any?>()
+    private val scope = MainScope()
+    private val turn = Mutex()
+    private val app get() = Storage.app!!
+    val photos get() = File(app.cacheDir, "photos")
+
+    fun ask(id: Int, name: String) = reply(id) {
+        permit(name)
+        ""
+    }
+
+    fun photo(id: Int, source: String) = reply(id) {
+        val uri = if (source == "Camera") {
+            permit("Camera")
+            photos.mkdirs()
+            val target = FileProvider.getUriForFile(app, "${app.packageName}.kit", File(photos, "camera"))
+            target.takeIf { launch({ camera }, target) == true }
+        } else {
+            launch({ library }, PickVisualMediaRequest(ImageOnly)) as Uri?
+        }
+        withContext(Dispatchers.IO) { shrink(uri ?: throw Refusal("cancelled")) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun locate(id: Int) = reply(id) {
+        permit("Location")
+        val manager = app.getSystemService(LocationManager::class.java)
+        val providers = manager.getProviders(true) - LocationManager.PASSIVE_PROVIDER
+        if (providers.isEmpty()) throw Refusal("unavailable")
+        val place = withTimeoutOrNull(15_000) {
+            suspendCancellableCoroutine<Location> { waiting ->
+                val signal = CancellationSignal()
+                waiting.invokeOnCancellation { signal.cancel() }
+                providers.forEach { provider ->
+                    LocationManagerCompat.getCurrentLocation(manager, provider, signal, app.mainExecutor) {
+                        if (it != null && waiting.isActive) waiting.resume(it)
+                    }
+                }
+            }
+        } ?: throw Refusal("unavailable")
+        "${place.latitude},${place.longitude}"
+    }
+
+    private fun reply(id: Int, action: suspend () -> String) = scope.launch {
+        val answer = runCatching { action() }
+        val error = answer.exceptionOrNull()
+        if (error != null && error !is Refusal) Log.e("kit", "The request to the phone failed", error)
+        val text = answer.getOrNull() ?: (error as? Refusal)?.message ?: "unavailable"
+        Kit.replied(id, answer.isSuccess, text.encodeToByteArray())
+    }
+
+    private suspend fun <T> launch(launcher: MainActivity.() -> ActivityResultLauncher<T>, input: T) = turn.withLock {
+        result = CompletableDeferred()
+        try {
+            (activity ?: throw Refusal("unavailable")).launcher().launch(input)
+        } catch (_: ActivityNotFoundException) {
+            throw Refusal("unavailable")
+        }
+        result.await()
+    }
+
+    private suspend fun permit(name: String) {
+        val wanted = when (name) {
+            "Camera" -> arrayOf(CAMERA)
+            "Microphone" -> arrayOf(RECORD_AUDIO)
+            "Location" -> arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
+            else -> arrayOf(POST_NOTIFICATIONS)
+        }
+        val declared = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
+        if (declared?.contains(wanted[0]) != true) {
+            Log.e("kit", "Add ${name.lowercase()} to [package.metadata.kit.permissions] in Cargo.toml")
+            throw Refusal("undeclared")
+        }
+        val always = name == "Notifications" && Build.VERSION.SDK_INT < 33
+        fun granted() = if (always) {
+            NotificationManagerCompat.from(app).areNotificationsEnabled()
+        } else {
+            wanted.any { ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED }
+        }
+        if (granted()) return
+        if (always) throw Refusal("blocked")
+        launch({ permissions }, wanted)
+        if (granted()) return
+        val refused = "refused $name".encodeToByteArray()
+        if (activity?.shouldShowRequestPermissionRationale(wanted[0]) == true) {
+            Storage.save(true, refused, refused)
+            throw Refusal("denied")
+        }
+        throw Refusal(if (Storage.load(true, refused) == null) "denied" else "blocked")
+    }
+
+    private fun shrink(uri: Uri): String {
+        val source = ImageDecoder.createSource(app.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val scale = LONGEST / max(info.size.width, info.size.height)
+            if (scale < 1) decoder.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
+        }
+        photos.mkdirs()
+        val photo = File(photos, "${UUID.randomUUID()}.jpg")
+        photo.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        return Uri.fromFile(photo).toString()
+    }
+}

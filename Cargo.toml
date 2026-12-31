@@ -5,6 +5,7 @@ members = ["crates/*", "examples/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 [workspace.dependencies]
 kit = { path = "crates/kit" }
@@ -12,4 +13,5 @@ kit-android = { path = "crates/kit-android" }
 kit-cli = { path = "crates/kit-cli" }
 kit-core = { path = "crates/kit-core" }
 kit-ios = { path = "crates/kit-ios" }
+kit-macros = { path = "crates/kit-macros" }
 kit-web = { path = "crates/kit-web" }

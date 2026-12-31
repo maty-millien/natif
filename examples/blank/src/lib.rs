@@ -1,7 +1,7 @@
 use kit::*;
 
 fn app() -> impl View {
-    screen("Blank", text("Edit src/lib.rs to start your app"))
+    screen("Blank").content(text("Edit src/lib.rs to start your app"))
 }
 
 kit::main!(app);

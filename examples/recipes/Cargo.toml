@@ -1,0 +1,22 @@
+[package]
+name = "recipes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "app"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+kit.workspace = true
+serde = { version = "1", features = ["derive"] }
+
+[package.metadata.kit]
+name = "Recipes"
+id = "dev.kit.recipes"
+scheme = "kitrecipes"
+icon = "icon.png"
+
+[package.metadata.kit.permissions]
+camera = "Take a photo of your recipe"
