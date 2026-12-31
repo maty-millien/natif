@@ -33,6 +33,8 @@ pub struct App {
     #[serde(skip)]
     pub package: String,
     #[serde(skip)]
+    pub library: String,
+    #[serde(skip)]
     pub version: String,
     #[serde(skip)]
     pub folder: PathBuf,
@@ -130,6 +132,18 @@ impl App {
         app.icon = app.icon.map(|icon| folder.join(icon));
         app.folder = folder.into();
         app.package = text(&package["name"]);
+        app.library = package["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|target| {
+                let kinds = target["kind"].as_array().into_iter().flatten();
+                kinds
+                    .into_iter()
+                    .any(|kind| kind == "lib" || kind == "cdylib")
+            })
+            .map(|target| text(&target["name"]))
+            .unwrap_or_default();
         app.version = text(&package["version"]);
         app.root = text(&metadata["workspace_root"]).into();
         Ok(app)
@@ -192,6 +206,10 @@ mod tests {
                 "version": "1.2.0",
                 "manifest_path": "/work/notes/Cargo.toml",
                 "metadata": { "kit": config },
+                "targets": [
+                    { "kind": ["bin"], "name": "notes" },
+                    { "kind": ["lib", "cdylib"], "name": "notes_app" },
+                ],
             }],
         });
         App::find(&metadata, Path::new("/work/notes"))
@@ -201,6 +219,7 @@ mod tests {
     fn reads_the_settings() {
         let app = find(json!({ "name": "Notes", "id": "com.a.notes", "icon": "i.png" })).unwrap();
         assert_eq!((app.version.as_str(), app.build), ("1.2.0", 1));
+        assert_eq!(app.library, "notes_app");
         assert_eq!(app.icon, Some("/work/notes/i.png".into()));
     }
 

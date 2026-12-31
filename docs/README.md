@@ -361,7 +361,7 @@ fingerprints = ["12:34:..."]
 | `team` | Apple team ID. Needed for iPhone, and for `domains` |
 | `fingerprints` | SHA-256 of the signing key shown by the Play Console. Needed for `domains` |
 
-Keep `name = "app"` under `[lib]`. The Android build needs it.
+The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
 
 Run `kit check`, then `kit build`. Nothing is ever sent to a store. With `--unsigned`, `kit build` skips signing, to test the build without a certificate.
 

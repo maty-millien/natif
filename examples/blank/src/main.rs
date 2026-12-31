@@ -1,3 +1,3 @@
 fn main() {
-    app::main()
+    blank_app::main()
 }

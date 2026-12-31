@@ -1,3 +1,3 @@
 fn main() {
-    app::main()
+    recipes_app::main()
 }

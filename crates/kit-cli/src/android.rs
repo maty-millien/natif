@@ -151,7 +151,10 @@ fn project(
         let libraries = project.join("jni").join(abi);
         fs::create_dir_all(&libraries)?;
         fs::copy(
-            target_dir.join(target).join("release/libapp.so"),
+            target_dir
+                .join(target)
+                .join("release")
+                .join(format!("lib{}.so", app.library)),
             libraries.join("libapp.so"),
         )?;
     }
