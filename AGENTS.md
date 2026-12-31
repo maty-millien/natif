@@ -1,3 +1,4 @@
 - After completing your task, always run `scripts/check.sh`.
 - Don't write comments in code unless asked.
+- Write only integration tests.
 - When you finish testing, always shut down the iOS simulators and Android emulators you started, and quit the Simulator and Device Hub apps.

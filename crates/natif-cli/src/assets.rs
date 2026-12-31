@@ -170,24 +170,3 @@ fn write_paths(group: &Group, output: &mut String) {
         *output += " />\n";
     }
 }
-
-#[test]
-fn an_svg_becomes_an_android_drawable() {
-    let file = std::env::temp_dir().join(format!("natif-{}.svg", std::process::id()));
-    let shape = r#"<g transform="scale(2)"><path d="M1 1h4" fill="none" stroke="red"/></g>"#;
-    let svg =
-        |size: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {size}>{shape}</svg>"#);
-    fs::write(&file, svg(r#"viewBox="0 0 24 24""#)).unwrap();
-    let drawable = icon(file.clone()).unwrap().android();
-    assert!(drawable.contains("M2,2L10,2"), "{drawable}");
-    assert!(drawable.contains(r#"strokeWidth="2""#), "{drawable}");
-    fs::write(&file, svg(r#"viewBox="0 0 24 12""#)).unwrap();
-    assert!(
-        icon(file.clone())
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("not square")
-    );
-    fs::remove_file(file).unwrap();
-}

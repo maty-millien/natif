@@ -99,29 +99,3 @@ fn open(path: &Path) -> Result<RgbaImage> {
 fn resize(icon: &RgbaImage, size: u32) -> RgbaImage {
     imageops::thumbnail(icon, size, size)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn makes_every_size() {
-        let folder = std::env::temp_dir().join(format!("natif-icons-{}", std::process::id()));
-        crate::empty_folder(&folder).unwrap();
-        let icon = folder.join("icon.png");
-        default().save(&icon).unwrap();
-        assert!(problem(&icon).unwrap().contains("default"));
-
-        web(&icon, &folder).unwrap();
-        ios(&icon, &folder.join("Assets.xcassets")).unwrap();
-        android(&icon, &folder.join("res")).unwrap();
-        let small = image::open(folder.join("icon-32.png")).unwrap();
-        assert_eq!(small.width(), 32);
-        assert!(problem(&folder.join("icon-32.png")).unwrap().contains("32"));
-        let flat = folder.join("Assets.xcassets/AppIcon.appiconset/icon.png");
-        assert!(!image::open(flat).unwrap().color().has_alpha());
-        let color = fs::read_to_string(folder.join("res/values/icon.xml")).unwrap();
-        assert!(color.contains("#124FB8"));
-        fs::remove_dir_all(folder).unwrap();
-    }
-}

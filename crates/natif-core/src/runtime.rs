@@ -266,37 +266,3 @@ impl<T: Clone + 'static> State<T> {
         });
     }
 }
-
-#[test]
-fn closed_pages_and_rows_are_freed() {
-    use crate::api::*;
-
-    fn page() -> impl View {
-        let names = state(vec!["Ana", "Zoe"]);
-        let loaded = query(get::<String>("https://example.com"));
-        screen("Page").content((
-            button("Remove", move || names.update(|names| names.truncate(1))),
-            list(
-                names,
-                |name| *name,
-                move |name| move || text(format!("{name} {}", names.get().len())),
-            ),
-            loaded.show(text),
-        ))
-    }
-    let alive = || with(|r| (r.scopes.len(), r.values.len()));
-
-    let app = crate::test::App::launch(|| {
-        screen("Home").content(button("Open", || go(Page::new("/page".into(), page))))
-    });
-    let before = alive();
-    for _ in 0..3 {
-        app.tap("Open");
-        app.expect("Zoe 2");
-        app.tap("Remove");
-        app.expect("Ana 1");
-        app.expect_none("Zoe 2");
-        app.back();
-    }
-    assert_eq!(alive(), before);
-}

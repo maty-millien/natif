@@ -18,7 +18,7 @@ CARGO_TARGET_DIR=target/clippy cargo clippy --all-targets --all-features -- -D w
 clippy_pid=$!
 pids="$pids $clippy_pid"
 
-cargo llvm-cov --all-targets --all-features --show-missing-lines >"$logs/llvm-cov.log" 2>&1 &
+cargo llvm-cov --all-targets --all-features --show-missing-lines --fail-under-lines 80 >"$logs/llvm-cov.log" 2>&1 &
 coverage_pid=$!
 pids="$pids $coverage_pid"
 

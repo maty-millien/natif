@@ -43,20 +43,3 @@ pub fn quoted(text: &str) -> String {
         .replace('$', "\\$");
     format!("\"{text}\"")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn values_are_escaped_and_never_filled_twice() {
-        let values = [("a", xml("<{{b}}&\"'")), ("b", "no".into())];
-        assert_eq!(
-            fill("{{a}} {{b}}", &values).unwrap(),
-            "&lt;{{b}}&amp;&quot;&#39; no"
-        );
-        assert!(fill("{{c}}", &values).is_err());
-        assert_eq!(android_text("@a\\n"), "\\@a\\\\n");
-        assert_eq!(quoted("a\"$b"), "\"a\\\"\\$b\"");
-    }
-}

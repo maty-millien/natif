@@ -361,23 +361,3 @@ impl<K: 'static> Element<K> {
         self.when_wider(1280.0, style)
     }
 }
-
-#[test]
-fn text_on_the_accent_is_readable() {
-    let theme = Theme::accent(Color::hex(0x7C3AED).dark(0xFDE047));
-    assert_eq!(theme.on_accent, rgb(0xFFFFFF, 0x000000));
-    assert_eq!(Theme::accent(colors::Accent), Theme::DEFAULT);
-}
-
-#[test]
-fn a_color_can_be_transparent() {
-    const FADED: Color = colors::Accent.alpha(20);
-    let accent = Theme::DEFAULT.accent;
-    assert_eq!(
-        FADED.rgb(),
-        Rgb {
-            alpha: 51,
-            ..accent
-        }
-    );
-}

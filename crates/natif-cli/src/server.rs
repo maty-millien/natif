@@ -46,18 +46,3 @@ fn find(site: &Path, url: &str, page: bool) -> Option<PathBuf> {
     }
     page.then(|| site.join("index.html"))
 }
-
-#[test]
-fn finds_files_and_falls_back_for_pages() {
-    let site = Path::new(env!("CARGO_MANIFEST_DIR"));
-    assert_eq!(
-        find(site, "/src/lib.rs?v=1", false),
-        Some(site.join("src/lib.rs"))
-    );
-    assert_eq!(
-        find(site, "/recipes/42", true),
-        Some(site.join("index.html"))
-    );
-    assert_eq!(find(site, "/missing.js", false), None);
-    assert_eq!(find(site, "/../natif/Cargo.toml", false), None);
-}

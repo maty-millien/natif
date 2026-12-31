@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use natif::test::App;
 use natif::*;
 
@@ -292,4 +294,54 @@ fn the_device_answers_only_open_pages() {
     app.back();
     app.reply(Ok(""));
     app.expect("Finder");
+}
+
+thread_local! {
+    static TOKEN: Rc<()> = Rc::default();
+}
+
+fn token() -> Rc<()> {
+    TOKEN.with(Rc::clone)
+}
+
+fn tokens_in_use() -> usize {
+    TOKEN.with(Rc::strong_count) - 1
+}
+
+#[page("/people")]
+fn people() -> impl View {
+    let names = state(vec!["Ana", "Zoe"]);
+    let page_state = state(token());
+    let loaded = query(get::<String>("https://example.com/people"));
+    screen("People").content((
+        button("Remove", move || names.update(|names| names.truncate(1))),
+        list(
+            names,
+            |name| *name,
+            move |name| {
+                let row_state = state(token());
+                let held = token();
+                text(move || {
+                    let _ = (&held, row_state.get(), page_state.get());
+                    format!("{name} {}", names.get().len())
+                })
+            },
+        ),
+        loaded.show(text),
+    ))
+}
+
+#[test]
+fn closed_pages_and_rows_are_freed() {
+    let app = App::launch(|| screen("Home").content(button("Open", || go(people()))));
+    for _ in 0..3 {
+        app.tap("Open");
+        app.expect("Zoe 2");
+        assert_eq!(tokens_in_use(), 5);
+        app.tap("Remove");
+        app.expect("Ana 1");
+        app.expect_none("Zoe 2");
+        app.back();
+        assert_eq!(tokens_in_use(), 0);
+    }
 }
