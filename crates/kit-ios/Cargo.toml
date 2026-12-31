@@ -17,4 +17,4 @@ objc2-quartz-core = "0.3"
 objc2-security = "0.3"
 objc2-ui-kit = "0.3"
 objc2-user-notifications = "0.3"
-taffy = { version = "0.16", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }
+taffy = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }
