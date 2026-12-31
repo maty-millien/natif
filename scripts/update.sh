@@ -13,6 +13,31 @@ rustup update
 echo "Installing missing cargo tools"
 cargo install cargo-edit cargo-update cargo-audit cargo-llvm-cov
 
+echo "Updating GitHub Actions"
+actions=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*([^[:space:]#]+@[^[:space:]#]+).*/\2/p' .github/workflows/*.yml | sort -u)
+for action in $actions; do
+  name=${action%@*}
+  current=${action##*@}
+  if ! printf '%s\n' "$current" | grep -Eq '^v?[0-9]+(\.[0-9]+)*$'; then
+    echo "$action: skipped, not a version number"
+    continue
+  fi
+  repository=$(printf '%s\n' "$name" | cut -d/ -f1,2)
+  pattern=$(printf '%s\n' "$current" | sed -E 's/\./\\./g; s/[0-9]+/[0-9]+/g')
+  tags=$(git ls-remote --tags --refs "https://github.com/$repository")
+  latest=$(printf '%s\n' "$tags" | sed 's|.*refs/tags/||' | grep -E "^$pattern$" | sort -V | tail -n 1)
+  if [ -z "$latest" ]; then
+    echo "$action: no matching version found"
+    exit 1
+  fi
+  if [ "$latest" = "$current" ]; then
+    echo "$action: up to date"
+  else
+    OLD="$action" NEW="$name@$latest" perl -pi -e 's/(uses:\s*)\Q$ENV{OLD}\E(?=\s|$)/$1$ENV{NEW}/' .github/workflows/*.yml
+    echo "$action: updated to $latest"
+  fi
+done
+
 echo "Updating cargo tools and dependencies in parallel"
 cargo install-update -a >"$logs/tools.log" 2>&1 &
 tools_pid=$!
