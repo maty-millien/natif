@@ -1,4 +1,4 @@
-# Design of the native Rust framework
+# Natif specification
 
 Version 7, December 30, 2026.
 

@@ -2,7 +2,7 @@
 
 Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system.
 
-The reasons behind the design, and what is planned later, are in [DESIGN.md](DESIGN.md).
+The reasons behind the design, and what is planned later, are in [SPEC.md](SPEC.md).
 
 ## Start
 
