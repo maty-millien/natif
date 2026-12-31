@@ -9,9 +9,9 @@ name = "blank_app"
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
-kit.workspace = true
+natif.workspace = true
 
-[package.metadata.kit]
+[package.metadata.natif]
 name = "Blank"
-id = "dev.kit.blank"
+id = "dev.natif.blank"
 icon = "icon.png"

@@ -1,4 +1,4 @@
-customElements.define("kit-video", class extends HTMLElement {
+customElements.define("natif-video", class extends HTMLElement {
   static observedAttributes = ["value"];
 
   video = document.createElement("video");

@@ -1,4 +1,4 @@
-use kit::*;
+use natif::*;
 use serde::{Deserialize, Serialize};
 
 const API: &str = "https://dummyjson.com";

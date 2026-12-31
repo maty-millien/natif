@@ -8,10 +8,10 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-kit = { path = "crates/kit" }
-kit-android = { path = "crates/kit-android" }
-kit-cli = { path = "crates/kit-cli" }
-kit-core = { path = "crates/kit-core" }
-kit-ios = { path = "crates/kit-ios" }
-kit-macros = { path = "crates/kit-macros" }
-kit-web = { path = "crates/kit-web" }
+natif = { path = "crates/natif" }
+natif-android = { path = "crates/natif-android" }
+natif-cli = { path = "crates/natif-cli" }
+natif-core = { path = "crates/natif-core" }
+natif-ios = { path = "crates/natif-ios" }
+natif-macros = { path = "crates/natif-macros" }
+natif-web = { path = "crates/natif-web" }

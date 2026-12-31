@@ -1,2 +1,0 @@
--keep class dev.kit.** { *; }
--keepattributes SourceFile,LineNumberTable

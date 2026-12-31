@@ -4,7 +4,7 @@ mod profile;
 mod recipes;
 mod shopping;
 
-use kit::*;
+use natif::*;
 
 fn app() -> impl View {
     before_request(api::add_token);
@@ -17,7 +17,7 @@ fn app() -> impl View {
     .theme(Theme::accent(Color::hex(0xC2410C).dark(0xFB923C)))
 }
 
-kit::main!(app);
+natif::main!(app);
 
 #[cfg(test)]
 mod tests;

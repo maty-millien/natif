@@ -1,4 +1,4 @@
-package dev.kit
+package dev.natif
 
 import android.R
 import android.widget.VideoView

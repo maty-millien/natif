@@ -1,5 +1,5 @@
-use kit::json;
-use kit::test::App;
+use natif::json;
+use natif::test::App;
 
 use super::app;
 

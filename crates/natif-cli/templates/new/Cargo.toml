@@ -1,0 +1,19 @@
+[package]
+name = "{{package}}"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+name = "app"
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+natif = {{natif}}
+
+[package.metadata.natif]
+name = "{{name}}"
+id = "com.example.{{id}}"
+build = 1
+icon = "icon.png"
+
+[workspace]

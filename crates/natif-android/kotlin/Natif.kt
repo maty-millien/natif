@@ -1,0 +1,147 @@
+package dev.natif
+
+import android.app.Application
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+object Natif {
+    val tabs = mutableStateListOf<Tab>()
+    val alerts = mutableStateListOf<JSONObject>()
+    var tab by mutableIntStateOf(0)
+    var theme by mutableStateOf(JSONObject())
+    var panel by mutableStateOf<Node?>(null)
+    private val nodes = HashMap<Int, Node>()
+    private val main = Handler(Looper.getMainLooper())
+
+    init {
+        System.loadLibrary("app")
+    }
+
+    @JvmStatic private external fun start()
+    @JvmStatic external fun tap(id: Int)
+    @JvmStatic external fun input(id: Int, text: ByteArray)
+    @JvmStatic external fun submitted(id: Int)
+    @JvmStatic external fun toggled(id: Int, on: Boolean)
+    @JvmStatic external fun chosen(id: Int, index: Int)
+    @JvmStatic external fun slid(id: Int, value: Double)
+    @JvmStatic external fun replied(id: Int, ok: Boolean, text: ByteArray)
+    @JvmStatic private external fun row(list: Int, index: Int): Int
+    @JvmStatic private external fun freeRow(row: Int)
+    @JvmStatic private external fun popped()
+    @JvmStatic private external fun panelClosed()
+    @JvmStatic private external fun selected(tab: Int)
+    @JvmStatic external fun open(path: ByteArray)
+    @JvmStatic external fun resized(width: Float)
+    @JvmStatic private external fun fetched(id: Int, status: Int, body: ByteArray)
+    @JvmStatic private external fun answered(alert: Int, button: Int)
+
+    fun launch(app: Application): Boolean {
+        if (Storage.app != null) return false
+        Storage.app = app
+        Device.photos.deleteRecursively()
+        start()
+        return true
+    }
+
+    fun back() {
+        tabs[tab].stack.run { if (size > 1) removeAt(lastIndex) else return }
+        popped()
+    }
+
+    fun select(index: Int) {
+        if (index == tab) return
+        tab = index
+        selected(index)
+    }
+
+    fun closePanel(closed: Node) {
+        if (panel !== closed) return
+        panel = null
+        panelClosed()
+    }
+
+    fun answer(alert: JSONObject, button: Int) {
+        if (alerts.remove(alert)) answered(alert.getInt("id"), button)
+    }
+
+    fun build(list: Node, key: Long, index: Int): Node? {
+        if (!list.alive) return null
+        val row = list.rows[key]?.takeIf { it.alive } ?: nodes[row(list.id, index)] ?: return null
+        list.rows[key] = row
+        if (!list.seen.add(key)) settle(row)
+        row.uses++
+        return row
+    }
+
+    private fun settle(node: Node) {
+        node.motion = 1f
+        node.children.forEach(::settle)
+    }
+
+    fun release(list: Node, key: Long, row: Node) {
+        if (--row.uses > 0 || !row.alive) return
+        list.rows.remove(key)
+        freeRow(row.id)
+    }
+
+    @JvmStatic fun apply(batch: ByteArray) {
+        JSONArray(batch.decodeToString()).items<Any>().forEach { op ->
+            if (op is JSONObject) op.entry(::apply) else apply(op as String, op)
+        }
+    }
+
+    private fun apply(name: String, data: Any) {
+        val fields = data as? JSONObject ?: JSONObject()
+        val items = (data as? JSONArray)?.items<Any>().orEmpty()
+        val node = nodes[items.firstOrNull() ?: data]
+        when (name) {
+            "Theme" -> theme = fields
+            "Create" -> (items[0] as Int).let { nodes[it] = Node(it, items[1] as String) }
+            "Set" -> node?.let { (items[1] as JSONObject).entry(it::set) }
+            "Insert" -> nodes.getValue(fields.getInt("child")).let {
+                it.parent = nodes.getValue(fields.getInt("parent"))
+                it.parent!!.children.add(fields.getInt("index"), it)
+            }
+            "Remove" -> node?.let {
+                it.parent?.children?.remove(it)
+                forget(it)
+            }
+            "Rows" -> node?.run {
+                keys = (items[1] as JSONArray).items<Number>().map { it.toLong() }
+                seen.retainAll(keys.toSet())
+            }
+            "Tabs" -> (data as JSONArray).items<JSONObject>().mapTo(tabs) {
+                Tab(it.getString("title"), it.get("icon"), page(it))
+            }
+            "Select" -> tab = data as Int
+            "Push" -> tabs[tab].stack.add(page(fields))
+            "Pop" -> tabs[tab].stack.run { removeAt(lastIndex) }
+            "Panel" -> panel = node
+            "ClosePanel" -> panel = null
+            "Alert" -> alerts.add(fields)
+            "Ask" -> Device.ask(items[0] as Int, items[1] as String)
+            "Photo" -> Device.photo(items[0] as Int, items[1] as String)
+            "Locate" -> Device.locate(data as Int)
+            "Fetch" -> Network.fetch(items[1] as JSONObject) { status, body ->
+                main.post { fetched(items[0] as Int, status, body) }
+            }
+        }
+    }
+
+    private fun page(json: JSONObject) = Page(nodes.getValue(json.getInt("screen")), json.getString("path"))
+
+    private fun forget(node: Node) {
+        nodes.remove(node.id)
+        node.alive = false
+        (node.children + node.rows.values).forEach(::forget)
+    }
+}
+
+@Suppress("UNCHECKED_CAST")
+internal fun <T> JSONArray.items() = List(length()) { get(it) as T }
+
+private fun JSONObject.entry(action: (String, Any) -> Unit) = keys().next().let { action(it, get(it)) }

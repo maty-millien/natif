@@ -1,0 +1,2 @@
+-keep class dev.natif.** { *; }
+-keepattributes SourceFile,LineNumberTable

@@ -1,0 +1,22 @@
+[package]
+name = "natif"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+natif-core.workspace = true
+natif-macros.workspace = true
+serde_json = "1"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+natif-ios.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+natif-android.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+natif-web.workspace = true
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))'.dependencies]
+natif-cli.workspace = true

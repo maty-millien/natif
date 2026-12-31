@@ -1,0 +1,3 @@
+<resources>
+    <style name="Natif" parent="android:Theme.Material.NoActionBar" />
+</resources>

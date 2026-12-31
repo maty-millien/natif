@@ -63,7 +63,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 name = "blank"
 version = "0.1.0"
 dependencies = [
- "kit",
+ "natif",
 ]
 
 [[package]]
@@ -360,92 +360,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kit"
-version = "0.1.0"
-dependencies = [
- "kit-android",
- "kit-cli",
- "kit-core",
- "kit-ios",
- "kit-macros",
- "kit-web",
- "serde_json",
-]
-
-[[package]]
-name = "kit-android"
-version = "0.1.0"
-dependencies = [
- "jni",
- "kit-core",
- "serde_json",
-]
-
-[[package]]
-name = "kit-cli"
-version = "0.1.0"
-dependencies = [
- "image",
- "mime_guess",
- "plist",
- "read-fonts",
- "serde",
- "serde_json",
- "tiny_http",
- "usvg",
-]
-
-[[package]]
-name = "kit-core"
-version = "0.1.0"
-dependencies = [
- "fnv",
- "inventory",
- "percent-encoding",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "kit-ios"
-version = "0.1.0"
-dependencies = [
- "block2",
- "kit-core",
- "objc2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-location",
- "objc2-foundation",
- "objc2-photos-ui",
- "objc2-quartz-core",
- "objc2-security",
- "objc2-ui-kit",
- "objc2-user-notifications",
- "taffy",
-]
-
-[[package]]
-name = "kit-macros"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.15",
-]
-
-[[package]]
-name = "kit-web"
-version = "0.1.0"
-dependencies = [
- "js-sys",
- "kit-core",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
-
-[[package]]
 name = "kurbo"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -519,6 +433,92 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "natif"
+version = "0.1.0"
+dependencies = [
+ "natif-android",
+ "natif-cli",
+ "natif-core",
+ "natif-ios",
+ "natif-macros",
+ "natif-web",
+ "serde_json",
+]
+
+[[package]]
+name = "natif-android"
+version = "0.1.0"
+dependencies = [
+ "jni",
+ "natif-core",
+ "serde_json",
+]
+
+[[package]]
+name = "natif-cli"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "mime_guess",
+ "plist",
+ "read-fonts",
+ "serde",
+ "serde_json",
+ "tiny_http",
+ "usvg",
+]
+
+[[package]]
+name = "natif-core"
+version = "0.1.0"
+dependencies = [
+ "fnv",
+ "inventory",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "natif-ios"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "natif-core",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-location",
+ "objc2-foundation",
+ "objc2-photos-ui",
+ "objc2-quartz-core",
+ "objc2-security",
+ "objc2-ui-kit",
+ "objc2-user-notifications",
+ "taffy",
+]
+
+[[package]]
+name = "natif-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.15",
+]
+
+[[package]]
+name = "natif-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "natif-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]
@@ -923,7 +923,7 @@ dependencies = [
 name = "recipes"
 version = "0.1.0"
 dependencies = [
- "kit",
+ "natif",
  "serde",
 ]
 

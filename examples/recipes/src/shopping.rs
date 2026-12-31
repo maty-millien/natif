@@ -1,4 +1,4 @@
-use kit::*;
+use natif::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]

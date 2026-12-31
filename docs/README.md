@@ -1,41 +1,41 @@
-# Kit
+# Natif
 
-Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system. The name `kit` is provisional.
+Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system.
 
 The reasons behind the design, and what is planned later, are in [DESIGN.md](DESIGN.md).
 
 ## Start
 
 ```sh
-cargo install --path crates/kit-cli
-kit new my-notes
+cargo install --path crates/natif-cli
+natif new my-notes
 cd my-notes
-kit run web
+natif run web
 ```
 
-The new app can be in any folder. It uses this copy of kit. To use a Git repository instead, add `--git <url>` to `kit new`.
+The new app can be in any folder. It uses this copy of natif. To use a Git repository instead, add `--git <url>` to `natif new`.
 
 | Command | Result |
 |---|---|
-| `kit new <name>` | Creates an app, with an icon and a test |
-| `kit run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000 |
-| `kit check` | Lists what is missing before publishing |
-| `kit build <ios, android or web>` | Builds the files to publish, in `target/dist/` |
+| `natif new <name>` | Creates an app, with an icon and a test |
+| `natif run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000 |
+| `natif check` | Lists what is missing before publishing |
+| `natif build <ios, android or web>` | Builds the files to publish, in `target/dist/` |
 | `cargo test` | Runs the app's tests, without a phone |
 
-Inside an app, `cargo run` does the same as `kit`, for example `cargo run web`. After a code change, run the command again.
+Inside an app, `cargo run` does the same as `natif`, for example `cargo run web`. After a code change, run the command again.
 
 A complete app is in `examples/recipes`.
 
 ## What you need
 
-These commands are only tested on a Mac with an Apple chip. If a tool is missing, `kit` says which one and how to install it.
+These commands are only tested on a Mac with an Apple chip. If a tool is missing, `natif` says which one and how to install it.
 
 | System | Tools |
 |---|---|
 | **All** | Rust |
 | **iPhone** | Xcode with an iOS 26 simulator or newer |
-| **Android** | Java 21, Gradle, the Android command line tools with the NDK, and an emulator named `kit` or a connected phone |
+| **Android** | Java 21, Gradle, the Android command line tools with the NDK, and an emulator named `natif` or a connected phone |
 | **Web** | Nothing more, or Node if the app uses npm packages. The first build installs two tools in `target/` and takes a few minutes |
 
 | Variable | Use |
@@ -49,7 +49,7 @@ These commands are only tested on a Mac with an Apple chip. If a tool is missing
 The app is in `src/lib.rs`.
 
 ```rust
-use kit::*;
+use natif::*;
 
 fn app() -> impl View {
     let count = state(0);
@@ -59,11 +59,11 @@ fn app() -> impl View {
     ))
 }
 
-kit::main!(app);
+natif::main!(app);
 
 #[test]
 fn counts_taps() {
-    let app = kit::test::App::launch(app);
+    let app = natif::test::App::launch(app);
     app.tap("Add");
     app.expect("1 taps");
 }
@@ -200,7 +200,7 @@ fn recipe(id: u64) -> Call<Recipe> {
 
 ### Native components
 
-When kit has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in folders next to the app's `Cargo.toml`.
+When natif has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in folders next to the app's `Cargo.toml`.
 
 ```rust
 let volume = state("0.5".to_string());
@@ -216,8 +216,8 @@ native("Slider", volume)
 ```swift
 import UIKit
 
-@objc(KitSlider)
-final class KitSlider: UIView {
+@objc(NatifSlider)
+final class NatifSlider: UIView {
     private let slider = UISlider()
 
     @objc var send: ((String) -> Void)?
@@ -244,7 +244,7 @@ final class KitSlider: UIView {
 `android/Components.kt`
 
 ```kotlin
-package dev.kit
+package dev.natif
 
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
@@ -260,7 +260,7 @@ val components: Map<String, @Composable (value: String, send: (String) -> Unit, 
 `web/slider.js`
 
 ```js
-customElements.define("kit-slider", class extends HTMLElement {
+customElements.define("natif-slider", class extends HTMLElement {
   static observedAttributes = ["value"];
 
   input = Object.assign(document.createElement("input"), { type: "range", max: 1, step: "any" });
@@ -280,27 +280,27 @@ customElements.define("kit-slider", class extends HTMLElement {
 
 | Rule | iPhone | Android | Web |
 |---|---|---|---|
-| **Name for `"Slider"`** | `@objc(KitSlider)` | `"Slider"` in `components` | `<kit-slider>` |
+| **Name for `"Slider"`** | `@objc(NatifSlider)` | `"Slider"` in `components` | `<natif-slider>` |
 | **Files** | `ios/*.swift` | `android/*.kt`, with one `components` map | `web/*.js`, which can import each other only with an npm package |
 
 - The value and the events are texts. Use JSON to send several values.
 - The size comes from the style. The default height is 200 points.
-- For a permission that kit does not ask for itself, such as contacts, declare it as below. The component must ask the user.
+- For a permission that natif does not ask for itself, such as contacts, declare it as below. The component must ask the user.
 
 #### Libraries
 
 ```toml
-[package.metadata.kit.ios]
+[package.metadata.natif.ios]
 plist = { NSContactsUsageDescription = "Find your friends" }
 packages = [
     { url = "https://github.com/onevcat/Kingfisher", version = "8.9.0", products = ["Kingfisher"] },
 ]
 
-[package.metadata.kit.android]
+[package.metadata.natif.android]
 permissions = ["android.permission.READ_CONTACTS"]
 libraries = ["com.airbnb.android:lottie-compose:6.6.7"]
 
-[package.metadata.kit.web]
+[package.metadata.natif.web]
 packages = ["leaflet@1.9.4"]
 ```
 
@@ -315,7 +315,7 @@ packages = ["leaflet@1.9.4"]
 Declare what the app needs, with the reason shown to users.
 
 ```toml
-[package.metadata.kit.permissions]
+[package.metadata.natif.permissions]
 camera = "Take a photo of your recipe"
 location = "Show the shops near you"
 ```
@@ -327,20 +327,20 @@ location = "Show the shops near you"
 | Get the position | `location(\|result\| ...)` | `location` |
 | Only ask the user | `ask(Permission::Notifications, \|result\| ...)` | `camera`, `microphone`, `location` or `notifications` |
 
-- kit asks the user when needed. A refusal is `Denied`, `Blocked` (only the system settings can change it), `Undeclared`, `Cancelled` or `Unavailable`. `to_string()` gives a message to show.
+- natif asks the user when needed. A refusal is `Denied`, `Blocked` (only the system settings can change it), `Undeclared`, `Cancelled` or `Unavailable`. `to_string()` gives a message to show.
 - `image(photo)` shows a photo. It is lost when the app is closed, so send it to your server to keep it, with `post(url).file("photo", photo)`. If the request also has a `.json(...)` body, it becomes the part named `data`.
 - The function does not run if its page was closed in the meantime.
 
 ### Tests
 
-`kit::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo or a position. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo or a position. See `examples/recipes/src/tests.rs`.
 
 ## Publish an app
 
 The settings are in the app's `Cargo.toml`. The version comes from `version` under `[package]`.
 
 ```toml
-[package.metadata.kit]
+[package.metadata.natif]
 name = "My notes"
 id = "com.mycompany.notes"
 build = 1
@@ -354,7 +354,7 @@ fingerprints = ["12:34:..."]
 | Setting | Meaning |
 |---|---|
 | `name`, `id` | Name shown to users, and unique identifier. Use only letters, digits and dots in the identifier |
-| `build` | Increase it for each file sent to a store. The `KIT_BUILD` variable replaces it |
+| `build` | Increase it for each file sent to a store. The `NATIF_BUILD` variable replaces it |
 | `icon` | PNG of 1024 by 1024 pixels. The other sizes are made from it |
 | `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
 | `domains` | Optional. Links to these sites open the app |
@@ -363,14 +363,14 @@ fingerprints = ["12:34:..."]
 
 The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
 
-Run `kit check`, then `kit build`. Nothing is ever sent to a store. With `--unsigned`, `kit build` skips signing, to test the build without a certificate.
+Run `natif check`, then `natif build`. Nothing is ever sent to a store. With `--unsigned`, `natif build` skips signing, to test the build without a certificate.
 
 ### iPhone
 
 1. In the Apple developer site, create the app identifier, an **Apple Distribution** certificate and an **App Store** profile. Turn on Associated Domains if you use `domains`.
 2. Install the certificate in the Keychain of the Mac.
-3. Set `KIT_IOS_PROFILE` to the path of the `.mobileprovision` file. Set `KIT_IOS_CERTIFICATE` only if the certificate has another name.
-4. Run `kit build ios`, then send the `.ipa` with Apple's Transporter app.
+3. Set `NATIF_IOS_PROFILE` to the path of the `.mobileprovision` file. Set `NATIF_IOS_CERTIFICATE` only if the certificate has another name.
+4. Run `natif build ios`, then send the `.ipa` with Apple's Transporter app.
 
 Keep the `.dSYM` folder next to it. It makes crash reports readable.
 
@@ -379,17 +379,17 @@ The app declares that it only uses the system's encryption (HTTPS), and that it 
 ### Android
 
 ```sh
-export KIT_ANDROID_KEYSTORE=/full/path/upload.jks
-export KIT_ANDROID_KEYSTORE_PASSWORD=...
-export KIT_ANDROID_KEY_ALIAS=upload
-kit build android
+export NATIF_ANDROID_KEYSTORE=/full/path/upload.jks
+export NATIF_ANDROID_KEYSTORE_PASSWORD=...
+export NATIF_ANDROID_KEY_ALIAS=upload
+natif build android
 ```
 
-If the key has its own password, also set `KIT_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
+If the key has its own password, also set `NATIF_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
 
 ### Web
 
-Run `kit build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
+Run `natif build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
 
 | Address | Rule |
 |---|---|
@@ -424,10 +424,10 @@ Your server must allow requests from the site's domain (CORS).
 
 | Folder | Role |
 |---|---|
-| `crates/kit` | What apps import |
-| `crates/kit-core`, `crates/kit-macros` | Views, state, data, pages and the commands sent to each system |
-| `crates/kit-ios`, `crates/kit-android`, `crates/kit-web` | Display on each system |
-| `crates/kit-cli` | The `kit` command and the project templates |
+| `crates/natif` | What apps import |
+| `crates/natif-core`, `crates/natif-macros` | Views, state, data, pages and the commands sent to each system |
+| `crates/natif-ios`, `crates/natif-android`, `crates/natif-web` | Display on each system |
+| `crates/natif-cli` | The `natif` command and the project templates |
 | `examples` | A blank app and a complete one |
 
 Before sending a change, run `scripts/check.sh`. It needs `cargo-llvm-cov`.

@@ -1,0 +1,29 @@
+pub use natif_core::{api::*, test};
+pub use natif_macros::page;
+pub use serde_json::json;
+
+#[cfg(target_os = "android")]
+pub use natif_android::run;
+#[cfg(target_os = "ios")]
+pub use natif_ios::run;
+#[cfg(target_arch = "wasm32")]
+pub use natif_web::run;
+#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+pub fn run<V: View>(_: fn() -> V) {
+    natif_cli::main()
+}
+
+#[macro_export]
+macro_rules! main {
+    ($app:path) => {
+        pub fn main() {
+            $crate::run($app)
+        }
+
+        #[cfg(target_os = "android")]
+        #[unsafe(no_mangle)]
+        extern "C" fn natif_main() {
+            main()
+        }
+    };
+}

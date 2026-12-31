@@ -1,0 +1,205 @@
+package dev.natif
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.util.lerp
+import org.json.JSONObject
+
+class Rgb(val light: Color, val dark: Color) {
+    constructor(json: JSONObject) : this(color(json, "light"), color(json, "dark"))
+
+    val clear get() = Rgb(light.copy(alpha = 0f), dark.copy(alpha = 0f))
+
+    @Composable fun now() = if (isSystemInDarkTheme()) dark else light
+}
+
+private fun color(json: JSONObject, name: String) = Color(json.getLong(name) or (json.getLong("alpha") shl 24))
+
+class Gradient(val from: Rgb, val to: Rgb, private val direction: String) {
+    constructor(json: JSONObject) :
+        this(Rgb(json.getJSONObject("from")), Rgb(json.getJSONObject("to")), json.getString("direction"))
+
+    val clear get() = mix(from.clear, to.clear)
+
+    fun mix(from: Rgb, to: Rgb) = Gradient(from, to, direction)
+
+    @Composable fun brush(): Brush {
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl && direction != "Down"
+        val far = Float.POSITIVE_INFINITY
+        val end = if (direction == "Down" || rtl) 0f else far
+        val bottom = if (direction == "End") 0f else far
+        return Brush.linearGradient(
+            listOf(from.now(), to.now()),
+            Offset(if (rtl) far else 0f, 0f),
+            Offset(end, bottom),
+        )
+    }
+}
+
+class Style(private val json: JSONObject = JSONObject()) : Cloneable {
+    val padding = json.optJSONObject("padding").let { edges ->
+        fun edge(name: String) = (edges?.getDouble(name) ?: 0.0).dp
+        PaddingValues(edge("start"), edge("top"), edge("end"), edge("bottom"))
+    }
+    val gap = (number("gap") ?: 0f).dp
+    var width = number("width")?.dp
+        private set
+    var height = number("height")?.dp
+        private set
+    val maxWidth = number("max_width")?.dp
+    val grow = json.optBoolean("grow")
+    val align = name("align")
+    val justify = name("justify")
+    var background = color("background")
+        private set
+    var color = color("color")
+        private set
+    var radius = (number("radius") ?: 0f).dp
+        private set
+    var border = json.optJSONArray("border")?.let { it.getDouble(0).dp to Rgb(it.getJSONObject(1)) }
+        private set
+    val shadow = name("shadow")
+    val font = name("font")
+    val weight = name("weight")
+    val textAlign = name("text_align")
+    val maxLines = number("max_lines")?.toInt() ?: Int.MAX_VALUE
+    val place = when (name("place")) {
+        "TopStart" -> Alignment.TopStart
+        "Top" -> Alignment.TopCenter
+        "TopEnd" -> Alignment.TopEnd
+        "Start" -> Alignment.CenterStart
+        "Center" -> Alignment.Center
+        "End" -> Alignment.CenterEnd
+        "BottomStart" -> Alignment.BottomStart
+        "Bottom" -> Alignment.BottomCenter
+        "BottomEnd" -> Alignment.BottomEnd
+        else -> null
+    }
+
+    val columns = number("columns")?.toInt() ?: 1
+    val family = name("family")
+    val textSize = number("text_size")
+    val animate = number("animate")?.toInt()
+    var gradient = json.optJSONObject("gradient")?.let(::Gradient)
+        private set
+    var opacity = number("opacity") ?: 1f
+        private set
+    var scale = number("scale") ?: 1f
+        private set
+    var rotate = number("rotate") ?: 0f
+        private set
+    var offset = json.optJSONArray("offset")?.let { DpOffset(it.getDouble(0).dp, it.getDouble(1).dp) } ?: DpOffset.Zero
+        private set
+
+    fun over(base: Style) = Style(JSONObject(base.json.toString())).also { merged ->
+        json.keys().forEach { if (!json.isNull(it) && (it != "radius" || radius > 0.dp)) merged.json.put(it, json.get(it)) }
+    }.let { Style(it.json) }
+
+    fun after(old: Style, part: Float, still: Boolean) = (clone() as Style).apply {
+        opacity = lerp(old.opacity, opacity, part)
+        if (still) return@apply
+        scale = lerp(old.scale, scale, part)
+        rotate = lerp(old.rotate, rotate, part)
+        offset = lerp(old.offset, offset, part)
+        radius = lerp(old.radius, radius, part)
+        width = both(old.width, width) { a, b -> lerp(a, b, part) }
+        height = both(old.height, height) { a, b -> lerp(a, b, part) }
+        color = both(old.color, color) { a, b -> mix(a, b, part) }
+        border = both(old.border, border) { a, b -> lerp(a.first, b.first, part) to mix(a.second, b.second, part) }
+        background = both(old.background ?: background?.clear, background ?: old.background?.clear) { a, b -> mix(a, b, part) }
+        gradient = both(old.gradient ?: gradient?.clear, gradient ?: old.gradient?.clear) { a, b ->
+            b.mix(mix(a.from, b.from, part), mix(a.to, b.to, part))
+        }
+    }
+
+    private fun mix(a: Rgb, b: Rgb, part: Float) = Rgb(lerp(a.light, b.light, part), lerp(a.dark, b.dark, part))
+    private fun <T> both(a: T?, b: T?, mix: (T, T) -> T) = if (a == null || b == null) b else mix(a, b)
+
+    fun paddingOr(default: PaddingValues) = if (padding == PaddingValues()) default else padding
+    fun shapeOr(default: Shape) = if (radius > 0.dp) RoundedCornerShape(radius) else default
+    @Composable fun stroke() = border?.let { (width, color) -> BorderStroke(width, color.now()) }
+
+    private fun number(name: String) = json.optDouble(name).takeUnless { it.isNaN() }?.toFloat()
+    private fun name(name: String) = if (json.isNull(name)) null else json.getString(name)
+    private fun color(name: String) = json.optJSONObject(name)?.let(::Rgb)
+}
+
+internal val screenStyle =
+    Style(JSONObject("""{"gap":12,"padding":{"top":16,"end":16,"bottom":16,"start":16}}"""))
+
+class Node(val id: Int, val kind: String) {
+    var parent: Node? = null
+    var alive = true
+    var uses = 0
+    val rows = HashMap<Long, Node>()
+    val seen = HashSet<Long>()
+    val children = mutableStateListOf<Node>()
+    val props = mutableStateMapOf<String, Any>()
+    var keys by mutableStateOf<List<Long>>(emptyList())
+    val field = TextFieldState()
+    val list = LazyListState()
+    val scroll = ScrollState(0)
+    var shown = false
+    var motion by mutableFloatStateOf(1f)
+    private var old = Style()
+
+    val text get() = props["Text"] as String? ?: ""
+    val placeholder get() = props["Placeholder"] as String? ?: ""
+    val icon get() = props["Icon"]
+    val label get() = props["Label"] as String?
+    val enabled get() = props["Enabled"] != false
+    val tappable get() = props["Tappable"] == true
+    val style get() = props["Style"] as Style?
+    val look: Style get() {
+        val target = style ?: Style()
+        return if (motion == 1f) target else target.after(old, motion, still)
+    }
+    val fills: Boolean get() = kind == "List" || kind in setOf("Col", "Layers") && children.any { it.fills }
+
+    fun set(prop: String, value: Any) {
+        val style = if (prop == "Style" || prop == "Enter") Style(value as JSONObject) else null
+        if (prop == "Enter") {
+            motion = 0f
+        } else if (style != null && !shown) {
+            old = (props["Enter"] as Style?)?.over(style) ?: style
+        } else if (style != null) {
+            old = look
+            motion = if (style.animate == null) 1f else 0f
+        }
+        props[prop] = style ?: value
+        if (prop == "Value" && !field.text.contentEquals(value as String)) {
+            field.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+
+    fun typed() {
+        val text = field.text.toString()
+        if (text != (props["Value"] ?: "")) change(text)
+    }
+
+    fun change(text: String) {
+        props["Value"] = text
+        Natif.input(id, text.encodeToByteArray())
+    }
+}
+
+class Page(val node: Node, val path: String)
+
+class Tab(val title: String, val icon: Any, root: Page) {
+    val stack = mutableStateListOf(root)
+}

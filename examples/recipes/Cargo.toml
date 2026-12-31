@@ -9,14 +9,14 @@ name = "recipes_app"
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
-kit.workspace = true
+natif.workspace = true
 serde = { version = "1", features = ["derive"] }
 
-[package.metadata.kit]
+[package.metadata.natif]
 name = "Recipes"
-id = "dev.kit.recipes"
-scheme = "kitrecipes"
+id = "dev.natif.recipes"
+scheme = "natifrecipes"
 icon = "icon.png"
 
-[package.metadata.kit.permissions]
+[package.metadata.natif.permissions]
 camera = "Take a photo of your recipe"

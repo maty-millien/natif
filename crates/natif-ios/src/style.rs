@@ -1,0 +1,455 @@
+use std::ptr::NonNull;
+
+use block2::{RcBlock, StackBlock};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{AnyThread, ClassType, Message, define_class, msg_send};
+use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSNumber, NSString};
+use objc2_quartz_core::CAGradientLayer;
+use objc2_ui_kit::*;
+
+use natif_core::{Align, Direction, Edges, Font, Gradient, Icon, Kind, Rgb, Shadow, Style, Weight};
+
+use crate::app::{app, later, theme, with_node};
+use crate::log;
+use crate::node::Node;
+
+const FIELD_RADIUS: f32 = 10.0;
+const SMALL_ICON: f64 = 24.0;
+const ENTER_TIME: u32 = 250;
+
+pub fn color(rgb: Rgb) -> Retained<UIColor> {
+    let provider = RcBlock::new(move |traits: NonNull<UITraitCollection>| {
+        let dark = unsafe { traits.as_ref().userInterfaceStyle() } == UIUserInterfaceStyle::Dark;
+        let alpha = f64::from(rgb.alpha) / 255.0;
+        let hex = if dark { rgb.dark } else { rgb.light };
+        let channel = |shift: u32| f64::from((hex >> shift) & 0xFF) / 255.0;
+        let color =
+            UIColor::colorWithRed_green_blue_alpha(channel(16), channel(8), channel(0), alpha);
+        NonNull::new(Retained::autorelease_ptr(color)).unwrap()
+    });
+    unsafe { UIColor::colorWithDynamicProvider(&provider) }
+}
+
+fn font(style: Style) -> Retained<UIFont> {
+    unsafe {
+        let (size, text_style) = match style.font.unwrap_or(Font::Body) {
+            Font::Small => (13.0, UIFontTextStyleFootnote),
+            Font::Body => (17.0, UIFontTextStyleBody),
+            Font::Large => (20.0, UIFontTextStyleTitle3),
+            Font::Title => (28.0, UIFontTextStyleTitle1),
+            Font::Display => (34.0, UIFontTextStyleLargeTitle),
+        };
+        let weight = match style.weight.unwrap_or(Weight::Regular) {
+            Weight::Regular => UIFontWeightRegular,
+            Weight::Medium => UIFontWeightMedium,
+            Weight::Semibold => UIFontWeightSemibold,
+            Weight::Bold => UIFontWeightBold,
+        };
+        let size = style.text_size.map_or(size, f64::from);
+        let family = style.family.or(theme().family).and_then(|family| {
+            let name = NSString::from_str(family);
+            if UIFont::fontNamesForFamilyName(&name).is_empty() {
+                log(&format!("fonts/ has no family named {family}"));
+                return None;
+            }
+            let traits = NSDictionary::from_slices(
+                &[UIFontWeightTrait],
+                &[&*NSNumber::new_f64(weight) as &AnyObject],
+            );
+            let attributes = NSDictionary::from_slices(
+                &[
+                    UIFontDescriptorFamilyAttribute,
+                    UIFontDescriptorTraitsAttribute,
+                ],
+                &[&*name as &AnyObject, &*traits],
+            );
+            let descriptor = UIFontDescriptor::fontDescriptorWithFontAttributes(&attributes);
+            Some(UIFont::fontWithDescriptor_size(&descriptor, size))
+        });
+        let font = family.unwrap_or_else(|| UIFont::systemFontOfSize_weight(size, weight));
+        UIFontMetrics::metricsForTextStyle(text_style).scaledFontForFont(&font)
+    }
+}
+
+fn font_attributes(style: Style) -> Retained<NSDictionary<NSString, AnyObject>> {
+    let font = font(style);
+    NSDictionary::from_slices(&[unsafe { NSFontAttributeName }], &[&*font as &AnyObject])
+}
+
+pub fn bar_font(
+    text_size: f32,
+    weight: Weight,
+) -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
+    theme().family?;
+    Some(font_attributes(Style {
+        text_size: Some(text_size),
+        weight: Some(weight),
+        ..Style::default()
+    }))
+}
+
+pub fn apply_to_bar(bar: &UINavigationBar) {
+    unsafe {
+        bar.setTitleTextAttributes(bar_font(17.0, Weight::Semibold).as_deref());
+        bar.setLargeTitleTextAttributes(bar_font(34.0, Weight::Bold).as_deref());
+    }
+}
+
+fn animate(milliseconds: u32, change: impl Fn()) {
+    UIView::animateWithSpringDuration_bounce_initialSpringVelocity_delay_options_animations_completion(
+        f64::from(milliseconds) / 1000.0,
+        0.0,
+        0.0,
+        0.0,
+        UIViewAnimationOptions::AllowUserInteraction | UIViewAnimationOptions::BeginFromCurrentState,
+        &RcBlock::new(change),
+        None,
+        app().mtm,
+    );
+}
+
+pub fn animate_changes(root: &Node, change: impl Fn()) {
+    match pending(root) {
+        Some(milliseconds) if !UIAccessibilityIsReduceMotionEnabled() => {
+            animate(milliseconds, change)
+        }
+        _ => change(),
+    }
+}
+
+fn pending(node: &Node) -> Option<u32> {
+    let changed = node.placed.get() && node.from.get().is_some();
+    let own = node.style.get().animate.filter(|_| changed);
+    let children = node.children.borrow();
+    children
+        .iter()
+        .map(|child| pending(child))
+        .max()
+        .flatten()
+        .max(own)
+}
+
+pub fn show(node: &Node, set_frames: impl Fn()) {
+    let style = node.style.get();
+    let from = node.from.get();
+    let look = |style| {
+        if from.is_some() {
+            apply(node, style);
+        }
+        decorate(node, style);
+    };
+    let reduced = UIAccessibilityIsReduceMotionEnabled();
+    let can_animate = UIView::areAnimationsEnabled(app().mtm);
+    if from.is_some() && !can_animate {
+        let id = node.id;
+        later(move || with_node(id, |node| node.refresh()));
+    }
+    let visible = can_animate && node.view.window().is_some();
+    if visible {
+        node.from.take();
+    }
+    if node.placed.replace(visible) && !reduced {
+        set_frames();
+        return look(style);
+    }
+    let start = from.map_or(style, |from| match reduced {
+        true => Style {
+            opacity: from.opacity,
+            ..style
+        },
+        false => from,
+    });
+    let place = StackBlock::new(|| {
+        set_frames();
+        look(start);
+    });
+    UIView::performWithoutAnimation(&place, app().mtm);
+    if visible && from.is_some() {
+        animate(style.animate.unwrap_or(ENTER_TIME), || look(style));
+    }
+}
+
+pub fn apply(node: &Node, style: Style) {
+    let theme = theme();
+    let foreground = color(style.color.unwrap_or(match node.kind {
+        Kind::Native | Kind::Slider => theme.accent,
+        _ => theme.foreground,
+    }));
+    let default_background = match node.kind {
+        Kind::Screen => Some(theme.background),
+        Kind::Field | Kind::Select | Kind::Date | Kind::Image => Some(theme.surface),
+        _ => None,
+    };
+    if node.kind != Kind::Button {
+        let background = style.background.or(default_background);
+        node.view
+            .setBackgroundColor(background.map(color).as_deref());
+    }
+    let inner = node.inner.borrow();
+    let Some(inner) = &*inner else {
+        return;
+    };
+    if matches!(node.kind, Kind::Text | Kind::Field) {
+        let font = font(style);
+        let _: () = unsafe { msg_send![inner, setFont: &*font] };
+        let _: () = unsafe { msg_send![inner, setTextColor: &*foreground] };
+        let _: () = unsafe { msg_send![inner, setAdjustsFontForContentSizeCategory: true] };
+        if let Some(label) = inner.downcast_ref::<UILabel>() {
+            label.setNumberOfLines(style.max_lines.unwrap_or(0) as isize);
+            label.setTextAlignment(alignment(style.text_align, &node.view));
+        }
+    } else if let Some(button) = inner.downcast_ref::<UIButton>()
+        && node.is_button()
+    {
+        apply_button(node, button, style);
+    } else {
+        unsafe { inner.setTintColor(Some(&foreground)) };
+    }
+}
+
+fn apply_button(node: &Node, button: &UIButton, style: Style) {
+    let (theme, is_box) = (theme(), node.is_box());
+    let plain =
+        is_box || style.gradient.is_some() || (style.background.is_none() && style.color.is_some());
+    let configuration = match plain {
+        true => UIButtonConfiguration::plainButtonConfiguration(app().mtm),
+        false => UIButtonConfiguration::filledButtonConfiguration(app().mtm),
+    };
+    let text = style.color.unwrap_or(match style.background {
+        _ if is_box && node.empty.get() => theme.muted,
+        None if !is_box => theme.on_accent,
+        _ => theme.foreground,
+    });
+    configuration.setBaseForegroundColor(Some(&color(text)));
+    if !plain {
+        let background = style.background.unwrap_or(theme.accent);
+        configuration.setBaseBackgroundColor(Some(&color(background)));
+    }
+    configuration.setImagePadding(8.0);
+    let padding = node.padding();
+    if padding != Edges::default() {
+        configuration.setContentInsets(NSDirectionalEdgeInsets {
+            top: padding.top.into(),
+            leading: padding.start.into(),
+            bottom: padding.bottom.into(),
+            trailing: padding.end.into(),
+        });
+    }
+    if style.radius > 0.0 {
+        configuration.setCornerStyle(UIButtonConfigurationCornerStyle::Fixed);
+        configuration
+            .background()
+            .setCornerRadius(style.radius.into());
+    }
+    if let Some(old) = button.configuration() {
+        configuration.setImage(old.image().as_deref());
+        configuration.setTitle(old.title().as_deref());
+        if let Some(title) = old.title()
+            && (style.font.is_some()
+                || style.weight.is_some()
+                || style.text_size.is_some()
+                || style.family.or(theme.family).is_some())
+        {
+            let attributes = font_attributes(style);
+            let title = unsafe {
+                NSAttributedString::initWithString_attributes(
+                    NSAttributedString::alloc(),
+                    &title,
+                    Some(&attributes),
+                )
+            };
+            configuration.setAttributedTitle(Some(&title));
+        }
+    }
+    if is_box {
+        configuration.setImage(Some(&symbol(match node.kind {
+            Kind::Date => Icon::Calendar,
+            _ => Icon::Down,
+        })));
+        configuration.setImagePlacement(NSDirectionalRectEdge::Trailing);
+    }
+    button.setConfiguration(Some(&configuration));
+}
+
+fn alignment(align: Option<Align>, view: &UIView) -> NSTextAlignment {
+    let rtl = is_rtl(view);
+    match align {
+        Some(Align::Center) => NSTextAlignment::Center,
+        Some(Align::End) if rtl => NSTextAlignment::Left,
+        Some(Align::End) => NSTextAlignment::Right,
+        _ => NSTextAlignment::Natural,
+    }
+}
+
+fn is_rtl(view: &UIView) -> bool {
+    view.effectiveUserInterfaceLayoutDirection() == UIUserInterfaceLayoutDirection::RightToLeft
+}
+
+define_class!(
+    #[unsafe(super(UIView))]
+    #[name = "NatifGradient"]
+    pub struct GradientView;
+
+    impl GradientView {
+        #[unsafe(method(layerClass))]
+        fn layer_class() -> &'static AnyClass {
+            CAGradientLayer::class()
+        }
+    }
+);
+
+pub fn decorate(node: &Node, style: Style) {
+    let layer = node.view.layer();
+    let rtl = is_rtl(&node.view);
+    let resolve = |rgb| {
+        let color = color(rgb).resolvedColorWithTraitCollection(&node.view.traitCollection());
+        unsafe { color.CGColor() }
+    };
+    let is_field = node.is_box();
+    let radius = if is_field && style.radius == 0.0 {
+        FIELD_RADIUS
+    } else {
+        style.radius
+    };
+    let size = UIView::bounds(&node.view).size;
+    let radius = f64::from(radius).min(size.width.min(size.height) / 2.0);
+    layer.setCornerRadius(radius);
+    if let (Kind::Image, Some(image)) = (node.kind, &*node.inner.borrow()) {
+        image.layer().setCornerRadius(radius);
+    }
+    let border = style.border.or(is_field.then(|| (1.0, theme().border)));
+    layer.setBorderWidth(border.map_or(0.0, |(width, _)| width.into()));
+    layer.setBorderColor(border.map(|(_, color)| resolve(color)).as_deref());
+    let (offset, blur, opacity) = match style.shadow {
+        None => (0.0, 0.0, 0.0),
+        Some(Shadow::Sm) => (1.0, 2.0, 0.08),
+        Some(Shadow::Md) => (4.0, 6.0, 0.12),
+        Some(Shadow::Lg) => (10.0, 14.0, 0.16),
+    };
+    layer.setShadowOffset(CGSize::new(0.0, offset));
+    layer.setShadowRadius(blur);
+    layer.setShadowOpacity(opacity);
+
+    let inner = node.inner_as::<UIControl>();
+    let faded = node.kind == Kind::Field && inner.is_some_and(|inner| !inner.isEnabled());
+    let opacity = f64::from(style.opacity.unwrap_or(1.0));
+    node.view
+        .setAlpha(if faded { opacity / 2.0 } else { opacity });
+    let scale = f64::from(style.scale.unwrap_or(1.0));
+    let (sin, cos) = f64::from(style.rotate.unwrap_or(0.0))
+        .to_radians()
+        .sin_cos();
+    let (x, y) = style.offset.unwrap_or_default();
+    node.view.setTransform(CGAffineTransform {
+        a: scale * cos,
+        b: scale * sin,
+        c: -scale * sin,
+        d: scale * cos,
+        tx: f64::from(if rtl { -x } else { x }),
+        ty: y.into(),
+    });
+
+    if style.gradient.is_none() && node.gradient.get().is_none() {
+        return;
+    }
+    let view = node.gradient.get_or_init(|| {
+        let view: Retained<GradientView> = unsafe { msg_send![GradientView::class(), new] };
+        view.setUserInteractionEnabled(false);
+        node.view.insertSubview_atIndex(&view, 0);
+        view
+    });
+    view.setFrame(UIView::bounds(&node.view));
+    view.setAlpha(if style.gradient.is_some() { 1.0 } else { 0.0 });
+    if let Some(Gradient {
+        from,
+        to,
+        direction,
+    }) = style.gradient
+    {
+        let layer = view.layer().downcast::<CAGradientLayer>().unwrap();
+        let (start, end) = if rtl { (1.0, 0.0) } else { (0.0, 1.0) };
+        let (start, end) = match direction {
+            Direction::Down => ((0.5, 0.0), (0.5, 1.0)),
+            Direction::End => ((start, 0.5), (end, 0.5)),
+            Direction::DownEnd => ((start, 0.0), (end, 1.0)),
+        };
+        let colors = [resolve(from), resolve(to)];
+        let colors: Vec<&AnyObject> = colors.iter().map(|color| (**color).as_ref()).collect();
+        let colors = NSArray::from_slice(&colors);
+        unsafe { layer.setColors(Some(&colors)) };
+        layer.setStartPoint(CGPoint::new(start.0, start.1));
+        layer.setEndPoint(CGPoint::new(end.0, end.1));
+        layer.setCornerRadius(radius);
+    }
+}
+
+pub fn redraw(image: &UIImage, size: CGSize, scale: f64) -> Retained<UIImage> {
+    let format = UIGraphicsImageRendererFormat::preferredFormat();
+    format.setScale(scale);
+    let renderer = UIGraphicsImageRenderer::initWithSize_format(
+        UIGraphicsImageRenderer::alloc(),
+        size,
+        &format,
+    );
+    let image = image.retain();
+    let draw = RcBlock::new(move |_| image.drawInRect(CGRect::new(CGPoint::ZERO, size)));
+    unsafe { renderer.imageWithActions(RcBlock::as_ptr(&draw)) }
+}
+
+pub fn small_symbol(icon: Icon) -> Retained<UIImage> {
+    let image = symbol(icon);
+    let Icon::Custom(_) = icon else {
+        return image;
+    };
+    let scale = unsafe { UITraitCollection::currentTraitCollection().displayScale() };
+    redraw(&image, CGSize::new(SMALL_ICON, SMALL_ICON), scale)
+        .imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate)
+}
+
+pub fn symbol(icon: Icon) -> Retained<UIImage> {
+    let name = match icon {
+        Icon::Add => "plus",
+        Icon::Back => "chevron.backward",
+        Icon::Bell => "bell",
+        Icon::Book => "book",
+        Icon::Calendar => "calendar",
+        Icon::Camera => "camera",
+        Icon::Cart => "cart",
+        Icon::Check => "checkmark",
+        Icon::Close => "xmark",
+        Icon::Delete => "trash",
+        Icon::Down => "chevron.down",
+        Icon::Edit => "pencil",
+        Icon::Heart => "heart",
+        Icon::HeartFilled => "heart.fill",
+        Icon::Home => "house",
+        Icon::Info => "info.circle",
+        Icon::List => "list.bullet",
+        Icon::Lock => "lock",
+        Icon::Mail => "envelope",
+        Icon::More => "ellipsis",
+        Icon::Next => "chevron.forward",
+        Icon::Person => "person",
+        Icon::Phone => "phone",
+        Icon::Pin => "mappin",
+        Icon::Refresh => "arrow.clockwise",
+        Icon::Search => "magnifyingglass",
+        Icon::Send => "paperplane",
+        Icon::Settings => "gearshape",
+        Icon::Share => "square.and.arrow.up",
+        Icon::Star => "star",
+        Icon::StarFilled => "star.fill",
+        Icon::Up => "chevron.up",
+        Icon::Warning => "exclamationmark.triangle",
+        Icon::Custom(name) => {
+            if let Some(image) = UIImage::imageNamed(&NSString::from_str(name)) {
+                return image;
+            }
+            log(&format!("icons/ has no {name}.svg"));
+            "questionmark"
+        }
+    };
+    UIImage::systemImageNamed(&NSString::from_str(name)).unwrap()
+}
