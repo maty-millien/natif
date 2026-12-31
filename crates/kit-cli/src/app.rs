@@ -16,7 +16,10 @@ impl App {
     pub fn load() -> Result<Self> {
         let metadata =
             output(Command::new("cargo").args(["metadata", "--no-deps", "--format-version", "1"]))?;
-        Self::find(&serde_json::from_str(&metadata)?, &std::env::current_dir()?)
+        Self::find(
+            &serde_json::from_str(&metadata)?,
+            Path::new(&std::env::var("CARGO_MANIFEST_DIR")?),
+        )
     }
 
     fn find(metadata: &Value, folder: &Path) -> Result<Self> {
@@ -29,7 +32,7 @@ impl App {
                 package["metadata"]["kit"].is_object()
                     && manifest.parent().is_some_and(|app| folder.starts_with(app))
             })
-            .ok_or("run this inside an app with [package.metadata.kit] in its Cargo.toml")?;
+            .ok_or("[package.metadata.kit] is missing from Cargo.toml")?;
         let config = &package["metadata"]["kit"];
         let setting = |key: &str| {
             config[key]

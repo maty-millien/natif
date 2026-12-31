@@ -7,8 +7,8 @@ pub use kit_ios::run;
 #[cfg(target_arch = "wasm32")]
 pub use kit_web::run;
 #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-pub fn run<V: View>(app: fn() -> V) {
-    kit_core::start(|op| println!("{op:?}"), app);
+pub fn run<V: View>(_: fn() -> V) {
+    kit_cli::main()
 }
 
 #[macro_export]

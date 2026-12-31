@@ -18,6 +18,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
+name = "blank"
+version = "0.1.0"
+dependencies = [
+ "kit",
+]
+
+[[package]]
 name = "block2"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -143,6 +150,7 @@ name = "kit"
 version = "0.1.0"
 dependencies = [
  "kit-android",
+ "kit-cli",
  "kit-core",
  "kit-ios",
  "kit-web",
@@ -385,13 +393,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
-]
-
-[[package]]
-name = "recipes"
-version = "0.1.0"
-dependencies = [
- "kit",
 ]
 
 [[package]]

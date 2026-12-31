@@ -9,6 +9,7 @@ edition = "2024"
 [workspace.dependencies]
 kit = { path = "crates/kit" }
 kit-android = { path = "crates/kit-android" }
+kit-cli = { path = "crates/kit-cli" }
 kit-core = { path = "crates/kit-core" }
 kit-ios = { path = "crates/kit-ios" }
 kit-web = { path = "crates/kit-web" }

@@ -14,3 +14,6 @@ kit-android.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 kit-web.workspace = true
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))'.dependencies]
+kit-cli.workspace = true

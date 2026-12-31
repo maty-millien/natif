@@ -1,5 +1,5 @@
 [package]
-name = "recipes"
+name = "blank"
 version.workspace = true
 edition.workspace = true
 
@@ -11,5 +11,5 @@ crate-type = ["lib", "cdylib"]
 kit.workspace = true
 
 [package.metadata.kit]
-name = "Recipes"
-id = "dev.kit.recipes"
+name = "Blank"
+id = "dev.kit.blank"

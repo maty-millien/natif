@@ -1,32 +1,32 @@
+#![cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+
 mod android;
 mod app;
 mod ios;
 mod web;
 
 use std::error::Error;
-use std::process::{Command, ExitCode};
+use std::process::{Command, exit};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
-fn main() -> ExitCode {
+pub fn main() {
+    if let Err(error) = launch() {
+        eprintln!("{error}");
+        exit(1);
+    }
+}
+
+fn launch() -> Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let platform = match args[..] {
-        ["run", "ios"] => ios::launch,
-        ["run", "android"] => android::launch,
-        ["run", "web"] => web::launch,
-        _ => {
-            eprintln!("Usage: kit run <ios|android|web>");
-            return ExitCode::FAILURE;
-        }
+        ["ios"] => ios::launch,
+        ["android"] => android::launch,
+        ["web"] => web::launch,
+        _ => return Err("Usage: cargo run <ios|android|web>".into()),
     };
-    match app::App::load().and_then(|app| platform(&app)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("Error: {error}");
-            ExitCode::FAILURE
-        }
-    }
+    platform(&app::App::load()?)
 }
 
 fn run(command: &mut Command) -> Result {
