@@ -12,9 +12,6 @@ crate-type = ["lib", "cdylib"]
 natif.workspace = true
 serde = { version = "1", features = ["derive"] }
 
-[dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
-
 [package.metadata.natif]
 name = "Recipes"
 id = "dev.natif.recipes"

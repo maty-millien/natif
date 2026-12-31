@@ -62,7 +62,7 @@ crate-type = ["lib", "cdylib"]
 
     fn command(&self, args: &[&str]) -> Command {
         let path = std::env::var("PATH").unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_recipes"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_natif-cli-test"));
         command
             .args(args)
             .env("CARGO_MANIFEST_DIR", &self.0)
@@ -102,11 +102,14 @@ crate-type = ["lib", "cdylib"]
 }
 
 fn tools() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/tools.sh"))
+    Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/support/tools.sh"
+    ))
 }
 
 fn default_icon() -> RgbaImage {
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../blank/icon.png");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/blank/icon.png");
     image::open(file).unwrap().to_rgba8()
 }
 
@@ -277,7 +280,9 @@ fingerprints = ["AA:BB"]"#;
         ("icons", "filter.svg"),
         ("web", "video.js"),
     ] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/recipes")
+            .join(folder);
         fs::create_dir_all(project.0.join(folder)).unwrap();
         fs::copy(source.join(file), project.0.join(folder).join(file)).unwrap();
     }
