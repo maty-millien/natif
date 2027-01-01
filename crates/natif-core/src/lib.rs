@@ -49,25 +49,29 @@ pub mod api {
         on_page_hidden, on_page_shown, open, panel, replace, section, sections,
     };
     pub use crate::protocol::{
-        Align, Capitals, Direction, Fit, Icon, Input, Justify, Network, Permission, Place, Request,
-        ReturnKey, Role, Shadow as Size, Shadow::*, Share, Theme,
+        Align, Autofill, Capitals, Device, DeviceKind, Direction, Fit, Icon, Input, Justify, Mode,
+        Network, Part, Permission, Place, Request, ReturnKey, Role, Shadow as Size, Shadow::*,
+        Share, System, Theme, Window,
     };
     pub use crate::rich::{Span, rich_text, span, span_icon};
     pub use crate::runtime::{State, effect, spawn, state};
-    pub use crate::style::{Color, Style, colors::*, style};
+    pub use crate::style::{
+        Color, Style, colors::*, device, divider, is_dark, is_landscape, per_system, style, window,
+    };
     pub use crate::task::{after, background, debounced, every, sleep};
     pub use crate::view::{
         AnyView, Element, Native, View, button, col, date, field, grid, icon, image, layers,
-        native, native_data, row, screen, select, slider, spinner, text, toggle,
+        native, native_data, row, screen, select, slider, space, spinner, text, toggle,
     };
     pub use Load::*;
     pub use inventory::submit;
 }
 
 pub fn start<V: View>(host: impl Host, app: fn() -> V) {
+    let device = host.device();
     runtime::reset(host);
     node::reset();
-    style::reset();
+    style::reset(device);
     data::reset();
     device::reset();
     nav::reset();
@@ -91,6 +95,16 @@ macro_rules! entries {
 
 entries! {
     tap(id: Id) { node::handle(id, |node| node.tap.clone(), |tap| tap()) }
+    double_tapped(id: Id) { node::handle(id, |node| node.double_tap.clone(), |tap| tap()) }
+    long_pressed(id: Id) { node::handle(id, |node| node.long_press.clone(), |press| press()) }
+    touched(id: Id, touch: Touch, on: bool) {
+        if let Some(touches) = node::read(id, |node| node.touches) {
+            let mut now = touches.peek();
+            now.retain(|known| *known != touch);
+            now.extend(on.then_some(touch));
+            touches.set(now);
+        }
+    }
     submitted(id: Id) { tap(id) }
     input(id: Id, text: String) {
         node::handle(id, |node| node.input.clone(), |change| change(text))
@@ -128,7 +142,8 @@ entries! {
     popped() { nav::popped() }
     panel_closed() { nav::panel_closed() }
     selected(tab: usize) { nav::selected(tab) }
-    resized(width: f32) { style::set_width(width) }
+    resized(window: Window) { style::set_window(window) }
+    dark(dark: bool) { style::set_dark(dark) }
     network(network: Network) { device::set_network(network) }
     active(active: bool) {
         runtime::batch(|| {

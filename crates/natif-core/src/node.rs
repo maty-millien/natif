@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::runtime::{
     State, batch, close, current_scope, effect, new_id, on_cleanup, send, within,
 };
-use crate::{Id, Kind, Op, Prop, view::Value};
+use crate::{Id, Kind, Op, Prop, Touch, view::Value};
 
 #[derive(Default)]
 pub struct Node {
@@ -18,6 +18,10 @@ pub struct Node {
     pub value: Option<State<String>>,
     pub focus: Vec<Rc<dyn Fn(bool)>>,
     pub pull: Option<Rc<dyn Fn()>>,
+    pub double_tap: Option<Rc<dyn Fn()>>,
+    pub long_press: Option<Rc<dyn Fn()>>,
+    pub touches: Option<State<Vec<Touch>>>,
+    pub enabled: Option<Rc<dyn Fn() -> bool>>,
     pub toggle: Option<Rc<dyn Fn(bool)>>,
     pub choose: Option<Rc<dyn Fn(usize)>>,
     pub slide: Option<Rc<dyn Fn(f64)>>,
@@ -154,6 +158,16 @@ pub fn screen_of(id: Id) -> Id {
         node.parent.filter(|_| node.kind != Some(Kind::Screen))
     });
     parent.map_or(id, screen_of)
+}
+
+pub fn is_in_row(id: Id) -> bool {
+    let Some(parent) = read(id, |node| node.parent) else {
+        return false;
+    };
+    match read(parent, |node| node.kind) {
+        Some(kind) => kind == Kind::Row,
+        None => is_in_row(parent),
+    }
 }
 
 pub fn is_in_grid(id: Id) -> bool {

@@ -1,4 +1,6 @@
-use natif_core::{Align, Direction, Fit, Font, Justify, Length, Rgb, Shadow, Style, Theme, Weight};
+use natif_core::{
+    Align, Corners, Direction, Fit, Font, Justify, Length, Line, Rgb, Shadow, Style, Theme, Weight,
+};
 
 const ABOVE_THE_PAGE: i32 = 1_000_000;
 const AROUND_A_FIELD: [&str; 13] = [
@@ -67,8 +69,15 @@ pub fn css(style: &Style, is_button: bool) -> String {
             .map(|share| format!("{} 1 0;min-width:0;min-height:0", share * 1000.0)),
     );
     add("object-fit", style.fit.map(fit));
-    add("width", style.width.map(length));
+    let width_from_ratio = match (style.height, style.ratio, style.grow) {
+        (Some(height), Some(ratio), None) => Some(px(height * ratio)),
+        _ => None,
+    };
+    add("width", style.width.map(length).or(width_from_ratio));
+    add("align-self", style.stretch.then(|| "stretch".into()));
     add("height", style.height.map(px));
+    add("aspect-ratio", style.ratio.map(|ratio| ratio.to_string()));
+    add("overflow", style.clip.then(|| "clip".into()));
     add("min-width", style.min_width.map(px));
     add("max-width", style.max_width.map(px));
     add("min-height", style.min_height.map(px));
@@ -88,13 +97,26 @@ pub fn css(style: &Style, is_button: bool) -> String {
     let is_plain = is_button && style.color.is_some();
     add("background-color", is_plain.then(|| "transparent".into()));
     add("background-color", style.background.map(color));
-    add("border-radius", some(style.radius, || px(style.radius)));
-    add(
-        "border",
-        style
-            .border
-            .map(|(width, line)| format!("{width}px solid {}", color(line))),
-    );
+    let corners = style.corners;
+    for (name, radius) in [
+        ("border-start-start-radius", corners.top_start),
+        ("border-start-end-radius", corners.top_end),
+        ("border-end-end-radius", corners.bottom_end),
+        ("border-end-start-radius", corners.bottom_start),
+    ] {
+        add(name, (corners != Corners::default()).then(|| px(radius)));
+    }
+    if let Some(Line {
+        widths,
+        color: line,
+    }) = style.border
+    {
+        add("border-style", Some("solid".into()));
+        add("border-color", Some(color(line)));
+        let sides = |from, to| Some(format!("{from}px {to}px"));
+        add("border-block-width", sides(widths.top, widths.bottom));
+        add("border-inline-width", sides(widths.start, widths.end));
+    }
     add("box-shadow", style.shadow.map(shadow));
     add("font-size", style.font.map(font));
     add("font-weight", style.weight.map(weight));
@@ -108,6 +130,29 @@ pub fn css(style: &Style, is_button: bool) -> String {
         "font-size",
         style.text_size.map(|size| format!("{}rem", size / 16.0)),
     );
+    add("font-style", style.italic.then(|| "italic".into()));
+    let lines = [
+        (style.underline, "underline"),
+        (style.strike, "line-through"),
+    ];
+    let lines: Vec<_> = lines
+        .iter()
+        .filter(|line| line.0)
+        .map(|line| line.1)
+        .collect();
+    add(
+        "text-decoration",
+        (!lines.is_empty()).then(|| lines.join(" ")),
+    );
+    add(
+        "line-height",
+        style.line_height.map(|size| size.to_string()),
+    );
+    add("letter-spacing", style.letter_spacing.map(px));
+    add(
+        "text-transform",
+        style.uppercase.then(|| "uppercase".into()),
+    );
     add(
         "grid-template-columns",
         style
@@ -119,6 +164,7 @@ pub fn css(style: &Style, is_button: bool) -> String {
         add("--to", Some(color(gradient.to)));
         add("background-image", Some(direction(gradient.direction)));
     }
+    add("opacity", style.disabled.then(|| "1".into()));
     add("opacity", style.opacity.map(|opacity| opacity.to_string()));
     add("scale", style.scale.map(|scale| scale.to_string()));
     add("rotate", style.rotate.map(|angle| format!("{angle}deg")));
@@ -147,6 +193,9 @@ pub fn field(style: &Style) -> (String, String) {
     }
     if style.height.is_some() {
         inside += "flex:none;";
+    }
+    if style.disabled {
+        inside += "opacity:1;";
     }
     (around, inside)
 }

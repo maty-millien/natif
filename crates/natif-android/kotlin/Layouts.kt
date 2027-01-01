@@ -58,6 +58,19 @@ private fun Modifier.filling(style: Style) = layout { view, limits ->
     within(limits, placed.width, placed.height, placed)
 }
 
+internal class Ratio(private val ratio: Float) : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val width = if (constraints.hasFixedWidth) constraints.maxWidth
+        else constraints.constrainWidth(measurable.maxIntrinsicWidth(constraints.maxHeight))
+        val height = if (constraints.hasFixedHeight) constraints.maxHeight else (width / ratio).roundToInt()
+        val placed = measurable.measure(Constraints.fixed(width, height))
+        return within(constraints, placed.width, placed.height, placed)
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = (width / ratio).roundToInt()
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = (width / ratio).roundToInt()
+}
+
 @Composable
 internal fun ColView(children: List<Node>, style: Style, modifier: Modifier, gutter: Modifier = Modifier) {
     val stretch = style.align == null || style.align == "Stretch"
@@ -85,7 +98,7 @@ internal fun ColView(children: List<Node>, style: Style, modifier: Modifier, gut
                 val width = when {
                     own.percent != null -> Modifier.filling(own)
                     child.kind in rigid || own.width != null || own.fit == "Natural" -> Modifier
-                    stretch -> Modifier.filling(own)
+                    stretch || own.stretch -> Modifier.filling(own)
                     else -> natural(child)
                 }
                 NodeView(child, grow.then(if (child.fills && child.kind != "Row") Modifier else gutter).then(width))
@@ -160,10 +173,12 @@ internal fun RowView(children: List<Node>, style: Style, modifier: Modifier) {
             val gaps = gap * (line.size - 1)
             val widths = if (bounded) widths(line, room - gaps) else line.map { it.basis }
             val tallest = if (style.align == "Stretch") heights(line.map { it.item }, widths) else 0
-            val cells = line.zip(widths) { cell, width ->
-                cell.item.measure(Constraints(width, width, tallest, max(tallest, limits.maxHeight)))
+            val cells = line.zip(widths).associateTo(LinkedHashMap()) { (cell, width) ->
+                cell to if (cell.stretches) null else cell.item.measure(Constraints(width, width, tallest, max(tallest, limits.maxHeight)))
             }
-            cells to widths.sum() + gaps
+            val tall = max(cells.values.maxOfOrNull { it?.height ?: 0 } ?: 0, if (lines.size == 1) limits.minHeight else 0)
+            val all = line.zip(widths) { cell, width -> cells[cell] ?: cell.item.measure(Constraints.fixed(width, tall)) }
+            all to widths.sum() + gaps
         }
         val tall = rows.map { (cells, _) -> cells.maxOfOrNull { it.height } ?: 0 }
         val width = limits.constrainWidth(rows.maxOf { it.second })
@@ -196,6 +211,7 @@ internal fun RowView(children: List<Node>, style: Style, modifier: Modifier) {
 
 private class Cell(val node: Node, val item: Measurable, val share: Float?, val basis: Int) {
     val shrinks = node.kind !in rigid && node.look.percent == null
+    val stretches = node.look.stretch
 }
 
 private fun lines(cells: List<Cell>, room: Int, gap: Int): List<List<Cell>> {

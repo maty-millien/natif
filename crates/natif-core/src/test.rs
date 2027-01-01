@@ -2,6 +2,7 @@ pub use crate::{Body, Upload};
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem::{replace, take};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Alert, Clip, Disk, Host, Id, Kind, Network, Op, Prop, Request, Response, Span, Store, Tab, View,
+    Alert, Clip, Device, DeviceKind, Disk, Host, Id, Kind, Mode, Network, Op, Prop, Request,
+    Response, Span, Store, System, Tab, View, Window,
 };
 
 #[derive(Default)]
@@ -25,6 +27,9 @@ struct Node {
     spans: Vec<Span>,
     refreshable: bool,
     refreshing: bool,
+    double_tappable: bool,
+    long_pressable: bool,
+    test_id: String,
     enabled: bool,
     on: bool,
     tappable: bool,
@@ -54,9 +59,25 @@ struct Model {
     disk: HashMap<(Store, String), String>,
     files: BTreeMap<String, Vec<u8>>,
     copied: Option<Clip>,
+    mode: Mode,
+    system_is_dark: bool,
+    is_dark: bool,
 }
 
-struct TestHost(Rc<RefCell<Model>>);
+struct TestHost(Rc<RefCell<Model>>, Device);
+
+pub fn device() -> Device {
+    Device {
+        system: System::Ios,
+        system_version: "26.0".into(),
+        kind: DeviceKind::Phone,
+        model: "Test".into(),
+        memory: None,
+        id: "test".into(),
+        app_version: "1.0.0".into(),
+        app_build: "1".into(),
+    }
+}
 
 impl Host for TestHost {
     fn apply(&self, ops: Vec<Op>) {
@@ -77,6 +98,10 @@ impl Host for TestHost {
         };
     }
 
+    fn device(&self) -> Device {
+        self.1.clone()
+    }
+
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         let woken = self.0.borrow().woken.clone();
         Arc::new(move |id| woken.lock().unwrap().push(id))
@@ -87,6 +112,7 @@ impl Model {
     fn apply(&mut self, op: Op) {
         match op {
             Op::Theme(_) => {}
+            Op::Mode(mode) => self.mode = mode,
             Op::Create(id, kind) => {
                 let node = Node {
                     kind: Some(kind),
@@ -121,6 +147,9 @@ impl Model {
                         Prop::Enabled(enabled) => node.enabled = enabled,
                         Prop::On(on) => node.on = on,
                         Prop::Tappable(tappable) => node.tappable = tappable,
+                        Prop::DoubleTappable(tappable) => node.double_tappable = tappable,
+                        Prop::LongPressable(pressable) => node.long_pressable = pressable,
+                        Prop::TestId(id) => node.test_id = id,
                         _ => {}
                     }
                 }
@@ -265,12 +294,17 @@ fn written(value: Result<Value, &str>) -> Result<String, String> {
 pub struct App<V: View> {
     model: Rc<RefCell<Model>>,
     app: fn() -> V,
+    device: Device,
 }
 
 impl<V: View> App<V> {
     pub fn launch(app: fn() -> V) -> Self {
+        Self::launch_on(device(), app)
+    }
+
+    pub fn launch_on(device: Device, app: fn() -> V) -> Self {
         let model = Rc::default();
-        Self { model, app }.update(app)
+        Self { model, app, device }.update(app)
     }
 
     pub fn relaunch(&self) {
@@ -284,20 +318,35 @@ impl<V: View> App<V> {
             files,
             ..Default::default()
         });
-        crate::start(TestHost(self.model.clone()), app);
+        crate::start(TestHost(self.model.clone(), self.device.clone()), app);
         let model = self.model.clone();
-        App { model, app }
+        App {
+            model,
+            app,
+            device: self.device.clone(),
+        }
     }
 
     pub fn wait(&self, milliseconds: u32) {
         let end = self.model.borrow().time + u64::from(milliseconds);
         loop {
-            let woken = std::mem::take(&mut *self.model.borrow().woken.lock().unwrap());
+            let woken = take(&mut *self.model.borrow().woken.lock().unwrap());
             if !woken.is_empty() {
                 woken.into_iter().for_each(crate::woken);
                 continue;
             }
-            let wanted = self.model.borrow_mut().wanted.take();
+            let mut model = self.model.borrow_mut();
+            let is_dark = match model.mode {
+                Mode::System => model.system_is_dark,
+                mode => mode == Mode::Dark,
+            };
+            if replace(&mut model.is_dark, is_dark) != is_dark {
+                drop(model);
+                crate::dark(is_dark);
+                continue;
+            }
+            let wanted = model.wanted.take();
+            drop(model);
             if let Some(field) = wanted {
                 self.move_focus(field);
                 continue;
@@ -321,7 +370,7 @@ impl<V: View> App<V> {
         if field == model.focused || field.is_some_and(|id| !model.nodes.contains_key(&id)) {
             return;
         }
-        let left = std::mem::replace(&mut model.focused, field);
+        let left = replace(&mut model.focused, field);
         drop(model);
         left.into_iter().for_each(|id| crate::focused(id, false));
         field.into_iter().for_each(|id| crate::focused(id, true));
@@ -410,27 +459,32 @@ impl<V: View> App<V> {
     #[track_caller]
     pub fn expect(&self, text: &str) {
         let texts = self.texts();
-        assert!(
-            texts.iter().any(|t| t == text),
-            "{text:?} is not in {texts:?}"
-        );
+        assert!(self.has(text), "{text:?} is not in {texts:?}");
     }
 
     #[track_caller]
     pub fn expect_none(&self, text: &str) {
         let texts = self.texts();
-        assert!(!texts.iter().any(|t| t == text), "{text:?} is in {texts:?}");
+        assert!(!self.has(text), "{text:?} is in {texts:?}");
+    }
+
+    fn has(&self, text: &str) -> bool {
+        let shown = self.shown();
+        let model = self.model.borrow();
+        let has_id = shown.iter().any(|id| model.nodes[id].test_id == text);
+        drop(model);
+        has_id || self.texts().iter().any(|shown| shown == text)
     }
 
     #[track_caller]
     fn find(&self, text: &str, accepts: impl Fn(&Node) -> bool) -> Id {
         let shown = self.shown();
         let model = self.model.borrow();
-        let has_text = |id: &&Id| {
-            let node = &model.nodes[*id];
-            node.enabled && accepts(node) && (node.text == text || node.placeholder == text)
-        };
-        let found = shown.iter().find(has_text).copied();
+        let nodes = shown.iter().map(|id| (*id, &model.nodes[id]));
+        let mut nodes = nodes.filter(|(_, node)| node.enabled && accepts(node));
+        let named = nodes.clone().find(|(_, node)| node.test_id == text);
+        let with_text = nodes.find(|(_, node)| node.text == text || node.placeholder == text);
+        let found = with_text.or(named).map(|(id, _)| id);
         drop(model);
         found.unwrap_or_else(|| panic!("{text:?} is not in {:?}", self.texts()))
     }
@@ -457,12 +511,7 @@ impl<V: View> App<V> {
         if let Some((id, span)) = span {
             return crate::chosen(id, span);
         }
-        let mut id = self.find(text, |node| node.kind != Some(Kind::Screen));
-        while let Some(node) = self.model.borrow().nodes.get(&id)
-            && !node.tappable
-        {
-            id = node.parent;
-        }
+        let id = self.target(text, |node| node.tappable);
         let switched = match self.model.borrow().nodes.get(&id) {
             Some(node) if node.kind == Some(Kind::Toggle) => Some(!node.on),
             _ => None,
@@ -471,6 +520,35 @@ impl<V: View> App<V> {
             Some(on) => crate::toggled(id, on),
             None => crate::tap(id),
         }
+    }
+
+    #[track_caller]
+    fn target(&self, text: &str, accepts: fn(&Node) -> bool) -> Id {
+        let mut id = self.find(text, |node| node.kind != Some(Kind::Screen));
+        while let Some(node) = self.model.borrow().nodes.get(&id)
+            && !accepts(node)
+        {
+            id = node.parent;
+        }
+        id
+    }
+
+    #[track_caller]
+    pub fn double_tap(&self, text: &str) {
+        crate::double_tapped(self.target(text, |node| node.double_tappable));
+    }
+
+    #[track_caller]
+    pub fn long_press(&self, text: &str) {
+        crate::long_pressed(self.target(text, |node| node.long_pressable));
+    }
+
+    pub fn set_window(&self, window: Window) {
+        crate::resized(window);
+    }
+
+    pub fn set_dark(&self, dark: bool) {
+        self.model.borrow_mut().system_is_dark = dark;
     }
 
     #[track_caller]

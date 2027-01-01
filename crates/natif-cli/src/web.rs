@@ -109,6 +109,12 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
             ("script", format!("/assets/{script}")),
             ("wasm", format!("/assets/{wasm}")),
             ("head", head),
+            (
+                "app",
+                json!({ "version": app.version, "build": app.build })
+                    .to_string()
+                    .replace("<", r"\u003c"),
+            ),
             ("starts", json!(starts).to_string()),
             ("images", images(app, &assets.join("images"))?),
         ],

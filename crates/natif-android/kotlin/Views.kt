@@ -5,21 +5,28 @@ import android.util.Log
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.takeOrElse
@@ -29,10 +36,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -41,18 +51,43 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import java.util.Locale
+import kotlin.math.max
 import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
-private fun Modifier.tap(node: Node) = clickable(role = Role.Button) { Natif.tap(node.id) }
-
-internal fun Modifier.labeled(node: Node) =
-    then(node.label?.let { Modifier.semantics { contentDescription = it } } ?: Modifier)
+@Composable
+internal fun Modifier.sides(line: Line?, shape: Shape, color: Color? = line?.color?.now()): Modifier {
+    if (line == null || line.isEven || color == null) return this
+    return drawWithContent {
+        drawContent()
+        val outer = when (val outline = shape.createOutline(size, layoutDirection, this)) {
+            is Outline.Rounded -> outline.roundRect
+            else -> RoundRect(outline.bounds)
+        }
+        val (top, end, bottom, start) = line.widths.map { it.toPx() }
+        val (left, right) = if (layoutDirection == LayoutDirection.Ltr) start to end else end to start
+        fun less(corner: CornerRadius, x: Float, y: Float) = CornerRadius(max(0f, corner.x - x), max(0f, corner.y - y))
+        val inner = RoundRect(
+            outer.left + left, outer.top + top, outer.right - right, outer.bottom - bottom,
+            less(outer.topLeftCornerRadius, left, top),
+            less(outer.topRightCornerRadius, right, top),
+            less(outer.bottomRightCornerRadius, right, bottom),
+            less(outer.bottomLeftCornerRadius, left, bottom),
+        )
+        val ring = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRoundRect(outer)
+            addRoundRect(inner)
+        }
+        drawPath(ring, color)
+    }
+}
 
 @Composable
 private fun Modifier.box(node: Node, style: Style, tappable: Boolean): Modifier {
-    val shape = RoundedCornerShape(style.radius)
+    val shape = style.shape
     val elevation = when (style.shadow) {
         "Sm" -> 1.dp
         "Md" -> 4.dp
@@ -60,16 +95,17 @@ private fun Modifier.box(node: Node, style: Style, tappable: Boolean): Modifier 
         else -> 0.dp
     }
     return shadow(elevation, shape)
-        .then(if (style.radius > 0.dp) Modifier.clip(shape) else Modifier)
+        .then(if (style.isRounded || style.clip) Modifier.clip(shape) else Modifier)
         .background(style.background?.now() ?: Color.Transparent)
         .then(style.gradient?.let { Modifier.background(it.brush()) } ?: Modifier)
         .then(style.stroke()?.let { Modifier.border(it, shape) } ?: Modifier)
-        .then(if (tappable) Modifier.tap(node) else Modifier)
+        .sides(style.border, shape)
+        .then(if (tappable) Modifier.touchable(node) else Modifier)
         .padding(style.padding)
 }
 
 @Composable
-internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tappable) {
+internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.touchable) {
     node.shown = true
     if (node.motion < 1f) Motion(node)
     val style = node.look
@@ -79,10 +115,10 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tapp
     val moved = if (style.offset == DpOffset.Zero) outer else outer.offset(style.offset.x, style.offset.y)
     val placed = moved.zIndex(style.depth).rotate(style.rotate).scale(style.scale).alpha(style.opacity).boundedWidth(style)
         .then(if (width != null) Modifier.width(width) else Modifier)
-    val sized = placed.boundedHeight(style)
+    val sized = placed.then(style.ratio?.takeIf { height == null }?.let(::Ratio) ?: Modifier).boundedHeight(style)
         .then(if (height != null) Modifier.height(height) else Modifier)
         .then(if (node.kind == "Icon" && tappable) Modifier.minimumInteractiveComponentSize() else Modifier)
-        .labeled(node)
+        .about(node)
     val spills = style.maxHeight != Dp.Infinity && !node.fills && node.kind in setOf("Col", "Row", "Grid", "Text")
     val box = sized.box(node, style, tappable).then(if (spills) Modifier.spilling() else Modifier)
     when (node.kind) {
@@ -128,20 +164,24 @@ private fun TextView(node: Node, style: Style, modifier: Modifier) {
             look.color?.now() ?: Color.Unspecified,
             if (sized) font(look).fontSize else TextUnit.Unspecified,
             weight(look),
+            if (look.italic) FontStyle.Italic else null,
             fontFamily = family(look.family),
+            letterSpacing = look.letterSpacing?.sp ?: TextUnit.Unspecified,
+            textDecoration = decoration(look),
         )
     }
+    val capitals = spans.map { style.uppercase || it.getJSONObject("style").optBoolean("uppercase") }
     val icons = spans.indices.filter { !spans[it].isNull("icon") }.associate { index ->
         "$index" to InlineTextContent(Placeholder(1.2.em, 1.2.em, PlaceholderVerticalAlign.TextCenter)) {
             Icon(icon(spans[index].get("icon")), null, Modifier.fillMaxSize(), looks[index].color.takeOrElse { color })
         }
     }
     val content = buildAnnotatedString {
-        append(node.text)
+        append(shown(node.text, style.uppercase))
         spans.forEachIndexed { index, span ->
             val write: AnnotatedString.Builder.() -> Unit = {
                 if ("$index" in icons) appendInlineContent("$index")
-                append(span.getString("text"))
+                append(shown(span.getString("text"), capitals[index]))
             }
             if (span.getBoolean("tappable")) {
                 val link = LinkAnnotation.Clickable("$index", TextLinkStyles(looks[index])) { Natif.chosen(node.id, index) }
@@ -152,16 +192,44 @@ private fun TextView(node: Node, style: Style, modifier: Modifier) {
         }
     }
     val font = font(style)
-    Text(
-        content,
-        if (style.font == "Title" || style.font == "Display") modifier.semantics { heading() } else modifier,
-        color = color,
-        style = if (looks.any { it.fontSize.isSpecified }) font.copy(lineHeight = TextUnit.Unspecified) else font,
-        maxLines = style.maxLines,
-        overflow = TextOverflow.Ellipsis,
-        inlineContent = icons,
-    )
+    val original = if (style.uppercase || true in capitals) node.text + spans.joinToString("") { it.getString("text") } else null
+    val heading = style.font == "Title" || style.font == "Display"
+    val read = if (original == null && !heading) Modifier else Modifier.semantics {
+        if (heading) heading()
+        if (node.label == null && original != null) contentDescription = original
+    }
+    val isLoose = style.lineHeight == null && looks.any { it.fontSize.isSpecified }
+    val selectable = node.props["Selectable"] == true
+    val view = @Composable { outer: Modifier ->
+        Text(
+            content,
+            outer.then(read),
+            color = color,
+            style = if (isLoose) font.copy(lineHeight = TextUnit.Unspecified) else font,
+            maxLines = style.maxLines,
+            overflow = TextOverflow.Ellipsis,
+            inlineContent = icons,
+        )
+    }
+    if (selectable) SelectionContainer(modifier) { view(Modifier) } else view(modifier)
 }
+
+private fun shown(text: String, uppercase: Boolean) = if (uppercase) text.uppercase(Locale.getDefault()) else text
+
+private fun decoration(style: Style): TextDecoration? {
+    val lines = listOfNotNull(
+        TextDecoration.Underline.takeIf { style.underline },
+        TextDecoration.LineThrough.takeIf { style.strike },
+    )
+    return if (lines.isEmpty()) null else TextDecoration.combine(lines)
+}
+
+private fun TextStyle.dressed(style: Style) = merge(
+    fontStyle = if (style.italic) FontStyle.Italic else null,
+    letterSpacing = style.letterSpacing?.sp ?: TextUnit.Unspecified,
+    textDecoration = decoration(style),
+    lineHeight = style.lineHeight?.let { fontSize * it } ?: TextUnit.Unspecified,
+)
 
 @Composable
 private fun ImageView(source: String, style: Style, modifier: Modifier) {
@@ -234,7 +302,7 @@ internal fun font(style: Style) = when (style.font) {
         "End" -> TextAlign.End
         else -> TextAlign.Start
     },
-)
+).dressed(style)
 
 @Composable
 private fun ButtonView(node: Node, style: Style, modifier: Modifier) {
@@ -242,19 +310,23 @@ private fun ButtonView(node: Node, style: Style, modifier: Modifier) {
     val background = (style.background ?: style.gradient?.from)?.now()
     val shape = style.shapeOr(ButtonDefaults.shape)
     val readable = if ((background ?: Color.Black).luminance() > 0.18f) Color.Black else Color.White
-    val target = if (style.gradient == null) LocalMinimumInteractiveComponentSize.current else 0.dp
+    val isSpecial = style.gradient != null || style.border?.isEven == false
+    val target = if (isSpecial) 0.dp else LocalMinimumInteractiveComponentSize.current
+    val special = if (isSpecial) Modifier.minimumInteractiveComponentSize().sides(style.border, shape) else Modifier
+    val held = modifier.holdable(node).then(special)
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides target) {
         Button(
-            { Natif.tap(node.id) },
-            style.gradient?.let { modifier.minimumInteractiveComponentSize().background(it.brush(), shape) } ?: modifier,
+            clicks(node),
+            style.gradient?.let { held.background(it.brush(), shape) } ?: held,
             node.enabled,
             shape,
             when {
-                background != null -> ButtonDefaults.buttonColors(
-                    if (style.gradient == null) background else Color.Transparent,
-                    color ?: readable,
-                )
-                color != null -> ButtonDefaults.textButtonColors(contentColor = color)
+                background != null -> {
+                    val container = if (style.gradient == null) background else Color.Transparent
+                    val content = color ?: readable
+                    ButtonDefaults.buttonColors(container, content, style.whenDisabled(container), style.whenDisabled(content))
+                }
+                color != null -> ButtonDefaults.textButtonColors(contentColor = color, disabledContentColor = style.whenDisabled(color))
                 else -> ButtonDefaults.buttonColors()
             },
             border = style.stroke(),
@@ -268,7 +340,10 @@ private fun ButtonView(node: Node, style: Style, modifier: Modifier) {
         ) {
             node.icon?.let { Icon(icon(it), null) }
             if (node.icon != null && node.text.isNotEmpty()) Spacer(Modifier.width(8.dp))
-            if (node.text.isNotEmpty()) Text(node.text)
+            if (node.text.isNotEmpty()) {
+                val read = if (style.uppercase && node.label == null) Modifier.semantics { contentDescription = node.text } else Modifier
+                Text(shown(node.text, style.uppercase), read, style = LocalTextStyle.current.dressed(style))
+            }
         }
     }
 }
@@ -308,7 +383,7 @@ private fun ListView(list: Node, modifier: Modifier) {
 @Composable
 internal fun ListRow(list: Node, key: Long, index: Int, modifier: Modifier = Modifier) {
     val row = remember { LiveRow(list, key, index) }.node ?: return
-    Column(if (row.tappable) modifier.tap(row) else modifier) {
+    Column(if (row.touchable) modifier.touchable(row) else modifier) {
         Box(Modifier.heightIn(min = 56.dp).padding(16.dp, 12.dp), Alignment.CenterStart) {
             NodeView(row, Modifier.fillMaxWidth(), tappable = false)
         }

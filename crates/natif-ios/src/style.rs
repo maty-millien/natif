@@ -5,22 +5,21 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{AnyThread, ClassType, Message, define_class, msg_send};
 use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
-use objc2_foundation::{
-    NSArray, NSAttributedString, NSDictionary, NSMutableDictionary, NSNumber, NSString,
-};
-use objc2_quartz_core::CAGradientLayer;
+use objc2_foundation::{NSArray, NSDictionary, NSMutableDictionary, NSNumber, NSString};
+use objc2_quartz_core::{CACornerMask, CAGradientLayer};
 use objc2_ui_kit::*;
 
 use natif_core::{
-    Align, Direction, Edges, Fit, Font, Gradient, Icon, Kind, Rgb, SHIPPED, Shadow, Style, Weight,
+    Align, Direction, Edges, Fit, Font, Gradient, Icon, Kind, Line, Rgb, SHIPPED, Shadow, Style,
+    Weight,
 };
 
 use crate::app::{app, later, theme, with_node};
 use crate::log;
 use crate::node::Node;
-use crate::rich::RichText;
+use crate::rich::{self, RichText};
+use crate::shape::{self, Corners, Shapes};
 
-const FIELD_RADIUS: f32 = 10.0;
 const SMALL_ICON: f64 = 24.0;
 const ENTER_TIME: u32 = 250;
 
@@ -74,13 +73,27 @@ pub fn font(style: Style) -> Retained<UIFont> {
             Some(UIFont::fontWithDescriptor_size(&descriptor, size))
         });
         let font = family.unwrap_or_else(|| UIFont::systemFontOfSize_weight(size, weight));
+        let font = if style.italic { italic(&font) } else { font };
         UIFontMetrics::metricsForTextStyle(text_style).scaledFontForFont(&font)
     }
 }
 
-fn font_attributes(style: Style) -> Retained<NSDictionary<NSString, AnyObject>> {
-    let font = font(style);
-    NSDictionary::from_slices(&[unsafe { NSFontAttributeName }], &[&*font as &AnyObject])
+fn italic(font: &UIFont) -> Retained<UIFont> {
+    let descriptor = unsafe { font.fontDescriptor() };
+    let traits =
+        unsafe { descriptor.symbolicTraits() } | UIFontDescriptorSymbolicTraits::TraitItalic;
+    let slanted = || {
+        descriptor.fontDescriptorWithMatrix(CGAffineTransform {
+            a: 1.0,
+            b: 0.0,
+            c: 0.2,
+            d: 1.0,
+            tx: 0.0,
+            ty: 0.0,
+        })
+    };
+    let descriptor = (descriptor.fontDescriptorWithSymbolicTraits(traits)).unwrap_or_else(slanted);
+    unsafe { UIFont::fontWithDescriptor_size(&descriptor, font.pointSize()) }
 }
 
 pub fn bar_font(
@@ -88,11 +101,12 @@ pub fn bar_font(
     weight: Weight,
 ) -> Option<Retained<NSDictionary<NSString, AnyObject>>> {
     theme().family?;
-    Some(font_attributes(Style {
+    let style = Style {
         text_size: Some(text_size),
         weight: Some(weight),
         ..Style::default()
-    }))
+    };
+    Some(rich::attributes(style, None))
 }
 
 pub fn apply_to_bar(bar: &UINavigationBar) {
@@ -188,21 +202,26 @@ pub fn show(node: &Node, set_frames: impl Fn()) {
     }
 }
 
+fn background(node: &Node, style: &Style) -> Option<Rgb> {
+    let theme = theme();
+    let fills = matches!(style.fit, None | Some(Fit::Fill));
+    let default = match node.kind {
+        Kind::Screen => Some(theme.background),
+        Kind::Field | Kind::Select | Kind::Date => Some(theme.surface),
+        Kind::Image if fills && !node.value.borrow().starts_with(SHIPPED) => Some(theme.surface),
+        _ => None,
+    };
+    (style.background.or(default)).filter(|_| node.kind != Kind::Button)
+}
+
 pub fn apply(node: &Node, style: Style) {
     let theme = theme();
     let foreground = color(style.color.unwrap_or(match node.kind {
         Kind::Native | Kind::Slider => theme.accent,
         _ => theme.foreground,
     }));
-    let fills = matches!(style.fit, None | Some(Fit::Fill));
-    let default_background = match node.kind {
-        Kind::Screen => Some(theme.background),
-        Kind::Field | Kind::Select | Kind::Date => Some(theme.surface),
-        Kind::Image if fills && !node.value.borrow().starts_with(SHIPPED) => Some(theme.surface),
-        _ => None,
-    };
     if node.kind != Kind::Button {
-        let background = style.background.or(default_background);
+        let background = background(node, &style);
         node.view
             .setBackgroundColor(background.map(color).as_deref());
     }
@@ -227,7 +246,20 @@ pub fn apply(node: &Node, style: Style) {
         let _: () = unsafe { msg_send![inner, setAdjustsFontForContentSizeCategory: true] };
         if let Some(label) = inner.downcast_ref::<UILabel>() {
             label.setNumberOfLines(style.max_lines.unwrap_or(0) as isize);
+            let title = node.title.borrow();
+            if rich::is_fancy(&style) {
+                let attributes = rich::attributes(style, Some(&foreground));
+                label.setAttributedText(Some(&rich::attributed(&title, style, &attributes)));
+            } else {
+                label.setText(Some(&NSString::from_str(&title)));
+            }
+            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             label.setTextAlignment(alignment(style.text_align, &node.view));
+        } else if let Some(field) = inner.downcast_ref::<UITextField>()
+            && style.letter_spacing.is_some()
+        {
+            let attributes = rich::attributes(style, Some(&foreground));
+            unsafe { field.setDefaultTextAttributes(&attributes) };
         }
     } else if let Some(button) = inner.downcast_ref::<UIButton>()
         && node.is_button()
@@ -255,6 +287,10 @@ fn apply_button(node: &Node, button: &UIButton, style: Style) {
     if !plain {
         let background = style.background.unwrap_or(theme.accent);
         configuration.setBaseBackgroundColor(Some(&color(background)));
+        if style.disabled {
+            let view = configuration.background();
+            view.setBackgroundColor(Some(&color(background)));
+        }
     }
     configuration.setImagePadding(8.0);
     let padding = node.padding();
@@ -266,29 +302,37 @@ fn apply_button(node: &Node, button: &UIButton, style: Style) {
             trailing: padding.end.into(),
         });
     }
-    if style.radius > 0.0 {
+    let radius = Corners::new(node, &style, CGSize::new(f64::MAX, f64::MAX)).same();
+    if radius != Some(0.0) && !is_box {
         configuration.setCornerStyle(UIButtonConfigurationCornerStyle::Fixed);
         configuration
             .background()
-            .setCornerRadius(style.radius.into());
+            .setCornerRadius(radius.unwrap_or_default());
     }
     if let Some(old) = button.configuration() {
-        configuration.setImage(old.image().as_deref());
-        configuration.setTitle(old.title().as_deref());
-        if let Some(title) = old.title()
-            && (style.font.is_some()
-                || style.weight.is_some()
-                || style.text_size.is_some()
-                || style.family.or(theme.family).is_some())
+        let image = old.image().map(|image| match style.disabled {
+            true => image.imageWithTintColor_renderingMode(
+                &color(text),
+                UIImageRenderingMode::AlwaysOriginal,
+            ),
+            false => image.imageWithRenderingMode(UIImageRenderingMode::AlwaysTemplate),
+        });
+        configuration.setImage(image.as_deref());
+    }
+    let title = node.title.borrow();
+    if !title.is_empty() {
+        configuration.setTitle(Some(&NSString::from_str(&title)));
+        if style.font.is_some()
+            || style.weight.is_some()
+            || style.text_size.is_some()
+            || style.family.or(theme.family).is_some()
+            || style.italic
+            || style.disabled
+            || rich::is_fancy(&style)
         {
-            let attributes = font_attributes(style);
-            let title = unsafe {
-                NSAttributedString::initWithString_attributes(
-                    NSAttributedString::alloc(),
-                    &title,
-                    Some(&attributes),
-                )
-            };
+            let own = style.disabled.then(|| color(text));
+            let attributes = rich::attributes(style, own.as_deref());
+            let title = rich::attributed(&title, style, &attributes);
             configuration.setAttributedTitle(Some(&title));
         }
     }
@@ -337,23 +381,59 @@ pub fn decorate(node: &Node, style: Style) {
         unsafe { color.CGColor() }
     };
     let is_box = node.is_box();
-    let radius = if is_box && style.radius == 0.0 {
-        FIELD_RADIUS
-    } else {
-        style.radius
-    };
     let size = UIView::bounds(&node.view).size;
-    let radius = f64::from(radius).min(size.width.min(size.height) / 2.0);
+    let corners = Corners::new(node, &style, size);
+    let (radius, places) = corners.even().unwrap_or((0.0, CACornerMask::empty()));
     layer.setCornerRadius(radius);
-    if let (Kind::Image, Some(image)) = (node.kind, &*node.inner.borrow()) {
-        image.layer().setCornerRadius(radius);
+    layer.setMaskedCorners(places);
+    if let Some(inner) = &*node.inner.borrow() {
+        if node.kind != Kind::Button {
+            if shape::is_cut(node, &style) {
+                corners.cut(inner);
+            }
+        } else if corners.same().is_none() {
+            corners.mask(inner);
+        } else {
+            unsafe { inner.layer().setMask(None) };
+        }
+    } else if style.clip {
+        let holder = node.holder();
+        holder.setFrame(CGRect::new(CGPoint::ZERO, size));
+        corners.cut(&holder);
     }
-    let mut border = style.border.or(is_box.then(|| (1.0, theme().border)));
-    if node.has_error() {
-        border = border.map(|(width, _)| (width.max(1.0), theme().danger));
+    let thin = Edges {
+        top: 1.0,
+        end: 1.0,
+        bottom: 1.0,
+        start: 1.0,
+    };
+    let default = Line {
+        widths: thin,
+        color: theme().border,
+    };
+    let mut border = style.border.or(is_box.then_some(default));
+    if let Some(border) = border.as_mut().filter(|_| node.has_error()) {
+        border.color = theme().danger;
+        if border.widths == Edges::default() {
+            border.widths = thin;
+        }
     }
-    layer.setBorderWidth(border.map_or(0.0, |(width, _)| width.into()));
-    layer.setBorderColor(border.map(|(_, color)| resolve(color)).as_deref());
+    let color = border.map(|border| resolve(border.color));
+    let widths = border.map_or(Edges::default(), |border| border.widths);
+    let is_even = corners.even().is_some();
+    let is_full = is_even && [widths.end, widths.bottom, widths.start] == [widths.top; 3];
+    layer.setBorderWidth(if is_full { widths.top.into() } else { 0.0 });
+    layer.setBorderColor(color.as_deref());
+    if !is_full || node.shapes.get().is_some() {
+        let fill = (background(node, &style).filter(|_| !is_even)).map(resolve);
+        if !is_even {
+            node.view.setBackgroundColor(None);
+        }
+        let line = (color.as_deref().filter(|_| !is_full))
+            .map(|color| (shape::turned(node, widths), color));
+        let shapes = node.shapes.get_or_init(|| Shapes::new(node));
+        shapes.show(size, &corners, fill.as_deref(), line);
+    }
     let (offset, blur, opacity) = match style.shadow {
         None => (0.0, 0.0, 0.0),
         Some(Shadow::Sm) => (1.0, 2.0, 0.08),
@@ -365,7 +445,9 @@ pub fn decorate(node: &Node, style: Style) {
     layer.setShadowOpacity(opacity);
 
     let inner = node.inner_as::<UIControl>();
-    let faded = node.kind == Kind::Field && inner.is_some_and(|inner| !inner.isEnabled());
+    let faded = node.kind == Kind::Field
+        && !style.disabled
+        && inner.is_some_and(|inner| !inner.isEnabled());
     let opacity = f64::from(style.opacity.unwrap_or(1.0));
     node.view
         .setAlpha(if faded { opacity / 2.0 } else { opacity });
@@ -413,7 +495,7 @@ pub fn decorate(node: &Node, style: Style) {
         unsafe { layer.setColors(Some(&colors)) };
         layer.setStartPoint(CGPoint::new(start.0, start.1));
         layer.setEndPoint(CGPoint::new(end.0, end.1));
-        layer.setCornerRadius(radius);
+        corners.cut(view);
     }
 }
 

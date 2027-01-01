@@ -1,5 +1,6 @@
 #![cfg(target_os = "ios")]
 
+mod access;
 mod app;
 mod date;
 mod device;
@@ -14,9 +15,12 @@ mod net;
 mod network;
 mod node;
 mod rich;
+mod screen;
+mod shape;
 mod share;
 mod storage;
 mod style;
+mod touch;
 
 use std::cell::OnceCell;
 
@@ -90,9 +94,10 @@ define_class!(
         fn connect(&self, scene: &UIScene, _: &UISceneSession, options: &UISceneConnectionOptions) {
             let scene = scene.downcast_ref::<UIWindowScene>().unwrap();
             let first = App::show(scene);
-            resized(scene);
+            screen::report_size();
             if first {
                 START.with(|start| start.get().unwrap()());
+                screen::report_dark();
                 network::watch();
             }
             let contexts: Option<Retained<NSSet<UIOpenURLContext>>> =
@@ -118,6 +123,7 @@ define_class!(
         #[unsafe(method(sceneWillEnterForeground:))]
         fn foreground(&self, _: &UIScene) {
             natif_core::active(true);
+            later(screen::report);
         }
 
         #[unsafe(method(sceneDidEnterBackground:))]
@@ -126,18 +132,8 @@ define_class!(
         }
     }
 
-    unsafe impl UIWindowSceneDelegate for Scene {
-        #[unsafe(method(windowScene:didUpdateEffectiveGeometry:))]
-        fn geometry_changed(&self, scene: &UIWindowScene, _: &UIWindowSceneGeometry) {
-            resized(scene);
-        }
-    }
+    unsafe impl UIWindowSceneDelegate for Scene {}
 );
-
-fn resized(scene: &UIWindowScene) {
-    let space = scene.effectiveGeometry().coordinateSpace(scene.mtm());
-    natif_core::resized(space.bounds().size.width as f32);
-}
 
 fn open_contexts(contexts: &NSSet<UIOpenURLContext>) {
     for context in contexts {

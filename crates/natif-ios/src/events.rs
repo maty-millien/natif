@@ -8,9 +8,11 @@ use objc2_foundation::{
 use objc2_photos_ui::*;
 use objc2_ui_kit::*;
 
+use natif_core::Touch;
+
 use crate::app::{app, later, node, with_node};
 use crate::list::RowCell;
-use crate::{date, device, share};
+use crate::{date, device, share, touch};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -24,13 +26,44 @@ define_class!(
         #[unsafe(method(tap:))]
         fn tap(&self, sender: &AnyObject) {
             let id: NSInteger = unsafe { msg_send![sender, tag] };
-            natif_core::tap(id as usize);
+            if !node(id as usize).is_some_and(|node| node.doubles.get()) {
+                natif_core::tap(id as usize);
+            }
         }
 
         #[unsafe(method(touch:))]
         fn touch(&self, gesture: &UITapGestureRecognizer) {
             if let Some(view) = gesture.view() {
                 natif_core::tap(view.tag() as usize);
+            }
+        }
+
+        #[unsafe(method(doubled:))]
+        fn doubled(&self, gesture: &UITapGestureRecognizer) {
+            if let Some(view) = gesture.view() {
+                natif_core::double_tapped(view.tag() as usize);
+            }
+        }
+
+        #[unsafe(method(held:))]
+        fn held(&self, gesture: &UILongPressGestureRecognizer) {
+            if gesture.state() == UIGestureRecognizerState::Began
+                && let Some(view) = gesture.view()
+            {
+                UIImpactFeedbackGenerator::new(self.mtm()).impactOccurred();
+                natif_core::long_pressed(view.tag() as usize);
+            }
+        }
+
+        #[unsafe(method(hovered:))]
+        fn hovered(&self, gesture: &UIHoverGestureRecognizer) {
+            let is_over = match gesture.state() {
+                UIGestureRecognizerState::Began => true,
+                UIGestureRecognizerState::Changed => return,
+                _ => false,
+            };
+            if let Some(view) = gesture.view() {
+                touch::report(view.tag() as usize, Touch::Hovered, is_over);
             }
         }
 
@@ -230,7 +263,7 @@ define_class!(
     unsafe impl UITableViewDelegate for Events {
         #[unsafe(method(tableView:shouldHighlightRowAtIndexPath:))]
         fn highlights(&self, table: &UITableView, path: &NSIndexPath) -> bool {
-            RowCell::at(table, path).is_some_and(|row| row.tappable.get())
+            RowCell::at(table, path).is_some_and(|row| row.tappable.get() && !row.doubles.get())
         }
 
         #[unsafe(method(tableView:didSelectRowAtIndexPath:))]
@@ -255,6 +288,9 @@ fn input(view: &UIView, text: Option<Retained<NSString>>) {
 
 fn focused(view: &UIView, focused: bool) {
     let id = view.tag() as usize;
+    if node(id).is_some_and(|node| node.watched.get()) {
+        touch::report(id, Touch::Focused, focused);
+    }
     later(move || natif_core::focused(id, focused));
 }
 

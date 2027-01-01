@@ -7,7 +7,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSRange, NSString};
 use objc2_ui_kit::*;
 
-use natif_core::{Capitals, Font, ReturnKey, Style};
+use natif_core::{Autofill, Capitals, Font, ReturnKey, Style};
 
 use crate::app::{app, theme};
 use crate::node::{Node, set_trait};
@@ -62,6 +62,27 @@ impl Node {
         };
         self.set_trait(sel!(setAutocorrectionType:), correction);
         self.set_trait(sel!(setSpellCheckingType:), spelling);
+    }
+
+    pub fn set_autofill(&self, autofill: Autofill) {
+        let content = unsafe {
+            match autofill {
+                Autofill::Username => UITextContentTypeUsername,
+                Autofill::Password => UITextContentTypePassword,
+                Autofill::NewPassword => UITextContentTypeNewPassword,
+                Autofill::Name => UITextContentTypeName,
+                Autofill::FirstName => UITextContentTypeGivenName,
+                Autofill::LastName => UITextContentTypeFamilyName,
+                Autofill::Email => UITextContentTypeEmailAddress,
+                Autofill::Phone => UITextContentTypeTelephoneNumber,
+                Autofill::Street => UITextContentTypeFullStreetAddress,
+                Autofill::City => UITextContentTypeAddressCity,
+                Autofill::PostalCode => UITextContentTypePostalCode,
+                Autofill::Country => UITextContentTypeCountryName,
+                Autofill::Code => UITextContentTypeOneTimeCode,
+            }
+        };
+        self.set_trait(sel!(setTextContentType:), content);
     }
 
     pub fn set_return_key(&self, key: ReturnKey) {
@@ -137,7 +158,7 @@ impl Node {
         self.entry.error.borrow().is_some()
     }
 
-    fn message(&self) -> String {
+    pub fn message(&self) -> String {
         let error = self.entry.error.borrow().clone();
         error.unwrap_or_else(|| self.entry.help.borrow().clone())
     }
@@ -187,9 +208,6 @@ impl Node {
             }
             label.setText(Some(text));
             label.setHidden(text.is_empty());
-        }
-        if let Some(inner) = &*self.inner.borrow() {
-            inner.setAccessibilityHint(Some(&message), app().mtm);
         }
     }
 

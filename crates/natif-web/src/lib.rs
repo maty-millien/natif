@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use js_sys::{Array, Reflect, Uint8Array};
 use natif_core::{
-    Alert, Capitals, Host, Icon, Id, Input, Kind, Level, Network, Op, Prop, Request, Response,
-    Role, SHIPPED, Span, Store, View, Work,
+    Alert, Autofill, Capitals, Description, Device, DeviceKind, Edges, Host, Icon, Id, Input, Kind,
+    Level, Mode, Network, Op, Part, Prop, Request, Response, Role, SHIPPED, Span, Store, System,
+    Touch, View, Work,
 };
 use serde::Serialize;
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
@@ -55,6 +56,14 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     listen(&window, "pull", |event: Event| {
         natif_core::pulled(id(&target(&event)))
     });
+    listen(&window, "dark", |_: Event| shaded());
+    listen(&window, "double", |event: Event| {
+        natif_core::double_tapped(id(&target(&event)))
+    });
+    listen(&window, "long", |event: Event| {
+        natif_core::long_pressed(id(&target(&event)))
+    });
+    listen(&window, "touched", touched);
     listen(&window, "network", |_: Event| told());
     listen(&window, "visibilitychange", |_: Event| seen());
     listen(&window, "close", closed);
@@ -63,6 +72,7 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     let path = address();
     OPENING.set(true);
     natif_core::start(Web, app);
+    shaded();
     told();
     seen();
     resized();
@@ -95,6 +105,10 @@ extern "C" {
     #[wasm_bindgen(catch)]
     async fn paste() -> Result<JsValue, JsValue>;
     fn network() -> String;
+    fn device() -> JsValue;
+    fn safe() -> Vec<f32>;
+    fn set_mode(mode: &str);
+    fn is_dark() -> bool;
     async fn wait(milliseconds: u32) -> JsValue;
     #[wasm_bindgen(catch)]
     async fn compute(module: JsValue, work: String) -> Result<JsValue, JsValue>;
@@ -129,6 +143,11 @@ impl Host for Web {
                     set(&root, "style", &style::theme(&theme));
                     theme.family.map(check_font);
                 }
+                Op::Mode(mode) => set_mode(match mode {
+                    Mode::System => "",
+                    Mode::Light => "light",
+                    Mode::Dark => "dark",
+                }),
                 Op::Create(id, kind) => create(id, kind),
                 Op::Set(id, prop) => {
                     if let Some(node) = get(id) {
@@ -258,6 +277,25 @@ impl Host for Web {
         }
     }
 
+    fn device(&self) -> Device {
+        let device = device();
+        let text = |name| text(read(&device, name));
+        Device {
+            system: System::Web,
+            system_version: text("version"),
+            kind: match text("kind").as_str() {
+                "phone" => DeviceKind::Phone,
+                "tablet" => DeviceKind::Tablet,
+                _ => DeviceKind::Computer,
+            },
+            model: text("model"),
+            memory: read(&device, "memory").as_f64().map(|bytes| bytes as u64),
+            id: text("id"),
+            app_version: text("app_version"),
+            app_build: text("app_build"),
+        }
+    }
+
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         Arc::new(|id| spawn_local(async move { natif_core::woken(id) }))
     }
@@ -312,7 +350,8 @@ fn create(id: Id, kind: Kind) {
                 set(&control, "type", "date");
             }
             part(&node, ".message").set_id(&message_id(&node));
-            set(&control, "aria-describedby", &message_id(&node));
+            part(&node, ".hint").set_id(&format!("hint-{id}"));
+            set(&control, "aria-describedby", &notes(&node));
         }
         Kind::Slider => set(&node, "type", "range"),
         Kind::Image => {
@@ -359,8 +398,7 @@ fn update(node: &Element, prop: Prop) {
             count(node);
         }
         Prop::Counter(counter) => {
-            node.toggle_attribute_with_force("data-counter", counter)
-                .unwrap();
+            mark(node, "data-counter", counter);
             count(node);
         }
         Prop::Help(help) => {
@@ -370,19 +408,16 @@ fn update(node: &Element, prop: Prop) {
             }
         }
         Prop::Error(error) => {
-            node.toggle_attribute_with_force("data-wrong", error.is_some())
-                .unwrap();
+            mark(node, "data-wrong", error.is_some());
             set(control, "aria-invalid", &error.is_some().to_string());
             let message = error.or_else(|| node.get_attribute("data-help"));
             part(node, ".message").set_text_content(message.as_deref());
         }
         Prop::Refreshable(refreshable) => {
-            node.toggle_attribute_with_force("data-refreshable", refreshable)
-                .unwrap();
+            mark(node, "data-refreshable", refreshable);
         }
         Prop::Refreshing(refreshing) => {
-            node.toggle_attribute_with_force("data-refreshing", refreshing)
-                .unwrap();
+            mark(node, "data-refreshing", refreshing);
         }
         Prop::Number(value) => fill(node, value.to_string()),
         Prop::Range { min, max, step } => {
@@ -429,7 +464,7 @@ fn update(node: &Element, prop: Prop) {
             let (kind, keyboard) = match input {
                 Input::Multiline => {
                     let area = replace(control, "textarea");
-                    set(&area, "aria-describedby", &message_id(node));
+                    set(&area, "aria-describedby", &notes(node));
                     return;
                 }
                 Input::Email => ("email", "email"),
@@ -472,8 +507,8 @@ fn update(node: &Element, prop: Prop) {
         Prop::Label(label) => match node.tag_name().as_str() {
             "IMG" => set(node, "alt", &label),
             "I" => {
-                set(node, "role", "img");
                 set(node, "aria-label", &label);
+                describe(node);
             }
             _ => set(control, "aria-label", &label),
         },
@@ -494,14 +529,44 @@ fn update(node: &Element, prop: Prop) {
                 .filter_map(|index| lists.item(index))
                 .for_each(observe);
         }
-        Prop::Tappable(true) => {
-            set(node, "role", "button");
-            set(node, "tabindex", "0");
+        Prop::Tappable(tappable) => {
+            mark(node, "data-tap", tappable);
+            put(node, "tabindex", tappable.then_some("0"));
+            describe(node);
         }
-        Prop::Tappable(false) => {
-            node.remove_attribute("role").unwrap();
-            node.remove_attribute("tabindex").unwrap();
+        Prop::DoubleTappable(tappable) => mark(node, "data-double", tappable),
+        Prop::LongPressable(pressable) => mark(node, "data-long", pressable),
+        Prop::Watched(watched) => mark(node, "data-watched", watched),
+        Prop::Selectable(selectable) => mark(node, "data-selectable", selectable),
+        Prop::Autofill(autofill) => set(
+            control,
+            "autocomplete",
+            match autofill {
+                Autofill::Username => "username",
+                Autofill::Password => "current-password",
+                Autofill::NewPassword => "new-password",
+                Autofill::Name => "name",
+                Autofill::FirstName => "given-name",
+                Autofill::LastName => "family-name",
+                Autofill::Email => "email",
+                Autofill::Phone => "tel",
+                Autofill::Street => "address-line1",
+                Autofill::City => "address-level2",
+                Autofill::PostalCode => "postal-code",
+                Autofill::Country => "country-name",
+                Autofill::Code => "one-time-code",
+            },
+        ),
+        Prop::Described(description) => {
+            write_description(node, control, description);
+            describe(control);
         }
+        Prop::Grouped(grouped) => {
+            mark(node, "data-grouped", grouped);
+            describe(node);
+        }
+        Prop::Unread(unread) => put(node, "aria-hidden", unread.then_some("true")),
+        Prop::TestId(name) => set(node, "data-testid", &name),
         Prop::Style(style) => {
             if node.class_name() == "field" {
                 let (around, inside) = style::field(&style);
@@ -512,8 +577,7 @@ fn update(node: &Element, prop: Prop) {
                 set(&part(node, "main"), "style", &css);
             }
             style.family.map(check_font);
-            node.toggle_attribute_with_force("data-pinned", style.pinned)
-                .unwrap();
+            mark(node, "data-pinned", style.pinned);
             match style::position(&style) {
                 Some((x, y)) => {
                     set(node, "data-x", x);
@@ -535,8 +599,88 @@ fn control(node: &Element) -> Element {
         .unwrap_or_else(|| node.clone())
 }
 
+fn write_description(node: &Element, control: &Element, description: Description) {
+    let Description {
+        part: kind,
+        hint,
+        value,
+        selected,
+        expanded,
+    } = description;
+    let text = |on: Option<bool>| on.map(|on| on.to_string());
+    let role = kind.map(|kind| match kind {
+        Part::Button => "button",
+        Part::Link => "link",
+        Part::Heading => "heading",
+        Part::Image => "img",
+        Part::Checkbox => "checkbox",
+        Part::Tab => "tab",
+    });
+    put(control, "data-part", role);
+    put(control, "data-selected", text(selected).as_deref());
+    put(control, "aria-expanded", text(expanded).as_deref());
+    let is_slider = control.matches("[type=range]").unwrap();
+    put(
+        control,
+        "aria-valuetext",
+        value.as_deref().filter(|_| is_slider),
+    );
+    let more = [value.filter(|_| !is_slider), hint];
+    let more = more.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let more = Some(more.as_str()).filter(|more| !more.is_empty());
+    if node == control {
+        put(control, "aria-description", more);
+    } else {
+        part(node, ".hint").set_text_content(more);
+    }
+}
+
+fn describe(node: &Element) {
+    let default = match node.tag_name().as_str() {
+        "INPUT" if node.matches("[type=checkbox]").unwrap() => Some("switch"),
+        "I" if node.has_attribute("aria-label") => Some("img"),
+        "BUTTON" => None,
+        _ if node.class_name() == "spinner" => Some("status"),
+        _ if node.has_attribute("data-tap") => Some("button"),
+        _ if node.has_attribute("data-grouped") => Some("text group"),
+        _ => None,
+    };
+    let default = match node.has_attribute("data-tap") {
+        true => default.filter(|role| *role != "img").or(Some("button")),
+        false => default,
+    };
+    let chosen = node.get_attribute("data-part");
+    let role = chosen.as_deref().or(default);
+    put(node, "role", role);
+    put(
+        node,
+        "aria-level",
+        role.filter(|role| *role == "heading").map(|_| "2"),
+    );
+    let is_button = node.tag_name() == "BUTTON";
+    let state = match role.or(is_button.then_some("button")) {
+        Some("button") => "aria-pressed",
+        Some("checkbox" | "switch") => "aria-checked",
+        Some("link") => "aria-current",
+        _ => "aria-selected",
+    };
+    let selected = node.get_attribute("data-selected");
+    for name in [
+        "aria-pressed",
+        "aria-checked",
+        "aria-current",
+        "aria-selected",
+    ] {
+        put(node, name, selected.as_deref().filter(|_| name == state));
+    }
+}
+
 fn message_id(field: &Element) -> String {
     format!("message-{}", field.id())
+}
+
+fn notes(field: &Element) -> String {
+    format!("hint-{} {}", field.id(), message_id(field))
 }
 
 fn count(field: &Element) {
@@ -569,10 +713,11 @@ fn write_spans(paragraph: &Element, spans: Vec<Span>) {
         span.style.family.map(check_font);
         if span.tappable {
             set(&node, "data-span", &index.to_string());
+            set(&node, "data-tap", "");
             set(&node, "role", "button");
             set(&node, "tabindex", "0");
         } else {
-            for name in ["data-span", "role", "tabindex"] {
+            for name in ["data-span", "data-tap", "role", "tabindex"] {
                 node.remove_attribute(name).unwrap();
             }
         }
@@ -793,8 +938,20 @@ fn address() -> String {
 }
 
 fn resized() {
-    let width = window().unwrap().inner_width().unwrap();
-    natif_core::resized(width.as_f64().unwrap() as f32);
+    let window = window().unwrap();
+    let points = |size: JsValue| size.as_f64().unwrap() as f32;
+    let safe = safe();
+    natif_core::resized(natif_core::Window {
+        width: points(window.inner_width().unwrap()),
+        height: points(window.inner_height().unwrap()),
+        safe: Edges {
+            top: safe[0],
+            end: safe[1],
+            bottom: safe[2],
+            start: safe[3],
+        },
+        density: window.device_pixel_ratio() as f32,
+    });
 }
 
 fn click(event: MouseEvent) {
@@ -815,7 +972,7 @@ fn click(event: MouseEvent) {
             Some(panel) => panel.close(),
             None => natif_core::popped(),
         }
-    } else if let Some(node) = target.closest("button[id], [role=button]").unwrap() {
+    } else if let Some(node) = target.closest("button[id], [data-tap]").unwrap() {
         match node.get_attribute("data-span") {
             Some(index) => {
                 let paragraph = node.parent_element().unwrap();
@@ -833,7 +990,7 @@ fn keydown(event: KeyboardEvent) {
     let enter = event.key() == "Enter" && !event.is_composing();
     if enter && target.matches(".field > input").unwrap() {
         natif_core::submitted(id(&target.parent_element().unwrap()));
-    } else if (enter || event.key() == " ") && target.matches("[role=button]").unwrap() {
+    } else if (enter || event.key() == " ") && target.matches("[data-tap]").unwrap() {
         event.prevent_default();
         target.unchecked_into::<HtmlElement>().click();
     }
@@ -929,6 +1086,22 @@ async fn fetch(id: Id, request: Request) -> Result<Response, String> {
     })
 }
 
+fn shaded() {
+    spawn_local(async { natif_core::dark(is_dark()) });
+}
+
+fn touched(event: CustomEvent) {
+    let id = id(&target(&event));
+    let detail = Array::from(&event.detail());
+    let touch = match detail.get(0).as_string().as_deref() {
+        Some("pressed") => Touch::Pressed,
+        Some("hovered") => Touch::Hovered,
+        _ => Touch::Focused,
+    };
+    let on = detail.get(1).is_truthy();
+    spawn_local(async move { natif_core::touched(id, touch, on) });
+}
+
 fn told() {
     natif_core::network(match network().as_str() {
         "Wifi" => Network::Wifi,
@@ -978,6 +1151,17 @@ fn append(parent: &Node, tag: &str) -> Element {
     let node = document().create_element(tag).unwrap();
     parent.append_child(&node).unwrap();
     node
+}
+
+fn mark(node: &Element, name: &str, on: bool) {
+    node.toggle_attribute_with_force(name, on).unwrap();
+}
+
+fn put(node: &Element, name: &str, value: Option<&str>) {
+    match value {
+        Some(value) => set(node, name, value),
+        None => node.remove_attribute(name).unwrap(),
+    }
 }
 
 fn set(node: &Element, name: &str, value: &str) {

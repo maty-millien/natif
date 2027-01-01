@@ -125,7 +125,10 @@ A screen function runs once. After that, only what reads a changed value is upda
 - For `select` options that change, put the `select` inside `move ||`.
 - To keep a layer away from the edge, wrap it in a `row` with `.p(...)`, and put `.place` on that row.
 - Every view accepts `.label` for screen readers, `.on_tap` and `.opens(page)`.
-- Content can be a view, a tuple of up to 12 views, a `Vec`, an `Option`, or a `move ||` that returns one of them. If the branches return different views, end each one with `.any()`.
+- `.on_double_tap(action)` and `.on_long_press(action)` also work on every view. With a double tap, the single tap waits a moment.
+- `divider()` draws a thin line across a `col` or a `row`. `space()` takes the free room between two views.
+- `.selectable()` lets the user select and copy a `text` or a `rich_text`.
+- Content can be a view, a tuple of up to 24 views, a `Vec`, an `Option`, or a `move ||` that returns one of them. For more views, put tuples inside the tuple. If the branches return different views, end each one with `.any()`.
 - `alert(title, message)` and `confirm(title, message, button, Role::Danger, action)` show a message.
 - `on_end` runs when one of the last 5 rows is created, then only after the rows have changed.
 
@@ -170,6 +173,7 @@ screen("Sign up").content((
 | Choose the keyboard | `.kind` with `Input::Text`, `Multiline`, `Email`, `Password`, `Number`, `Url`, `Phone`, `Whole` (digits only) or `Code` (code received by SMS) |
 | Change the keyboard | `.capitals(Capitals::Words)`, `.correction(false)`, `.return_key(ReturnKey::Next)` |
 | Limit and count the characters | `.max_length(80)`, `.counter()` |
+| Fill the field from the device | `.autofill(Autofill::NewPassword)`, or `Username`, `Password`, `Name`, `FirstName`, `LastName`, `Email`, `Phone`, `Street`, `City`, `PostalCode`, `Country`, `Code` |
 | Show a text under the field | `.help(text)`, or `.error(state)` with an `Option<String>`. Also for `select` and `date` |
 | Open and close the keyboard | `next.open()`, `close_keyboard()` |
 | Know when a field is in use | `.on_focus(action)`, `.on_blur(action)` |
@@ -206,18 +210,53 @@ col((text("Pasta").semibold(), text("15 min").small().color(Muted)))
 | **Size** | `w`, `h`, `size`, `min_w`, `max_w`, `min_h`, `max_h`, `w_percent(50)` for half of the width, `grow`, `grow_by(2.0)` for a double share of the free space |
 | **Exact size, in points** | `width`, `height`, `min_width`, `max_width`, `min_height`, `max_height`, `padding`, `spacing` for the gap, `corner` |
 | **Position, in points** | `top`, `end`, `bottom`, `start`, `depth`, `pinned` |
+| **Shape** | `ratio(16.0 / 9.0)` finds the missing size, and `clip()` hides what goes outside the box |
 | **Look** | `bg`, `color`, `border`, `rounded`, `rounded_full`, `shadow` |
-| **Text** | `small`, `large`, `title`, `display`, `medium`, `semibold`, `bold`, `text_align`, `max_lines`, `truncate`, `family`, `text_size` in points |
+| **One side** | `border_t`, `border_b`, `border_s`, `border_e`, `rounded_t`, `rounded_b`, `rounded_s`, `rounded_e`, or `corners` with four sizes in points |
+| **Text** | `small`, `large`, `title`, `display`, `medium`, `semibold`, `bold`, `italic`, `underline`, `strike`, `uppercase`, `text_align`, `max_lines`, `truncate`, `family`, `text_size` in points, `line_height(1.5)`, `letter_spacing` in points |
 | **Effects** | `opacity`, `scale`, `rotate` in degrees, `offset` in points, `gradient(Direction::Down, from, to)` |
 | **Wide windows** | `sm`, `md`, `lg`, `xl` |
+| **Touch and mouse** | `pressed`, `hovered`, `focused`, `disabled` |
+| **One system** | `ios`, `android`, `web` |
 | **Colors** | `Accent`, `OnAccent`, `Background`, `Surface`, `Foreground`, `Muted`, `Border`, `Danger`, or `Color::hex(0x7C3AED).dark(0xA78BFA)` |
 
 - `Accent.alpha(20)` makes a color transparent, in percent. 0 is invisible and 100 is opaque.
+- `.pressed(style().opacity(0.5))`, `.md(...)`, `.ios(...)` and the others take a style. If two settings change the same thing, the last one written wins, so put these after the normal ones.
+- All the borders of a view have the same color.
+- `.mode(Mode::Dark)` on what `app()` returns forces dark mode. To let the user choose, give it `saved("mode", Mode::System)`, and change that value with a `select`. `Mode::System` follows the device. `is_dark()` gives the mode shown.
 - To change the main color, add `.theme(Theme::accent(color))` to what `app()` returns. The other colors are set the same way, as in `Theme::accent(color).background(color).surface(color)`. `Theme::new()` keeps the default main color.
 - To add your own color, write a constant, such as `const PROMO: Color = Color::hex(0x7C3AED).dark(0xA78BFA);`.
 - `.pinned()` keeps a view in place while the page scrolls. It only works on a view placed directly in the content of a page. Choose its position with `.bottom(16.0)`, `.end(16.0)` or `.place(Place::Bottom)`.
 - `top`, `end`, `bottom` and `start` only work on a pinned view, or in `layers` after the first view. Two opposite edges stretch the view between them.
 - Among `layers`, the view with the highest `.depth(number)` is on top. The default is 0.
+
+</details>
+
+<details>
+<summary><b>Accessibility</b></summary>
+
+| Setting | What a screen reader says |
+|---|---|
+| `.label("Close")` | The name of the view |
+| `.role(Part::Heading)` | What the view is: `Button`, `Link`, `Heading`, `Image`, `Checkbox` or `Tab` |
+| `.hint("Shows more text")` | What happens on a tap |
+| `.value_text("3 pieces")` | The value |
+| `.selected(state)`, `.expanded(state)` | The state |
+| `.grouped()` | The view and its content, read as one item |
+| `.unread()` | Nothing |
+
+</details>
+
+<details>
+<summary><b>Device and screen</b></summary>
+
+| Need | Code |
+|---|---|
+| Know the device | `device()` gives `system`, `system_version`, `kind`, `model`, `memory`, `id`, `app_version` and `app_build` |
+| Use one value per system | `per_system("iPhone", "Android", "Web")` |
+| Read the size of the window | `window()` gives `width`, `height`, `safe` (the edges to avoid) and `density`. `is_landscape()` is true when it is wider than tall |
+
+`window()` and `is_landscape()` can be followed in `move ||`.
 
 </details>
 
@@ -652,7 +691,7 @@ location = "Show the shops near you"
 <details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. Files are kept in memory. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. Files are kept in memory. See `examples/recipes/src/tests.rs`.
 
 </details>
 

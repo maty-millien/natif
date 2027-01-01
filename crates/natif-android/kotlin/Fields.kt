@@ -98,7 +98,7 @@ private fun Modifier.tracked(node: Node): Modifier {
 private fun Described(node: Node, style: Style, modifier: Modifier, box: @Composable (Modifier) -> Unit) {
     val inner = Modifier.boundedHeight(style)
         .then(style.height?.let { Modifier.height(it) } ?: Modifier)
-        .labeled(node)
+        .about(node)
         .then(node.error?.let { Modifier.semantics { error(it) } } ?: Modifier)
     Layout({
         box(inner)
@@ -174,10 +174,19 @@ internal fun FieldView(node: Node, style: Style, modifier: Modifier) {
         "Whole", "Code" -> KeyboardType.Number
         else -> KeyboardType.Text
     }
-    val filled = when (input) {
-        "Email" -> ContentType.EmailAddress
+    val filled = when (node.props["Autofill"] ?: input) {
+        "Username" -> ContentType.Username
         "Password" -> ContentType.Password
+        "NewPassword" -> ContentType.NewPassword
+        "Name" -> ContentType.PersonFullName
+        "FirstName" -> ContentType.PersonFirstName
+        "LastName" -> ContentType.PersonLastName
+        "Email" -> ContentType.EmailAddress
         "Phone" -> ContentType.PhoneNumber
+        "Street" -> ContentType.AddressStreet
+        "City" -> ContentType.AddressLocality
+        "PostalCode" -> ContentType.PostalCode
+        "Country" -> ContentType.AddressCountry
         "Code" -> ContentType.SmsOtpCode
         else -> null
     }
@@ -207,17 +216,20 @@ internal fun FieldView(node: Node, style: Style, modifier: Modifier) {
     LaunchedEffect(focused, keyboardHeight) { if (focused) visible.bringIntoView() }
     val shape = style.shapeOr(OutlinedTextFieldDefaults.shape)
     val danger = MaterialTheme.colorScheme.error.takeIf { node.error != null }
-    val stroke = style.stroke()?.takeUnless { focused }?.marked(danger)
+    val line = style.border?.takeUnless { it.isEven }
+    val side = danger ?: if (focused) MaterialTheme.colorScheme.primary else line?.color?.now()
+    val stroke = style.stroke()?.takeUnless { focused && node.props["Watched"] != true }?.marked(danger)
     val color = style.color?.now() ?: Color.Unspecified
     val background = style.background?.now() ?: Color.Unspecified
-    val border = if (stroke == null) danger ?: Color.Unspecified else Color.Transparent
+    val border = if (stroke == null && line == null) danger ?: Color.Unspecified else Color.Transparent
     val colors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = color,
         unfocusedTextColor = color,
+        disabledTextColor = style.whenDisabled(color),
         focusedContainerColor = background,
         unfocusedContainerColor = background,
         disabledContainerColor = background,
-        focusedBorderColor = danger ?: Color.Unspecified,
+        focusedBorderColor = border,
         unfocusedBorderColor = border,
         disabledBorderColor = border,
     )
@@ -225,6 +237,7 @@ internal fun FieldView(node: Node, style: Style, modifier: Modifier) {
     Described(node, style, modifier.bringIntoViewRequester(visible)) { inner ->
         val box = inner.tracked(node)
             .then(if (stroke == null) Modifier else Modifier.border(stroke, shape))
+            .sides(line, shape, side)
             .then(filled?.let { Modifier.semantics { contentType = it } } ?: Modifier)
         if (keyboard == KeyboardType.Password) {
             OutlinedSecureTextField(
@@ -266,17 +279,22 @@ private fun PickerButton(node: Node, style: Style, modifier: Modifier, value: St
     val theme = MaterialTheme.colorScheme
     val muted = if (value == null && node.enabled) theme.onSurfaceVariant else Color.Unspecified
     val background = style.background?.now() ?: Color.Transparent
+    val danger = theme.error.takeIf { node.error != null }
+    val line = style.border?.takeUnless { it.isEven }
+    val shape = style.shapeOr(OutlinedTextFieldDefaults.shape)
     OutlinedButton(
         open,
-        modifier.heightIn(min = 56.dp).semantics { stateDescription = value ?: node.placeholder },
+        modifier.heightIn(min = 56.dp).sides(line, shape, danger ?: line?.color?.now())
+            .semantics { stateDescription = value ?: node.placeholder },
         node.enabled,
-        style.shapeOr(OutlinedTextFieldDefaults.shape),
+        shape,
         ButtonDefaults.outlinedButtonColors(
             background,
             style.color?.now() ?: theme.onSurface,
             background,
+            style.whenDisabled(style.color?.now()),
         ),
-        border = (style.stroke() ?: BorderStroke(1.dp, theme.outline)).marked(theme.error.takeIf { node.error != null }),
+        border = if (line == null) (style.stroke() ?: BorderStroke(1.dp, theme.outline)).marked(danger) else null,
         contentPadding = style.paddingOr(PaddingValues(16.dp)),
     ) {
         Text(value ?: node.placeholder, Modifier.weight(1f), muted, style = font(style))
@@ -352,6 +370,11 @@ internal fun SliderView(node: Node, style: Style, modifier: Modifier) {
         valueRange = min.toFloat()..max.toFloat(),
         steps = if (step == 0.0) 0 else (((max - min) / step).roundToInt() - 1).coerceAtLeast(0),
         onValueChangeFinished = { dragged = null },
-        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+        colors = SliderDefaults.colors(
+            thumbColor = accent,
+            activeTrackColor = accent,
+            disabledThumbColor = style.whenDisabled(style.color?.now()),
+            disabledActiveTrackColor = style.whenDisabled(style.color?.now()),
+        ),
     )
 }

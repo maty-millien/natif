@@ -35,6 +35,7 @@ const FILES: &[(&str, &str)] = files! {
     "kotlin/Main.kt": "../../natif-android/kotlin/Main.kt",
     "kotlin/Fields.kt": "../../natif-android/kotlin/Fields.kt",
     "kotlin/Files.kt": "../../natif-android/kotlin/Files.kt",
+    "kotlin/Touch.kt": "../../natif-android/kotlin/Touch.kt",
     "kotlin/Natif.kt": "../../natif-android/kotlin/Natif.kt",
     "kotlin/Network.kt": "../../natif-android/kotlin/Network.kt",
     "kotlin/Node.kt": "../../natif-android/kotlin/Node.kt",

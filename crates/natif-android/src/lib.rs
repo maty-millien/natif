@@ -6,7 +6,10 @@ use std::sync::Arc;
 use jni::objects::{Global, JByteArray, JClass, JObject};
 use jni::{Env, EnvUnowned, JavaVM, errors::Error, errors::ThrowRuntimeExAndDefault};
 use jni::{jni_sig, jni_str};
-use natif_core::{Host, Id, Level, Network, Op, Response, Store, View, Work};
+use natif_core::{
+    Device, DeviceKind, Edges, Host, Id, Level, Network, Op, Response, Store, System, Touch, View,
+    Window, Work,
+};
 use serde_json::{Value, json};
 
 unsafe extern "C" {
@@ -110,6 +113,32 @@ impl Host for Android {
             })
         })
     }
+
+    fn device(&self) -> Device {
+        let text = self.with(|env| {
+            let text = env
+                .call_static_method(&*self.1, jni_str!("device"), jni_sig!("()[B"), &[])?
+                .l()?;
+            let text = env.cast_local::<JByteArray>(text)?;
+            read(env, &text)
+        });
+        let about: Value = serde_json::from_str(&text).unwrap();
+        let text = |name: &str| about[name].as_str().unwrap_or_default().to_string();
+        Device {
+            system: System::Android,
+            system_version: text("system_version"),
+            kind: match about["kind"].as_str() {
+                Some("Computer") => DeviceKind::Computer,
+                Some("Tablet") => DeviceKind::Tablet,
+                _ => DeviceKind::Phone,
+            },
+            model: text("model"),
+            memory: about["memory"].as_u64(),
+            id: text("id"),
+            app_version: text("app_version"),
+            app_build: text("app_build"),
+        }
+    }
 }
 
 fn encode(op: Op) -> Value {
@@ -146,6 +175,17 @@ macro_rules! export {
 export! {
     Java_dev_natif_Natif_start(_env) { natif_main() }
     Java_dev_natif_Natif_tap(_env, id: i32) { natif_core::tap(id as usize) }
+    Java_dev_natif_Natif_doubleTapped(_env, id: i32) { natif_core::double_tapped(id as usize) }
+    Java_dev_natif_Natif_longPressed(_env, id: i32) { natif_core::long_pressed(id as usize) }
+    Java_dev_natif_Natif_touched(_env, id: i32, kind: i32, on: bool) {
+        let kind = match kind {
+            0 => Touch::Pressed,
+            1 => Touch::Hovered,
+            _ => Touch::Focused,
+        };
+        natif_core::touched(id as usize, kind, on)
+    }
+    Java_dev_natif_Natif_dark(_env, on: bool) { natif_core::dark(on) }
     Java_dev_natif_Natif_input(env, id: i32, text: JByteArray<'a>) {
         natif_core::input(id as usize, read(env, &text)?)
     }
@@ -180,7 +220,19 @@ export! {
     Java_dev_natif_Natif_open(env, path: JByteArray<'a>) {
         natif_core::open(&read(env, &path)?)
     }
-    Java_dev_natif_Natif_resized(_env, width: f32) { natif_core::resized(width) }
+    Java_dev_natif_Natif_resized(
+        _env,
+        width: f32,
+        height: f32,
+        top: f32,
+        end: f32,
+        bottom: f32,
+        start: f32,
+        density: f32
+    ) {
+        let safe = Edges { top, end, bottom, start };
+        natif_core::resized(Window { width, height, safe, density })
+    }
     Java_dev_natif_Natif_network(_env, kind: i32) {
         natif_core::network(match kind {
             0 => Network::Wifi,

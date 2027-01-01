@@ -28,8 +28,11 @@ class Rgb(val light: Color, val dark: Color) {
 
     val clear get() = Rgb(light.copy(alpha = 0f), dark.copy(alpha = 0f))
 
-    @Composable fun now() = if (isSystemInDarkTheme()) dark else light
+    @Composable fun now() = if (isDark()) dark else light
 }
+
+@Composable
+internal fun isDark() = if (Natif.mode == "System") isSystemInDarkTheme() else Natif.mode == "Dark"
 
 private fun color(json: JSONObject, name: String) = Color(json.getLong(name) or (json.getLong("alpha") shl 24))
 
@@ -54,6 +57,15 @@ class Gradient(val from: Rgb, val to: Rgb, private val direction: String) {
     }
 }
 
+class Line(val widths: List<Dp>, val color: Rgb) {
+    constructor(json: JSONObject) : this(
+        json.getJSONObject("widths").let { widths -> listOf("top", "end", "bottom", "start").map { widths.getDouble(it).dp } },
+        Rgb(json.getJSONObject("color")),
+    )
+
+    val isEven = widths.distinct().size == 1
+}
+
 class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     val padding = json.optJSONObject("padding").let { edges ->
         fun edge(name: String) = (edges?.getDouble(name) ?: 0.0).dp
@@ -61,7 +73,8 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     }
     val gap = (number("gap") ?: 0f).dp
     private val length = json.optJSONObject("width")
-    var width = length?.let { number("Points", it) }?.dp
+    val ratio = number("ratio")
+    var width = length?.let { number("Points", it) }?.dp ?: tall(ratio.takeIf { length == null })
         private set
     var percent = length?.let { number("Percent", it) }
         private set
@@ -85,10 +98,21 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
         private set
     var color = color("color")
         private set
-    var radius = (number("radius") ?: 0f).dp
+    var corners = json.optJSONObject("corners").let { corners ->
+        listOf("top_start", "top_end", "bottom_end", "bottom_start").map { (corners?.getDouble(it) ?: 0.0).dp }
+    }
         private set
-    var border = json.optJSONArray("border")?.let { it.getDouble(0).dp to Rgb(it.getJSONObject(1)) }
+    var border = json.optJSONObject("border")?.let(::Line)
         private set
+    val clip = json.optBoolean("clip")
+    val stretch = json.optBoolean("stretch")
+    val disabled = json.optBoolean("disabled")
+    val italic = json.optBoolean("italic")
+    val underline = json.optBoolean("underline")
+    val strike = json.optBoolean("strike")
+    val uppercase = json.optBoolean("uppercase")
+    val lineHeight = number("line_height")
+    val letterSpacing = number("letter_spacing")
     val shadow = json.text("shadow")
     val font = json.text("font")
     val weight = json.text("weight")
@@ -125,7 +149,7 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
 
     fun over(base: Style): Style {
         val merged = JSONObject(base.json.toString())
-        json.keys().forEach { if (!json.isNull(it) && (it != "radius" || radius > 0.dp)) merged.put(it, json.get(it)) }
+        json.keys().forEach { if (!json.isNull(it) && (it != "corners" || isRounded)) merged.put(it, json.get(it)) }
         return Style(merged)
     }
 
@@ -135,12 +159,14 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
         scale = lerp(old.scale, scale, part)
         rotate = lerp(old.rotate, rotate, part)
         offset = lerp(old.offset, offset, part)
-        radius = lerp(old.radius, radius, part)
+        corners = old.corners.zip(corners) { a, b -> lerp(a, b, part) }
         width = both(old.width, width) { a, b -> lerp(a, b, part) }
         percent = both(old.percent, percent) { a, b -> lerp(a, b, part) }
         height = both(old.height, height) { a, b -> lerp(a, b, part) }
         color = both(old.color, color) { a, b -> mix(a, b, part) }
-        border = both(old.border, border) { a, b -> lerp(a.first, b.first, part) to mix(a.second, b.second, part) }
+        border = both(old.border, border) { a, b ->
+            Line(a.widths.zip(b.widths) { from, to -> lerp(from, to, part) }, mix(a.color, b.color, part))
+        }
         background = both(old.background ?: background?.clear, background ?: old.background?.clear) { a, b -> mix(a, b, part) }
         gradient = both(old.gradient ?: gradient?.clear, gradient ?: old.gradient?.clear) { a, b ->
             b.mix(mix(a.from, b.from, part), mix(a.to, b.to, part))
@@ -151,9 +177,15 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     private fun <T> both(a: T?, b: T?, mix: (T, T) -> T) = if (a == null || b == null) b else mix(a, b)
 
     fun paddingOr(default: PaddingValues) = if (padding == PaddingValues()) default else padding
-    fun shapeOr(default: Shape) = if (radius > 0.dp) RoundedCornerShape(radius) else default
-    @Composable fun stroke() = border?.let { (width, color) -> BorderStroke(width, color.now()) }
+    val isRounded get() = corners.any { it > 0.dp }
+    val shape get() = corners.let { (topStart, topEnd, bottomEnd, bottomStart) ->
+        RoundedCornerShape(topStart, topEnd, bottomEnd, bottomStart)
+    }
+    fun whenDisabled(color: Color?) = color?.takeIf { disabled } ?: Color.Unspecified
+    fun shapeOr(default: Shape) = if (isRounded) shape else default
+    @Composable fun stroke() = border?.takeIf { it.isEven }?.let { BorderStroke(it.widths[0], it.color.now()) }
 
+    private fun tall(ratio: Float?) = ratio?.let { number("height")?.times(it)?.dp }
     private fun number(name: String, from: JSONObject = json) = from.optDouble(name).takeUnless { it.isNaN() }?.toFloat()
     private fun color(name: String) = json.optJSONObject(name)?.let(::Rgb)
 }
@@ -179,6 +211,7 @@ class Node(val id: Int, val kind: String) {
     var focused by mutableStateOf(false)
     var motion by mutableFloatStateOf(1f)
     private var old = Style()
+    private val touches = HashSet<Int>()
 
     val text get() = props["Text"] as String? ?: ""
     val placeholder get() = props["Placeholder"] as String? ?: ""
@@ -187,6 +220,9 @@ class Node(val id: Int, val kind: String) {
     val enabled get() = props["Enabled"] != false
     val error get() = props["Error"] as? String
     val tappable get() = props["Tappable"] == true
+    val doubleTappable get() = props["DoubleTappable"] == true
+    val longPressable get() = props["LongPressable"] == true
+    val touchable get() = tappable || doubleTappable || longPressable
     val style get() = props["Style"] as Style?
     val look: Style get() {
         val target = style ?: Style()
@@ -221,6 +257,11 @@ class Node(val id: Int, val kind: String) {
     fun typed() {
         val text = field.text.toString()
         if (text != (props["Value"] ?: "")) change(text)
+    }
+
+    fun touch(kind: Int, on: Boolean) {
+        val changed = if (on) touches.add(kind) else touches.remove(kind)
+        if (changed && alive) Natif.touched(id, kind, on)
     }
 
     fun change(text: String) {

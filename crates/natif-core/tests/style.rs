@@ -4,7 +4,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use natif_core::api::*;
-use natif_core::{Edges, Host, Id, Length, Op, Prop, Response, Rgb, SHIPPED, Store, View, start};
+use natif_core::{
+    Corners, Edges, Host, Id, Length, Line, Op, Prop, Response, Rgb, SHIPPED, Store, Touch, View,
+    start,
+};
 
 #[derive(Clone, Default)]
 struct Recorder(Rc<RefCell<Vec<Op>>>, Disk);
@@ -23,6 +26,10 @@ impl Host for Recorder {
     fn save(&self, _: Store, key: &str, value: Option<&str>) {
         let value = value.unwrap_or_default().to_string();
         self.1.borrow_mut().insert(key.into(), value);
+    }
+
+    fn device(&self) -> Device {
+        natif_core::test::device()
     }
 
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
@@ -107,7 +114,12 @@ fn sizes_are_steps_points_or_shares() {
         width: Some(Length::Percent(50.0)),
         grow: Some(2.0),
         top: Some(-4.0),
-        radius: 3.0,
+        corners: Corners {
+            top_start: 3.0,
+            top_end: 3.0,
+            bottom_end: 3.0,
+            bottom_start: 3.0,
+        },
         ..Default::default()
     };
     assert!(styles.eq([first, second]));
@@ -200,4 +212,80 @@ fn an_offline_copy_has_no_private_header() {
     recorder.0.take();
     start(recorder.clone(), offline);
     assert!(shows(&recorder.0.take(), "New [true, false, false]"));
+}
+
+fn last_styles(ops: &[Op]) -> HashMap<Id, natif_core::Style> {
+    let styles = ops.iter().filter_map(|op| match op {
+        Op::Set(id, Prop::Style(style)) => Some((*id, *style)),
+        _ => None,
+    });
+    styles.collect()
+}
+
+#[test]
+fn a_style_follows_the_touch_the_system_and_the_state() {
+    let recorder = Recorder::default();
+    start(recorder.clone(), || {
+        let enabled = state(true);
+        screen("Home").content(
+            button("Send", move || enabled.set(false))
+                .enabled(enabled)
+                .ios(style().border_t(2, Danger))
+                .android(style().opacity(0.1))
+                .rounded(Lg)
+                .rounded_t(Sm)
+                .pressed(style().opacity(0.5))
+                .disabled(style().opacity(0.2)),
+        )
+    });
+    let ops = recorder.0.take();
+    let styles = last_styles(&ops);
+    let (id, first) = styles.iter().next().unwrap();
+    let border = first.border.unwrap();
+    assert_eq!(
+        border,
+        Line {
+            widths: Edges {
+                top: 2.0,
+                ..Default::default()
+            },
+            color: theme(&ops).danger,
+        }
+    );
+    assert_eq!(
+        first.corners,
+        Corners {
+            top_start: 4.0,
+            top_end: 4.0,
+            bottom_end: 16.0,
+            bottom_start: 16.0,
+        }
+    );
+    assert!(ops.contains(&Op::Set(*id, Prop::Watched(true))));
+    let opacity = || {
+        last_styles(&recorder.0.take())
+            .get(id)
+            .map(|style| style.opacity)
+    };
+    assert_eq!(first.opacity, None);
+    natif_core::touched(*id, Touch::Pressed, true);
+    assert_eq!(opacity(), Some(Some(0.5)));
+    natif_core::touched(*id, Touch::Hovered, true);
+    assert_eq!(opacity(), None);
+    natif_core::touched(*id, Touch::Pressed, false);
+    assert_eq!(opacity(), Some(None));
+    assert!(!first.disabled);
+    natif_core::tap(*id);
+    let last = last_styles(&recorder.0.take())[id];
+    assert_eq!((last.opacity, last.disabled), (Some(0.2), true));
+}
+
+#[test]
+fn a_divider_crosses_its_parent() {
+    let ops = launch(|| screen("Home").content((row(divider), divider())));
+    let lines = ops.iter().filter_map(|op| match op {
+        Op::Set(_, Prop::Style(style)) if style.stretch => Some((style.width, style.height)),
+        _ => None,
+    });
+    assert!(lines.eq([(Some(Length::Points(1.0)), None), (None, Some(1.0))]));
 }

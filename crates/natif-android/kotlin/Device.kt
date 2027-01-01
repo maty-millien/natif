@@ -2,6 +2,8 @@ package dev.natif
 
 import android.Manifest.permission.*
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -32,6 +34,7 @@ import kotlin.math.max
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 
 private const val LONGEST = 2048f
 
@@ -51,6 +54,42 @@ object Device {
         if (on == active || !on && turn.isLocked) return
         active = on
         Natif.active(on)
+    }
+
+    @SuppressLint("HardwareIds")
+    fun describe(): JSONObject {
+        val about = app.packageManager.getPackageInfo(app.packageName, 0)
+        val memory = ActivityManager.MemoryInfo()
+        app.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+        val kind = when {
+            app.packageManager.hasSystemFeature(PackageManager.FEATURE_PC) -> "Computer"
+            app.resources.configuration.smallestScreenWidthDp >= 600 -> "Tablet"
+            else -> "Phone"
+        }
+        return JSONObject(
+            mapOf(
+                "system_version" to Build.VERSION.RELEASE,
+                "kind" to kind,
+                "model" to Build.MODEL,
+                "memory" to memory.totalMem,
+                "id" to Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID),
+                "app_version" to about.versionName,
+                "app_build" to "${about.longVersionCode}",
+            ),
+        )
+    }
+
+    fun force(mode: String) {
+        if (Build.VERSION.SDK_INT < 31) {
+            activity?.recreate()
+            return
+        }
+        val night = when (mode) {
+            "Dark" -> UiModeManager.MODE_NIGHT_YES
+            "Light" -> UiModeManager.MODE_NIGHT_NO
+            else -> UiModeManager.MODE_NIGHT_AUTO
+        }
+        app.getSystemService(UiModeManager::class.java).setApplicationNightMode(night)
     }
 
     fun watchNetwork() {

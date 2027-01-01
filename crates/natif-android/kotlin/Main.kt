@@ -1,8 +1,15 @@
 package dev.natif
 
 import android.content.Intent
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -34,6 +41,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowInsetsCompat
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import kotlin.math.roundToInt
@@ -47,18 +55,65 @@ class MainActivity : ComponentActivity() {
     val document = registerForActivityResult(OpenDocument()) { Device.result.complete(listOfNotNull(it)) }
     val documents = registerForActivityResult(OpenMultipleDocuments()) { Device.result.complete(it) }
 
+    private var wasDark: Boolean? = null
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        val night = mapOf("Dark" to Configuration.UI_MODE_NIGHT_YES, "Light" to Configuration.UI_MODE_NIGHT_NO)[Natif.mode]
+        if (Build.VERSION.SDK_INT < 31 && night != null) applyOverrideConfiguration(Configuration().apply { uiMode = night })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         Device.activity = this
         val fresh = Natif.launch(application)
-        Natif.resized(resources.configuration.screenWidthDp.toFloat())
+        dress()
+        measure()
         if (savedInstanceState == null) {
             follow(intent)
         } else if (fresh) {
             savedInstanceState.getString("path")?.let { Natif.open(it.encodeToByteArray()) }
         }
         setContent { App() }
+    }
+
+    fun dress() {
+        val isNight = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val dark = if (Natif.mode == "System") isNight else Natif.mode == "Dark"
+        enableEdgeToEdge(
+            SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+            SystemBarStyle.auto(Color.argb(0xE6, 0xFF, 0xFF, 0xFF), Color.argb(0x80, 0x1B, 0x1B, 0x1B)) { dark },
+        )
+        val background = Natif.theme.getJSONObject("background").getInt(if (dark) "dark" else "light")
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK or background))
+        if (dark != wasDark) Natif.dark(dark)
+        wasDark = dark
+    }
+
+    private fun measure() {
+        val config = resources.configuration
+        val density = resources.displayMetrics.density
+        val metrics = if (Build.VERSION.SDK_INT >= 30) windowManager.currentWindowMetrics else null
+        val height = metrics?.let { it.bounds.height() / density } ?: config.screenHeightDp.toFloat()
+        val insets = if (Build.VERSION.SDK_INT >= 30) metrics?.windowInsets else window.decorView.rootWindowInsets
+        val kinds = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        val safe = insets?.let { WindowInsetsCompat.toWindowInsetsCompat(it).getInsets(kinds) }
+            ?: androidx.core.graphics.Insets.NONE
+        val sides = if (config.layoutDirection == View.LAYOUT_DIRECTION_RTL) safe.right to safe.left else safe.left to safe.right
+        Natif.resized(
+            config.screenWidthDp.toFloat(),
+            height,
+            safe.top / density,
+            sides.second / density,
+            safe.bottom / density,
+            sides.first / density,
+            density,
+        )
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        measure()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -106,7 +161,7 @@ fun App() {
 
 @Composable
 private fun ErrorScreen(text: String) {
-    MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+    MaterialTheme(if (isDark()) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(16.dp)) {
                 Text("The app stopped", style = MaterialTheme.typography.headlineMedium)
@@ -124,7 +179,7 @@ private fun colors(): ColorScheme {
     val background = get("background")
     val foreground = get("foreground")
     val border = get("border")
-    return (if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()).copy(
+    return (if (isDark()) darkColorScheme() else lightColorScheme()).copy(
         primary = accent,
         onPrimary = get("on_accent"),
         secondaryContainer = accent.copy(alpha = 0.16f).compositeOver(surface),

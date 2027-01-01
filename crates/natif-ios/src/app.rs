@@ -15,11 +15,11 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::*;
 
-use natif_core::{Host, Id, Op, Store, Tab, Theme, Weight};
+use natif_core::{Device, Host, Id, Mode, Op, Store, Tab, Theme, Weight, Window};
 
 use crate::events::Events;
 use crate::node::Node;
-use crate::{device, disk, native, net, share, storage, style};
+use crate::{device, disk, native, net, screen, share, storage, style};
 
 pub struct App {
     pub mtm: MainThreadMarker,
@@ -40,6 +40,9 @@ pub struct App {
     stacks: RefCell<Vec<Stack>>,
     nodes: RefCell<HashMap<Id, Rc<Node>>>,
     theme: Cell<Option<Theme>>,
+    pub mode: Cell<Mode>,
+    pub shown: Cell<Option<Window>>,
+    pub dark: Cell<Option<bool>>,
 }
 
 #[derive(Clone)]
@@ -109,18 +112,27 @@ impl Host for Ios {
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         Arc::new(|id| later(move || natif_core::woken(id)))
     }
+
+    fn device(&self) -> Device {
+        screen::device()
+    }
 }
 
 impl App {
     pub fn show(scene: &UIWindowScene) -> bool {
         let mtm = scene.mtm();
-        let window = UIWindow::initWithWindowScene(UIWindow::alloc(mtm), scene);
         let first = APP.with(|app| app.set(Box::leak(Box::new(Self::new(mtm)))).is_ok());
+        let window = screen::window(scene);
         window.setRootViewController(Some(&app().tabs));
         window.makeKeyAndVisible();
         app().window.replace(Some(window));
         app().tint();
+        screen::apply_mode();
         first
+    }
+
+    pub fn window(&self) -> Option<Retained<UIWindow>> {
+        self.window.borrow().clone()
     }
 
     pub fn show_error(&self, text: &str) {
@@ -189,11 +201,19 @@ impl App {
             stacks: RefCell::default(),
             nodes: RefCell::default(),
             theme: Cell::default(),
+            mode: Cell::default(),
+            shown: Cell::default(),
+            dark: Cell::default(),
         }
     }
 
     fn apply(&'static self, op: Op) {
         match op {
+            Op::Mode(mode) => {
+                self.mode.set(mode);
+                screen::apply_mode();
+                later(screen::report);
+            }
             Op::Theme(theme) => {
                 self.theme.set(Some(theme));
                 self.tint();
@@ -412,8 +432,7 @@ impl App {
     }
 
     fn close_keyboard(&self) {
-        let window = self.window.borrow().clone();
-        if let Some(window) = window {
+        if let Some(window) = self.window() {
             window.endEditing(true);
         }
     }

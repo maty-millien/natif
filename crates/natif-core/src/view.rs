@@ -11,10 +11,13 @@ use crate::files::File;
 use crate::native::{decode, encode};
 use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
-use crate::protocol::{Capitals, Icon, Id, Input, Kind, Op, Prop, ReturnKey, SHIPPED, Theme};
+use crate::protocol::{
+    Autofill, Capitals, Description, Icon, Id, Input, Kind, Mode, Op, Part, Prop, ReturnKey,
+    SHIPPED, Theme,
+};
 use crate::runtime::{State, current_scope, effect, in_scope, on_close, send, spawn, within};
 use crate::style::colors::{Accent, Danger};
-use crate::style::{Color, Condition, Style, resolve, set_theme, style};
+use crate::style::{Color, Condition, Style, resolve, set_mode, set_theme, style};
 
 pub trait View: Sized + 'static {
     #[doc(hidden)]
@@ -45,6 +48,11 @@ pub trait View: Sized + 'static {
 
     fn theme(self, theme: Theme) -> Self {
         set_theme(theme);
+        self
+    }
+
+    fn mode(self, mode: impl Value<Mode>) -> Self {
+        set_mode(mode);
         self
     }
 
@@ -107,7 +115,7 @@ macro_rules! tuple_views {
     };
     () => {};
 }
-tuple_views!(A B C D E F G H I J K L);
+tuple_views!(A B C D E F G H I J K L M N O P Q R S T U V W X);
 
 pub trait Value<T>: 'static {
     fn read(&self) -> T;
@@ -136,7 +144,7 @@ macro_rules! fixed_values {
 }
 fixed_values!(
     &'static str => String, String => String, bool => bool, Icon => Icon, Photo => String,
-    File => String
+    File => String, Mode => Mode, Part => Part
 );
 
 impl<T: Clone + 'static> Value<Vec<T>> for Vec<T> {
@@ -145,15 +153,19 @@ impl<T: Clone + 'static> Value<Vec<T>> for Vec<T> {
     }
 }
 
+type Describe = Box<dyn Fn(&mut Description)>;
+
 pub struct Element<K> {
     kind: Kind,
     setup: Vec<Box<dyn FnOnce(Id)>>,
     pub(crate) layers: Vec<(Condition, Style)>,
     pub(crate) errors: Vec<Rc<dyn Fn(Id) -> Option<String>>>,
+    descriptions: Vec<Describe>,
     marker: PhantomData<K>,
 }
 
 pub struct Plain;
+pub struct Text;
 pub struct Image;
 pub struct Col;
 pub struct Row;
@@ -199,6 +211,7 @@ impl<K: 'static> Element<K> {
             setup: vec![],
             layers: vec![],
             errors: vec![],
+            descriptions: vec![],
             marker: PhantomData,
         }
     }
@@ -239,6 +252,53 @@ impl<K: 'static> Element<K> {
     pub fn opens(self, page: Page) -> Self {
         self.on_tap(move || go(page.clone()))
     }
+
+    pub fn on_double_tap(self, action: impl Fn() + 'static) -> Self {
+        self.with(|id| edit(id, |node| node.double_tap = Some(Rc::new(action))))
+            .sets(Prop::DoubleTappable(true))
+    }
+
+    pub fn on_long_press(self, action: impl Fn() + 'static) -> Self {
+        self.with(|id| edit(id, |node| node.long_press = Some(Rc::new(action))))
+            .sets(Prop::LongPressable(true))
+    }
+
+    fn describes(mut self, describe: impl Fn(&mut Description) + 'static) -> Self {
+        self.descriptions.push(Box::new(describe));
+        self
+    }
+
+    pub fn role(self, role: impl Value<Part>) -> Self {
+        self.describes(move |description| description.part = Some(role.read()))
+    }
+
+    pub fn hint(self, hint: impl Value<String>) -> Self {
+        self.describes(move |description| description.hint = Some(hint.read()))
+    }
+
+    pub fn value_text(self, value: impl Value<String>) -> Self {
+        self.describes(move |description| description.value = Some(value.read()))
+    }
+
+    pub fn selected(self, selected: impl Value<bool>) -> Self {
+        self.describes(move |description| description.selected = Some(selected.read()))
+    }
+
+    pub fn expanded(self, expanded: impl Value<bool>) -> Self {
+        self.describes(move |description| description.expanded = Some(expanded.read()))
+    }
+
+    pub fn grouped(self) -> Self {
+        self.sets(Prop::Grouped(true))
+    }
+
+    pub fn unread(self) -> Self {
+        self.sets(Prop::Unread(true))
+    }
+
+    pub fn test_id(self, id: impl Into<String>) -> Self {
+        self.sets(Prop::TestId(id.into()))
+    }
 }
 
 impl<K: 'static> View for Element<K> {
@@ -246,11 +306,20 @@ impl<K: 'static> View for Element<K> {
         let id = create(Some(self.kind), Some(parent));
         self.setup.into_iter().for_each(|setup| setup(id));
         if !self.layers.is_empty() {
-            bind(id, move || resolve(&self.layers), Prop::Style);
+            bind(id, move || resolve(id, &self.layers), Prop::Style);
         }
         if !self.errors.is_empty() {
             let error = move || self.errors.iter().find_map(|error| error(id));
             bind(id, error, Prop::Error);
+        }
+        if !self.descriptions.is_empty() {
+            let description = move || {
+                let mut description = Description::default();
+                let describe = self.descriptions.iter();
+                describe.for_each(|describe| describe(&mut description));
+                description
+            };
+            bind(id, description, Prop::Described);
         }
         attach(id);
     }
@@ -280,8 +349,18 @@ pub fn layers(content: impl View) -> Element<Plain> {
     Element::new(Kind::Layers).with(|id| content.build(id))
 }
 
-pub fn text(content: impl Value<String>) -> Element<Plain> {
+pub fn space() -> Element<Plain> {
+    Element::new(Kind::Col).grow()
+}
+
+pub fn text(content: impl Value<String>) -> Element<Text> {
     Element::new(Kind::Text).set(content, Prop::Text)
+}
+
+impl Element<Text> {
+    pub fn selectable(self) -> Self {
+        self.sets(Prop::Selectable(true))
+    }
 }
 
 pub fn image(source: impl Value<String>) -> Element<Image> {
@@ -320,7 +399,10 @@ pub fn button(title: impl Value<String>, action: impl Fn() + 'static) -> Element
 
 impl<K: Control> Element<K> {
     pub fn enabled(self, enabled: impl Value<bool>) -> Self {
-        self.set(enabled, Prop::Enabled)
+        let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || enabled.read());
+        let value = enabled.clone();
+        self.with(|id| edit(id, |node| node.enabled = Some(value)))
+            .set(move || enabled(), Prop::Enabled)
     }
 }
 
@@ -386,6 +468,10 @@ impl Element<Field> {
 
     pub fn return_key(self, key: ReturnKey) -> Self {
         self.sets(Prop::ReturnKey(key))
+    }
+
+    pub fn autofill(self, autofill: Autofill) -> Self {
+        self.sets(Prop::Autofill(autofill))
     }
 
     pub fn counter(self) -> Self {

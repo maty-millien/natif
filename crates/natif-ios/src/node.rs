@@ -14,11 +14,13 @@ use objc2_ui_kit::*;
 
 use natif_core::{Edges, Icon, Id, Input, Kind, Prop, Span, Style};
 
+use crate::access::Access;
 use crate::app::{app, later, theme};
 use crate::field::Entry;
 use crate::layout::Page;
 use crate::list::Table;
-use crate::rich::RichText;
+use crate::rich::{RichText, is_fancy};
+use crate::shape::Shapes;
 use crate::style::GradientView;
 use crate::{date, log, net, style};
 
@@ -33,11 +35,20 @@ pub struct Node {
     pub children: RefCell<Vec<Rc<Node>>>,
     pub style: Cell<Style>,
     pub tappable: Cell<bool>,
+    pub doubles: Cell<bool>,
+    pub holds: Cell<bool>,
+    pub watched: Cell<bool>,
+    pub in_cell: Cell<bool>,
+    pub gestures: RefCell<Vec<Retained<UIGestureRecognizer>>>,
+    pub access: Access,
+    pub title: RefCell<String>,
     pub value: RefCell<String>,
     pub empty: Cell<bool>,
     pub placed: Cell<bool>,
     pub from: Cell<Option<Style>>,
     pub gradient: OnceCell<Retained<GradientView>>,
+    pub shapes: OnceCell<Shapes>,
+    pub clipper: OnceCell<Retained<UIView>>,
     pub entry: Entry,
     pub spans: RefCell<Vec<Span>>,
     range: Cell<(f64, f64, f64)>,
@@ -98,11 +109,20 @@ impl Node {
             children: RefCell::default(),
             style: Cell::default(),
             tappable: Cell::default(),
+            doubles: Cell::default(),
+            holds: Cell::default(),
+            watched: Cell::default(),
+            in_cell: Cell::default(),
+            gestures: RefCell::default(),
+            access: Access::default(),
+            title: RefCell::default(),
             value: RefCell::default(),
             empty: Cell::new(true),
             placed: Cell::default(),
             from: Cell::default(),
             gradient: OnceCell::new(),
+            shapes: OnceCell::new(),
+            clipper: OnceCell::new(),
             entry: Entry::default(),
             spans: RefCell::default(),
             range: Cell::new((0.0, 1.0, 0.0)),
@@ -122,7 +142,7 @@ impl Node {
 
     pub fn set(self: &Rc<Self>, prop: Prop) {
         match prop {
-            Prop::Text(text) => self.set_text(&NSString::from_str(&text)),
+            Prop::Text(text) => self.set_text(text),
             Prop::Spans(spans) => {
                 self.spans.replace(spans);
                 if self.inner_as::<RichText>().is_none() {
@@ -179,15 +199,38 @@ impl Node {
             }
             Prop::Icon(icon) => self.set_icon(icon),
             Prop::Label(label) => {
-                let label = NSString::from_str(&label);
-                if let Some(action) = &self.action {
-                    action.setAccessibilityLabel(Some(&label), app().mtm);
-                } else {
-                    let inner = self.inner.borrow();
-                    let view = inner.as_ref().unwrap_or(&self.view);
-                    view.setIsAccessibilityElement(self.kind != Kind::Native, app().mtm);
-                    view.setAccessibilityLabel(Some(&label), app().mtm);
-                }
+                self.access.label.replace(Some(label));
+                self.access_changed();
+            }
+            Prop::Described(description) => {
+                self.access.description.replace(description);
+                self.access_changed();
+            }
+            Prop::Grouped(grouped) => {
+                self.access.grouped.set(grouped);
+                self.access_changed();
+            }
+            Prop::Unread(unread) => {
+                self.access.unread.set(unread);
+                self.access_changed();
+            }
+            Prop::TestId(id) => {
+                self.access.test_id.replace(Some(id));
+                self.access_changed();
+            }
+            Prop::Autofill(autofill) => self.set_autofill(autofill),
+            Prop::Selectable(selectable) => self.set_selectable(selectable),
+            Prop::DoubleTappable(doubles) => {
+                self.doubles.set(doubles);
+                self.set_gestures();
+            }
+            Prop::LongPressable(holds) => {
+                self.holds.set(holds);
+                self.set_gestures();
+            }
+            Prop::Watched(watched) => {
+                self.watched.set(watched);
+                self.set_gestures();
             }
             Prop::Search(placeholder) => self.set_search(placeholder),
             Prop::Scrolls(scrolls) => {
@@ -220,15 +263,7 @@ impl Node {
             Prop::Native(name) => self.set_native(&name),
             Prop::Tappable(tappable) => {
                 self.tappable.set(tappable);
-                let gesture = unsafe {
-                    UITapGestureRecognizer::initWithTarget_action(
-                        UITapGestureRecognizer::alloc(app().mtm),
-                        Some(&app().events),
-                        Some(sel!(touch:)),
-                    )
-                };
-                let gestures = tappable.then(|| NSArray::from_slice(&[&**gesture]));
-                self.view.setGestureRecognizers(gestures.as_deref());
+                self.set_gestures();
             }
             Prop::Style(style) => {
                 let old = self.style.replace(style);
@@ -251,15 +286,46 @@ impl Node {
         self.refresh();
     }
 
-    fn set_text(&self, text: &NSString) {
+    fn access_changed(&self) {
+        self.access.is_set.set(true);
+        if let Some(action) = &self.action {
+            self.describe_action(action);
+        }
+    }
+
+    fn set_selectable(self: &Rc<Self>, selectable: bool) {
+        if self.spans.borrow().is_empty() {
+            self.set(Prop::Spans(vec![self.title_span()]));
+        }
+        if let Some(text) = self.inner_as::<RichText>() {
+            text.setSelectable(selectable);
+        }
+    }
+
+    fn title_span(&self) -> Span {
+        Span {
+            text: self.title.borrow().clone(),
+            icon: None,
+            style: Style::default(),
+            tappable: false,
+        }
+    }
+
+    fn set_text(&self, title: String) {
+        let text = &*NSString::from_str(&title);
+        self.title.replace(title);
         if let Some(controller) = &self.controller {
             controller.navigationItem().setTitle(Some(text));
         } else if let Some(action) = &self.action {
             action.setTitle(Some(text));
-        } else if let Some(label) = self.inner_as::<UILabel>() {
+        } else if let Some(label) = self.inner_as::<UILabel>()
+            && !is_fancy(&self.style.get())
+        {
             label.setText(Some(text));
         } else {
-            self.configure_button(|button| button.setTitle(Some(text)));
+            if self.inner_as::<RichText>().is_some() {
+                self.spans.replace(vec![self.title_span()]);
+            }
             style::apply(self, self.style.get());
         }
     }
@@ -360,11 +426,10 @@ impl Node {
     fn show_choice(&self, text: Option<String>) {
         self.empty.set(text.is_none());
         let text = text.unwrap_or_else(|| self.placeholder.borrow().clone());
-        let text = NSString::from_str(&text);
-        self.set_text(&text);
         if let Some(button) = self.inner_as::<UIButton>() {
-            button.setAccessibilityValue(Some(&text), app().mtm);
+            button.setAccessibilityValue(Some(&NSString::from_str(&text)), app().mtm);
         }
+        self.set_text(text);
     }
 
     fn set_native(&self, name: &str) {
@@ -394,6 +459,21 @@ impl Node {
 
     pub fn is_scroller(&self) -> bool {
         self.kind == Kind::Row && self.inner.borrow().is_some()
+    }
+
+    pub fn holder(&self) -> Retained<UIView> {
+        if let Some(scroll) = self.inner.borrow().clone().filter(|_| self.is_scroller()) {
+            return scroll;
+        }
+        if !self.style.get().clip || self.inner.borrow().is_some() {
+            return self.view.clone();
+        }
+        let clipper = self.clipper.get_or_init(|| {
+            let clipper = UIView::new(app().mtm);
+            self.view.addSubview(&clipper);
+            clipper
+        });
+        clipper.clone()
     }
 
     pub fn is_box(&self) -> bool {
@@ -520,10 +600,9 @@ impl Node {
         child.detach();
         child.parent.replace(Rc::downgrade(self));
         if self.controller.is_none() {
-            let inner = self.inner.borrow().clone().filter(|_| self.is_scroller());
-            let parent = inner.as_ref().unwrap_or(&self.view);
+            let holder = self.holder();
             let index = index + usize::from(self.gradient.get().is_some());
-            parent.insertSubview_atIndex(&child.view, index as NSInteger);
+            holder.insertSubview_atIndex(&child.view, index as NSInteger);
         }
         self.children.borrow_mut().insert(index, child.clone());
         self.children_changed();
@@ -584,44 +663,6 @@ impl Node {
 
     pub fn is_button(&self) -> bool {
         matches!(self.kind, Kind::Button | Kind::Select | Kind::Date)
-    }
-
-    pub fn describe(&self) {
-        if let Some(text) = self.inner_as::<RichText>() {
-            text.describe();
-        }
-        if self.tappable.get()
-            && let Some(words) = self.words()
-        {
-            let (view, mtm) = (&self.view, app().mtm);
-            view.setIsAccessibilityElement(true, mtm);
-            view.setAccessibilityLabel(Some(&NSString::from_str(&words.join(", "))), mtm);
-            view.setAccessibilityTraits(unsafe { UIAccessibilityTraitButton }, mtm);
-        }
-    }
-
-    fn words(&self) -> Option<Vec<String>> {
-        if self.is_button()
-            || matches!(
-                self.kind,
-                Kind::Field | Kind::Toggle | Kind::Slider | Kind::Native
-            )
-            || (self.inner_as::<RichText>()).is_some_and(|text| text.has_links())
-        {
-            return None;
-        }
-        let inner = self.inner.borrow().clone();
-        let label = inner
-            .filter(|inner| inner.isAccessibilityElement(app().mtm))
-            .and_then(|inner| inner.accessibilityLabel(app().mtm));
-        let mut words: Vec<_> = label.iter().map(|label| label.to_string()).collect();
-        for child in self.children.borrow().iter() {
-            if child.tappable.get() {
-                return None;
-            }
-            words.extend(child.words()?);
-        }
-        Some(words)
     }
 }
 

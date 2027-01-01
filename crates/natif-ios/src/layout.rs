@@ -66,27 +66,57 @@ impl Layout {
         Self::compute(tree, root)
     }
 
-    fn compute(mut tree: TaffyTree<Item>, root: NodeId) -> Self {
-        tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |input, _, item, style| {
-            taffy::compute_leaf_layout(
-                input,
-                style,
-                |_, _| 0.0,
-                |known, space| match item.as_deref() {
-                    Some(Item::View(node)) => measure(node, known, space),
-                    Some(Item::Note(node)) => Size {
-                        width: 0.0,
-                        height: known
-                            .width
-                            .or(space.width.into_option())
-                            .map_or(0.0, |width| node.note_height(width.into()).ceil() as f32),
-                    },
-                    None => Size::ZERO,
-                },
-            )
+    fn compute(tree: TaffyTree<Item>, root: NodeId) -> Self {
+        let mut layout = Self { tree, root };
+        layout.measure();
+        if layout.keep_ratios(root) {
+            layout.measure();
+        }
+        layout
+    }
+
+    fn keep_ratios(&mut self, id: NodeId) -> bool {
+        let (rules, size) = (
+            self.tree.style(id).unwrap(),
+            self.tree.layout(id).unwrap().size,
+        );
+        let height = (rules.aspect_ratio)
+            .filter(|_| rules.size.height.is_auto())
+            .map(|ratio| size.width / ratio)
+            .filter(|height| (height - size.height).abs() > 1.0);
+        if let Some(height) = height {
+            let mut rules = rules.clone();
+            rules.size.height = length(height);
+            self.tree.set_style(id, rules).unwrap();
+        }
+        let children = self.tree.children(id).unwrap();
+        (children.into_iter()).fold(height.is_some(), |changed, child| {
+            self.keep_ratios(child) || changed
         })
-        .unwrap();
-        Self { tree, root }
+    }
+
+    fn measure(&mut self) {
+        let root = self.root;
+        self.tree
+            .compute_layout_with_measure(root, Size::MAX_CONTENT, |input, _, item, style| {
+                taffy::compute_leaf_layout(
+                    input,
+                    style,
+                    |_, _| 0.0,
+                    |known, space| match item.as_deref() {
+                        Some(Item::View(node)) => measure(node, known, space),
+                        Some(Item::Note(node)) => Size {
+                            width: 0.0,
+                            height: known
+                                .width
+                                .or(space.width.into_option())
+                                .map_or(0.0, |width| node.note_height(width.into()).ceil() as f32),
+                        },
+                        None => Size::ZERO,
+                    },
+                )
+            })
+            .unwrap();
     }
 
     fn height(&self) -> f64 {
@@ -150,11 +180,7 @@ impl Layout {
         style::show(node, set_frames);
         node.describe();
         node.show_rows();
-        let inner = node.inner.borrow().clone().filter(|_| node.is_scroller());
-        stack(
-            inner.as_ref().unwrap_or(&node.view),
-            node.children.borrow().iter(),
-        );
+        stack(&node.holder(), node.children.borrow().iter());
         self.place_children(id, shift.into(), 0.0);
     }
 
@@ -245,10 +271,12 @@ fn noted(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: Option<&Node>) -> 
         },
         flex_grow: 1.0,
         flex_shrink: 0.0,
+        aspect_ratio: rules.aspect_ratio,
         ..Style::default()
     };
     let outer = Style {
         padding: Rect::zero(),
+        aspect_ratio: None,
         gap: length(NOTE_GAP),
         size: Size {
             height: auto(),
@@ -357,6 +385,11 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
     let shrinks = wrapped || (can_shrink && !percent);
     let icon = (node.kind == Kind::Icon).then_some(ICON_SIZE);
     let size = |value: Option<f32>| value.map_or(auto(), length);
+    let has_both = style.width.is_some() && style.height.is_some();
+    let ratio = style.ratio.filter(|_| !has_both);
+    let ratio_width = ratio
+        .zip(style.height)
+        .map(|(ratio, height)| ratio * height);
     let zero_if = |zero: bool| if zero { length(0.0) } else { auto() };
     let height = (style.height).or((node.kind == Kind::Native && !grow).then_some(NATIVE_HEIGHT));
     let padding = if node.is_button() {
@@ -401,10 +434,11 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
             width: match style.width {
                 Some(Length::Points(points)) => length(points),
                 Some(Length::Percent(share)) => taffy::prelude::percent(share / 100.0),
-                None => size(icon),
+                None => size(ratio_width.or(icon.filter(|_| ratio.is_none()))),
             },
-            height: size(height.or(icon)),
+            height: size(height.or(icon.filter(|_| ratio.is_none()))),
         },
+        aspect_ratio: ratio,
         min_size: Size {
             width: match style.min_width {
                 Some(width) => length(width),
@@ -429,7 +463,7 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
             None if is_row => AlignItems::CENTER,
             None => AlignItems::STRETCH,
         },
-        align_self: match in_row && fills {
+        align_self: match style.stretch || (in_row && fills) {
             true => Some(AlignSelf::STRETCH),
             false => (natural && !aligned).then_some(AlignSelf::FLEX_START),
         },

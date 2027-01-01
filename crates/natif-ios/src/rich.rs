@@ -1,15 +1,15 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ptr::{NonNull, null_mut};
 use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
-use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNotFound, NSRange,
-    NSString,
+    NSArray, NSAttributedString, NSDictionary, NSMutableAttributedString, NSNotFound, NSNumber,
+    NSRange, NSString,
 };
 use objc2_ui_kit::*;
 
@@ -23,7 +23,7 @@ const TOUCH_MARGIN: f64 = 4.0;
 #[derive(Default)]
 pub struct State {
     links: RefCell<Vec<(usize, NSRange)>>,
-    described: Cell<CGSize>,
+    described: RefCell<Option<(CGSize, String)>>,
 }
 
 define_class!(
@@ -36,8 +36,10 @@ define_class!(
 
     impl RichText {
         #[unsafe(method(pointInside:withEvent:))]
-        fn point_inside(&self, point: CGPoint, _: Option<&UIEvent>) -> bool {
-            self.link_at(point).is_some()
+        fn point_inside(&self, point: CGPoint, event: Option<&UIEvent>) -> bool {
+            let is_inside: bool =
+                unsafe { msg_send![super(self), pointInside: point, withEvent: event] };
+            self.link_at(point).is_some() || (self.isSelectable() && is_inside)
         }
 
         #[unsafe(method(touched:))]
@@ -114,10 +116,12 @@ impl RichText {
         if !self.has_links() {
             return unsafe { holder.setAccessibilityElements(None, app().mtm) };
         }
-        if self.ivars().described.replace(size) == size {
+        let mtm = app().mtm;
+        let label = self.accessibilityLabel(mtm).unwrap_or_default();
+        let described = Some((size, label.to_string()));
+        if self.ivars().described.replace(described.clone()) == described {
             return;
         }
-        let mtm = app().mtm;
         let element = |label: &NSString, frame: CGRect, traits: UIAccessibilityTraits| {
             let element = unsafe {
                 UIAccessibilityElement::initWithAccessibilityContainer(mtm.alloc(), &holder)
@@ -129,7 +133,6 @@ impl RichText {
             element
         };
         let text = self.text();
-        let label = self.accessibilityLabel(mtm).unwrap_or_default();
         let whole = CGRect::new(CGPoint::ZERO, size);
         let mut elements = vec![element(&label, whole, unsafe {
             UIAccessibilityTraitStaticText
@@ -191,7 +194,7 @@ fn union(a: CGRect, b: CGRect) -> CGRect {
 fn piece(span: &Span, base: Style) -> Retained<NSAttributedString> {
     let own = span.style;
     let has_size = own.font.is_some() || own.text_size.is_some();
-    let font = style::font(Style {
+    let style = Style {
         font: own.font.or(base.font),
         text_size: if has_size {
             own.text_size
@@ -200,20 +203,21 @@ fn piece(span: &Span, base: Style) -> Retained<NSAttributedString> {
         },
         weight: own.weight.or(base.weight),
         family: own.family.or(base.family),
+        italic: own.italic || base.italic,
+        underline: own.underline || base.underline,
+        strike: own.strike || base.strike,
+        uppercase: own.uppercase || base.uppercase,
+        letter_spacing: own.letter_spacing.or(base.letter_spacing),
         ..base
-    });
+    };
+    let font = style::font(style);
     let theme = theme();
     let inherited = match span.tappable {
         true => theme.accent,
         false => base.color.unwrap_or(theme.foreground),
     };
     let color = style::color(own.color.unwrap_or(inherited));
-    let attributes = NSDictionary::from_slices(
-        &[unsafe { NSFontAttributeName }, unsafe {
-            NSForegroundColorAttributeName
-        }],
-        &[&*font as &AnyObject, &*color],
-    );
+    let attributes = attributes(style, Some(&color));
     if let Some(icon) = span.icon {
         let attachment = NSTextAttachment::new();
         attachment.setImage(Some(&icon_image(icon, &font)));
@@ -226,13 +230,69 @@ fn piece(span: &Span, base: Style) -> Retained<NSAttributedString> {
             NSAttributedString::attributedStringWithAttachment_attributes(&attachment, &attributes)
         };
     }
+    attributed(&span.text, style, &attributes)
+}
+
+pub fn is_fancy(style: &Style) -> bool {
+    style.underline
+        || style.strike
+        || style.uppercase
+        || style.line_height.is_some()
+        || style.letter_spacing.is_some()
+}
+
+pub fn attributed(
+    text: &str,
+    style: Style,
+    attributes: &NSDictionary<NSString, AnyObject>,
+) -> Retained<NSAttributedString> {
+    let text = NSString::from_str(text);
+    let text = match style.uppercase {
+        true => text.localizedUppercaseString(),
+        false => text,
+    };
     unsafe {
         NSAttributedString::initWithString_attributes(
             NSAttributedString::alloc(),
-            &NSString::from_str(&span.text),
-            Some(&attributes),
+            &text,
+            Some(attributes),
         )
     }
+}
+
+pub fn attributes(
+    style: Style,
+    color: Option<&UIColor>,
+) -> Retained<NSDictionary<NSString, AnyObject>> {
+    let font = style::font(style);
+    let line = NSNumber::new_isize(NSUnderlineStyle::Single.0);
+    let mut found: Vec<(&NSString, Retained<AnyObject>)> = vec![];
+    unsafe {
+        found.push((NSFontAttributeName, font.clone().into()));
+        if let Some(color) = color {
+            found.push((NSForegroundColorAttributeName, color.retain().into()));
+        }
+        if style.underline {
+            found.push((NSUnderlineStyleAttributeName, line.clone().into()));
+        }
+        if style.strike {
+            found.push((NSStrikethroughStyleAttributeName, line.into()));
+        }
+        if let Some(spacing) = style.letter_spacing {
+            found.push((NSKernAttributeName, NSNumber::new_f32(spacing).into()));
+        }
+        if let Some(share) = style.line_height {
+            let height = font.pointSize() * f64::from(share);
+            let paragraph = NSMutableParagraphStyle::new();
+            paragraph.setMinimumLineHeight(height);
+            paragraph.setMaximumLineHeight(height);
+            let lift = NSNumber::new_f64((height - font.lineHeight()) / 2.0);
+            found.push((NSParagraphStyleAttributeName, paragraph.into()));
+            found.push((NSBaselineOffsetAttributeName, lift.into()));
+        }
+    }
+    let (names, values): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+    NSDictionary::from_retained_objects(&names, &values)
 }
 
 fn icon_image(icon: Icon, font: &UIFont) -> Retained<UIImage> {

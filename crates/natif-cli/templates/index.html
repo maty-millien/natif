@@ -4,6 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, viewport-fit=cover, interactive-widget=resizes-content">
     <title>{{name}}</title>
+    <script>
+      try { document.documentElement.dataset.mode = localStorage.getItem("natif:mode") ?? ""; } catch {}
+    </script>
     {{head}}
     <script type="module">
       const refused = async (name) => {
@@ -164,10 +167,14 @@
         const name = node.dataset.image;
         const image = images[name];
         if (!image) console.error("No image is named " + name + " in assets/images. Write the name without its end, such as .png or @2x");
-        const files = Object.entries((dark.matches && image?.dark) || image?.light || {});
+        const files = Object.entries((natif.is_dark() && image?.dark) || image?.light || {});
         node.srcset = files.map(([density, address]) => address + " " + density).join(", ");
       };
-      dark.addEventListener("change", () => document.querySelectorAll("img[data-image]").forEach(show_image));
+      const shade = () => {
+        document.querySelectorAll("img[data-image]").forEach(show_image);
+        dispatchEvent(new Event("dark"));
+      };
+      dark.addEventListener("change", shade);
 
       window.natif = {
         async ask(permission) {
@@ -249,6 +256,57 @@
           const text = await (await find("text/plain"))?.text();
           const image = text ? undefined : await find("image/");
           return JSON.stringify(text ? { Text: text } : image ? { Image: give(image) } : null);
+        },
+
+        set_mode(mode) {
+          const before = natif.is_dark();
+          document.documentElement.dataset.mode = mode;
+          try { localStorage.setItem("natif:mode", mode); } catch {}
+          if (natif.is_dark() !== before) shade();
+        },
+
+        is_dark() {
+          const { mode } = document.documentElement.dataset;
+          return mode ? mode === "dark" : dark.matches;
+        },
+
+        safe() {
+          const probe = document.createElement("div");
+          const edge = (side) => "env(safe-area-inset-" + side + ")";
+          probe.style.cssText = "position: fixed; visibility: hidden; padding: " + ["top", "right", "bottom", "left"].map(edge).join(" ");
+          document.body.append(probe);
+          const { paddingTop, paddingInlineEnd, paddingBottom, paddingInlineStart } = getComputedStyle(probe);
+          const edges = [paddingTop, paddingInlineEnd, paddingBottom, paddingInlineStart].map(parseFloat);
+          probe.remove();
+          return new Float32Array(edges);
+        },
+
+        device() {
+          const { userAgent, maxTouchPoints, deviceMemory } = navigator;
+          const find = (names) => names.find(([, pattern]) => pattern.test(userAgent)) ?? [];
+          const [browser, pattern] = find([
+            ["Edge", /Edg\w*\/([\d.]+)/], ["Opera", /OPR\/([\d.]+)/], ["Firefox", /(?:Firefox|FxiOS)\/([\d.]+)/],
+            ["Chrome", /(?:Chrome|CriOS)\/([\d.]+)/], ["Safari", /Version\/([\d.]+)/],
+          ]);
+          const is_ipad = /iPad/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1);
+          const [model] = is_ipad ? ["iPad"] : find(["iPhone", "Android", "Macintosh", "Windows", "CrOS", "Linux"].map((name) => [name, new RegExp(name)]));
+          const is_phone = /iPhone|Android.*Mobile/.test(userAgent);
+          let id;
+          try { id = localStorage.getItem("natif:device"); } catch {}
+          if (!id) {
+            id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+            try { localStorage.setItem("natif:device", id); } catch {}
+          }
+          const { version, build } = {{app}};
+          return {
+            version: browser ? browser + " " + userAgent.match(pattern)[1] : userAgent,
+            model: model ?? "Unknown",
+            kind: is_phone ? "phone" : is_ipad || model === "Android" ? "tablet" : "computer",
+            memory: deviceMemory && deviceMemory * 2 ** 30,
+            id,
+            app_version: String(version),
+            app_build: String(build),
+          };
         },
 
         network() {
@@ -410,6 +468,104 @@
         },
       };
 
+      const touched = { pressed: [], hovered: [], focused: [] };
+      const touch = (kind, nodes) => {
+        const tell = (node, on) => node.isConnected && node.dispatchEvent(new CustomEvent("touched", { detail: [kind, on], bubbles: true }));
+        const before = touched[kind];
+        touched[kind] = nodes;
+        before.filter((node) => !nodes.includes(node)).forEach((node) => tell(node, false));
+        nodes.filter((node) => !before.includes(node)).forEach((node) => tell(node, true));
+      };
+      const watched = (node) => {
+        const nodes = [];
+        for (let at = node?.closest?.("[data-watched]"); at; at = at.parentElement.closest("[data-watched]")) nodes.push(at);
+        return nodes;
+      };
+      const focus = () => queueMicrotask(() => {
+        const { activeElement } = document;
+        const node = activeElement?.matches(":focus-visible") && (activeElement.closest(".field") ?? activeElement);
+        touch("focused", node && node.matches("[data-watched]") ? [node] : []);
+      });
+      addEventListener("focusin", focus);
+      addEventListener("focusout", focus);
+      addEventListener("pointerover", ({ target, pointerType }) => {
+        if (pointerType === "mouse") touch("hovered", watched(target));
+      });
+      document.documentElement.addEventListener("pointerleave", () => touch("hovered", []));
+
+      let held = [];
+      let hold;
+      let ignores_click = false;
+      const end_hold = () => {
+        clearTimeout(hold?.timer);
+        hold = undefined;
+      };
+      const long = (node) => {
+        ignores_click = true;
+        node.dispatchEvent(new CustomEvent("long"));
+      };
+      addEventListener("pointerdown", ({ target, button, pointerType, clientX, clientY }) => {
+        ignores_click = false;
+        if (button !== 0) return;
+        held = watched(target);
+        touch("pressed", held);
+        const node = target.closest("[data-long]");
+        if (!node || pointerType === "mouse") return;
+        const fire = () => {
+          end_hold();
+          navigator.vibrate?.(10);
+          long(node);
+        };
+        hold = { timer: setTimeout(fire, 500), fire, clientX, clientY };
+      });
+      addEventListener("pointermove", ({ clientX, clientY }) => {
+        if (hold && Math.hypot(clientX - hold.clientX, clientY - hold.clientY) > 10) end_hold();
+        if (held.length === 0) return;
+        const under = document.elementFromPoint(clientX, clientY);
+        touch("pressed", held.filter((node) => node.contains(under)));
+      });
+      const release = () => {
+        end_hold();
+        held = [];
+        touch("pressed", []);
+      };
+      addEventListener("pointerup", release);
+      addEventListener("pointercancel", release);
+      addEventListener("contextmenu", (event) => {
+        const node = event.target.closest("[data-long]");
+        if (!node) return;
+        event.preventDefault();
+        if (["touch", "pen"].includes(event.pointerType)) hold?.fire();
+        else long(node);
+      });
+
+      let tapped;
+      addEventListener("click", (event) => {
+        const stop = () => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        };
+        if (!event.isTrusted) return;
+        if (ignores_click) {
+          ignores_click = false;
+          return stop();
+        }
+        const node = event.target.closest?.("[data-double]");
+        const inner = event.target.closest?.("button, [data-tap]");
+        if (!node || event.detail === 0 || (inner && inner !== node && node.contains(inner))) return;
+        stop();
+        if (tapped?.node === node) {
+          clearTimeout(tapped.timer);
+          tapped = undefined;
+          return node.dispatchEvent(new CustomEvent("double"));
+        }
+        const timer = setTimeout(() => {
+          tapped = undefined;
+          (inner ?? node).click();
+        }, 300);
+        tapped = { node, timer };
+      }, true);
+
       let network = natif.network();
       const follow_network = () => {
         if (natif.network() === network) return;
@@ -460,6 +616,8 @@
     <style>
       @property --from { syntax: "<color>"; inherits: false; initial-value: transparent; }
       @property --to { syntax: "<color>"; inherits: false; initial-value: transparent; }
+      :root[data-mode=light] { color-scheme: light; }
+      :root[data-mode=dark] { color-scheme: dark; }
       :root { color-scheme: light dark; font: 1rem/1.4 system-ui, sans-serif; }
       * { box-sizing: border-box; margin: 0; }
       [hidden], :is(i, p, .actions):empty { display: none !important; }
@@ -502,7 +660,10 @@
       svg { width: 100%; height: 100%; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
       b { width: 100%; height: 100%; background: currentColor; mask: center / contain no-repeat; }
       button { display: flex; align-items: center; justify-content: center; gap: 8px; width: fit-content; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 500; }
-      button, [role=button], [type=checkbox] { cursor: pointer; }
+      button, [data-tap], [type=checkbox] { cursor: pointer; }
+      button, [data-tap], [data-double], [data-long] { touch-action: manipulation; }
+      [data-long] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+      [data-selectable] { user-select: text; -webkit-user-select: text; cursor: text; }
       .back, .action { width: 44px; padding: 0; background: none; color: var(--accent); }
       .back { margin-inline-start: -12px; }
       :disabled { opacity: .5; cursor: default; }

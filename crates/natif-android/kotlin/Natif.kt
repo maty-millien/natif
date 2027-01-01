@@ -13,6 +13,7 @@ object Natif {
     val alerts = mutableStateListOf<JSONObject>()
     var tab by mutableIntStateOf(0)
     var theme by mutableStateOf(JSONObject())
+    var mode by mutableStateOf("System")
     var panel by mutableStateOf<Node?>(null)
     var error by mutableStateOf<String?>(null)
     var wanted by mutableStateOf<Node?>(null)
@@ -26,6 +27,10 @@ object Natif {
 
     @JvmStatic private external fun start()
     @JvmStatic external fun tap(id: Int)
+    @JvmStatic external fun doubleTapped(id: Int)
+    @JvmStatic external fun longPressed(id: Int)
+    @JvmStatic external fun touched(id: Int, kind: Int, on: Boolean)
+    @JvmStatic external fun dark(on: Boolean)
     @JvmStatic external fun input(id: Int, text: ByteArray)
     @JvmStatic external fun submitted(id: Int)
     @JvmStatic private external fun focused(id: Int, on: Boolean)
@@ -43,7 +48,7 @@ object Natif {
     @JvmStatic private external fun panelClosed()
     @JvmStatic private external fun selected(tab: Int)
     @JvmStatic external fun open(path: ByteArray)
-    @JvmStatic external fun resized(width: Float)
+    @JvmStatic external fun resized(width: Float, height: Float, top: Float, end: Float, bottom: Float, start: Float, density: Float)
     @JvmStatic external fun network(kind: Int)
     @JvmStatic external fun active(on: Boolean)
     @JvmStatic private external fun fetched(id: Int, status: Int, headers: ByteArray, body: ByteArray)
@@ -117,6 +122,8 @@ object Natif {
         error = text.decodeToString()
     }
 
+    @JvmStatic fun device() = Device.describe().toString().encodeToByteArray()
+
     @JvmStatic fun wake(id: Int) {
         main.post { woken(id) }
     }
@@ -133,6 +140,11 @@ object Natif {
         val node = nodes[items.firstOrNull() ?: data]
         when (name) {
             "Theme" -> theme = fields
+            "Mode" -> if (mode != data) {
+                mode = data as String
+                Device.force(mode)
+                main.post { Device.activity?.dress() }
+            }
             "Create" -> (items[0] as Int).let { nodes[it] = Node(it, items[1] as String) }
             "Set" -> node?.let { (items[1] as JSONObject).entry(it::set) }
             "Insert" -> nodes.getValue(fields.getInt("child")).let {

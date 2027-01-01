@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 66 |
+| [Version 1](#version-1) | 47 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 53 |
+| [Done](#done) | 72 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -24,16 +24,6 @@ Most apps need these, or they are part of the engine or the tools. The first one
 - [ ] **Local notifications**: Now, later, or repeated. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
 - [ ] **Android channels**: Groups that users can turn off. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **Which system**: Know the system, the version and the kind of device at run time. *App logic. Exists in: React Native, Flutter.*
-- [ ] **Styles per system**: One value for iPhone and another for Android. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **Read the screen**: Window size, safe edges, density and orientation. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **More than 12 children**: A tuple of views stops at 12. *App logic. Exists in: React Native, Flutter.*
-- [ ] **Long press and double tap**: Only a simple tap exists. *Animations and gestures. Exists in: React Native, Flutter.*
-- [ ] **Styles for touch and mouse**: Pressed, hovered, focused and disabled. *Style and layout. Exists in: React Native, Tailwind.*
-- [ ] **Cut the content**: Hide what goes outside the box. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **One side at a time**: Border on one side, corner on one side. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **Aspect ratio**: Keep a 16:9 shape. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **Divider and flexible space**: Small layout pieces used on most screens. *Interface components. Exists in: Expo UI, Flutter.*
 - [ ] **Checkbox and radio buttons**: Choose with a visible list of options. *Interface components. Exists in: Expo UI, Flutter.*
 - [ ] **Segmented control**: Two to five choices side by side. *Interface components. Exists in: Expo UI, Flutter.*
 - [ ] **Time, and date with time**: `date` only gives a day. Also minimum, maximum and date range. *Interface components. Exists in: Expo UI, Flutter.*
@@ -65,20 +55,11 @@ Most apps need these, or they are part of the engine or the tools. The first one
 - [ ] **Loading and error image**: A placeholder, a blurred preview and a fade. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
 - [ ] **Colored SVG**: SVG drawings with several colors. Icons have one color today. *Images, icons and drawing. Exists in: `react-native-svg`, Flutter.*
 - [ ] **Headers for images**: Load a private image with a token. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
-- [ ] **Force light or dark**: A choice inside the app, and a way to read the current mode. *Style and layout. Exists in: Expo, Flutter.*
-- [ ] **Italic, underline and strike**: The weights exist, these do not. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **Line height, letter spacing and capitals**: Control over the shape of the text. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **Selectable text**: Copy a text from the page. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **Autofill**: New password, name, address and code received by SMS. *Text and typing. Exists in: React Native, Flutter.*
 - [ ] **Group titles that stay on top**: A list split into sections. *Lists and scrolling. Exists in: React Native SectionList, Flutter.*
 - [ ] **Swipe actions**: Delete or archive a row by swiping. *Lists and scrolling. Exists in: Expo UI, Flutter.*
 - [ ] **Scroll from code**: Go to the top, or to a given row. *Lists and scrolling. Exists in: React Native, Flutter.*
 - [ ] **Launch screen**: An image kept until the app is ready. *Device and system. Exists in: `expo-splash-screen`, Capacitor.*
 - [ ] **Orientation**: Lock or follow the rotation. *Device and system. Exists in: `expo-screen-orientation`, Capacitor.*
-- [ ] **App and device details**: Version, model, memory and unique identifier. *Device and system. Exists in: `expo-device`, `expo-application`.*
-- [ ] **Role, state and hint**: Tell the screen reader what a view is and does. *Languages and accessibility. Exists in: React Native, Flutter.*
-- [ ] **Group and hide**: Read a card as one item, and skip decoration. *Languages and accessibility. Exists in: React Native, Flutter.*
-- [ ] **Test identifiers**: Find a view without using its text. *Tests. Exists in: React Native, Flutter.*
 - [ ] **Send to the stores**: One command for App Store Connect and Google Play. Planned in the spec. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
 - [ ] **Page prepared by a server**: Faster first view, and readable by search engines. *Web. Exists in: Expo Router, Next.js.*
 - [ ] **Page details**: Description, share image and canonical address per page. *Web. Exists in: Expo Router, Next.js.*
@@ -360,6 +341,25 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Check a permission**: Read its state without asking. *Device and system. Exists in: All.*
 - [x] **Network state**: Know if the device is online, and on Wi-Fi or mobile. *Data and network. Exists in: `expo-network`, Capacitor.*
 - [x] **Choose a document**: Open a PDF or any other file from the device. *Storage and files. Exists in: `expo-document-picker`, Flutter packages.*
+- [x] **Which system**: Know the system, the version and the kind of device at run time. *App logic. Exists in: React Native, Flutter.*
+- [x] **Styles per system**: One value for iPhone and another for Android. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **Read the screen**: Window size, safe edges, density and orientation. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **More than 12 children**: A tuple of views stops at 12. *App logic. Exists in: React Native, Flutter.*
+- [x] **Long press and double tap**: Only a simple tap exists. *Animations and gestures. Exists in: React Native, Flutter.*
+- [x] **Styles for touch and mouse**: Pressed, hovered, focused and disabled. *Style and layout. Exists in: React Native, Tailwind.*
+- [x] **Cut the content**: Hide what goes outside the box. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **One side at a time**: Border on one side, corner on one side. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **Aspect ratio**: Keep a 16:9 shape. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **Divider and flexible space**: Small layout pieces used on most screens. *Interface components. Exists in: Expo UI, Flutter.*
+- [x] **Force light or dark**: A choice inside the app, and a way to read the current mode. *Style and layout. Exists in: Expo, Flutter.*
+- [x] **Italic, underline and strike**: The weights exist, these do not. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **Line height, letter spacing and capitals**: Control over the shape of the text. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **Selectable text**: Copy a text from the page. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **Autofill**: New password, name, address and code received by SMS. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **App and device details**: Version, model, memory and unique identifier. *Device and system. Exists in: `expo-device`, `expo-application`.*
+- [x] **Role, state and hint**: Tell the screen reader what a view is and does. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [x] **Group and hide**: Read a card as one item, and skip decoration. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [x] **Test identifiers**: Find a view without using its text. *Tests. Exists in: React Native, Flutter.*
 
 ## What existed when the list was made
 

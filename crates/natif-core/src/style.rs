@@ -1,22 +1,68 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::node::{edit, is_in_row, read};
 use crate::protocol::{
-    self, Align, Direction, Edges, Fit, Font, Gradient, Justify, Length, Place, Rgb, Shadow, Theme,
-    Weight,
+    self, Align, Corners, Device, Direction, Edges, Fit, Font, Gradient, Id, Justify, Kind, Length,
+    Line, Mode, Op, Place, Prop, Rgb, Shadow, System, Theme, Touch, Weight, Window,
 };
 use crate::rich::Span;
-use crate::runtime::{State, detached, state};
-use crate::view::{Element, Grid, Image, Row, Spaced, Stack, Value};
+use crate::runtime::{State, detached, effect, send, state};
+use crate::view::{Element, Grid, Image, Plain, Row, Spaced, Stack, Value};
 
 thread_local! {
     static THEME: Cell<Theme> = Cell::default();
-    static WIDTH: Cell<(f32, Option<State<f32>>)> = const { Cell::new((0.0, None)) };
+    static WINDOW: Cell<Window> = Cell::default();
+    static DARK: Cell<bool> = const { Cell::new(false) };
+    static SHOWN: Cell<Option<(State<Window>, State<bool>)>> = const { Cell::new(None) };
+    static DEVICE: RefCell<Option<Device>> = const { RefCell::new(None) };
 }
 
-pub fn reset() {
+pub fn reset(device: Device) {
     THEME.take();
-    WIDTH.set((WIDTH.get().0, Some(detached(|| state(WIDTH.get().0)))));
+    DEVICE.set(Some(device));
+    SHOWN.set(Some(detached(|| (state(WINDOW.get()), state(DARK.get())))));
+}
+
+fn shown() -> (State<Window>, State<bool>) {
+    SHOWN.get().expect("the app is not started")
+}
+
+pub fn device() -> Device {
+    DEVICE
+        .with_borrow(Clone::clone)
+        .expect("the app is not started")
+}
+
+pub fn per_system<T>(ios: T, android: T, web: T) -> T {
+    match device().system {
+        System::Ios => ios,
+        System::Android => android,
+        System::Web => web,
+    }
+}
+
+pub fn window() -> Window {
+    shown().0.get()
+}
+
+pub fn is_landscape() -> bool {
+    let window = window();
+    window.width > window.height
+}
+
+pub fn is_dark() -> bool {
+    shown().1.get()
+}
+
+pub fn set_mode(mode: impl Value<Mode>) {
+    let sent = Cell::new(None);
+    effect(move || {
+        let mode = mode.read();
+        if sent.replace(Some(mode)) != Some(mode) {
+            send(Op::Mode(mode));
+        }
+    });
 }
 
 pub fn theme() -> Theme {
@@ -27,11 +73,17 @@ pub fn set_theme(theme: Theme) {
     THEME.set(theme);
 }
 
-pub fn set_width(width: f32) {
-    let (_, state) = WIDTH.get();
-    WIDTH.set((width, state));
-    if let Some(state) = state {
-        state.set(width);
+pub fn set_window(window: Window) {
+    WINDOW.set(window);
+    if let Some((state, _)) = SHOWN.get() {
+        state.set(window);
+    }
+}
+
+pub fn set_dark(dark: bool) {
+    DARK.set(dark);
+    if let Some((_, state)) = SHOWN.get() {
+        state.set(dark);
     }
 }
 
@@ -211,8 +263,15 @@ fields! {
     justify: Justify,
     background: Color,
     color: Color,
-    radius: f32,
-    border: (f32, Color),
+    top_start: f32,
+    top_end: f32,
+    bottom_end: f32,
+    bottom_start: f32,
+    line_top: f32,
+    line_end: f32,
+    line_bottom: f32,
+    line_start: f32,
+    line_color: Color,
     shadow: Shadow,
     font: Font,
     weight: Weight,
@@ -229,6 +288,16 @@ fields! {
     offset: (f32, f32),
     animate: u32,
     fit: Fit,
+    clip: bool,
+    ratio: f32,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    line_height: f32,
+    letter_spacing: f32,
+    uppercase: bool,
+    stretch: bool,
+    disabled: bool,
 }
 
 macro_rules! settings {
@@ -266,10 +335,23 @@ shortcuts! {
     bold();
     family(family: &'static str);
     text_size(points: f32);
+    italic();
+    underline();
+    strike();
+    uppercase();
+    letter_spacing(points: f32);
 }
 
 const fn steps(count: u16) -> f32 {
     count as f32 * 4.0
+}
+
+const fn radius(size: Shadow) -> f32 {
+    match size {
+        Shadow::Sm => 4.0,
+        Shadow::Md => 8.0,
+        Shadow::Lg => 16.0,
+    }
 }
 
 const fn percent(share: u16) -> Length {
@@ -311,15 +393,31 @@ settings! {
     pinned() => pinned: true;
     bg(color: Color) => background: color;
     color(color: Color) => color: color;
-    border(width: u16, color: Color) => border: (width as f32, color);
+    border(width: u16, color: Color) => line_top: width as f32, line_end: width as f32,
+        line_bottom: width as f32, line_start: width as f32, line_color: color;
+    border_t(width: u16, color: Color) => line_top: width as f32, line_color: color;
+    border_b(width: u16, color: Color) => line_bottom: width as f32, line_color: color;
+    border_s(width: u16, color: Color) => line_start: width as f32, line_color: color;
+    border_e(width: u16, color: Color) => line_end: width as f32, line_color: color;
     shadow(size: Shadow) => shadow: size;
-    rounded(size: Shadow) => radius: match size {
-        Shadow::Sm => 4.0,
-        Shadow::Md => 8.0,
-        Shadow::Lg => 16.0,
-    };
-    rounded_full() => radius: 9999.0;
-    corner(points: f32) => radius: points;
+    rounded(size: Shadow) => top_start: radius(size), top_end: radius(size),
+        bottom_end: radius(size), bottom_start: radius(size);
+    rounded_t(size: Shadow) => top_start: radius(size), top_end: radius(size);
+    rounded_b(size: Shadow) => bottom_end: radius(size), bottom_start: radius(size);
+    rounded_s(size: Shadow) => top_start: radius(size), bottom_start: radius(size);
+    rounded_e(size: Shadow) => top_end: radius(size), bottom_end: radius(size);
+    rounded_full() => top_start: 9999.0, top_end: 9999.0, bottom_end: 9999.0, bottom_start: 9999.0;
+    corner(points: f32) => top_start: points, top_end: points, bottom_end: points, bottom_start: points;
+    corners(top_start: f32, top_end: f32, bottom_end: f32, bottom_start: f32) =>
+        top_start: top_start, top_end: top_end, bottom_end: bottom_end, bottom_start: bottom_start;
+    clip() => clip: true;
+    ratio(ratio: f32) => ratio: ratio;
+    italic() => italic: true;
+    underline() => underline: true;
+    strike() => strike: true;
+    uppercase() => uppercase: true;
+    line_height(times: f32) => line_height: times;
+    letter_spacing(points: f32) => letter_spacing: points;
     small() => font: Font::Small;
     large() => font: Font::Large;
     title() => font: Font::Title;
@@ -368,6 +466,17 @@ settings! {
     justify(justify: Justify) => justify: justify;
 }
 
+pub fn divider() -> Element<Plain> {
+    let line = Style {
+        stretch: Some(true),
+        ..style().bg(colors::Border)
+    };
+    Element::new(Kind::Col)
+        .style(line)
+        .layer(is_in_row, style().width(1.0).min_width(1.0))
+        .layer(|id| !is_in_row(id), style().height(1.0).min_height(1.0))
+}
+
 impl From<Style> for protocol::Style {
     fn from(style: Style) -> Self {
         Self {
@@ -396,8 +505,21 @@ impl From<Style> for protocol::Style {
             justify: style.justify,
             background: style.background.map(Color::rgb),
             color: style.color.map(Color::rgb),
-            radius: style.radius.unwrap_or_default(),
-            border: style.border.map(|(width, color)| (width, color.rgb())),
+            corners: Corners {
+                top_start: style.top_start.unwrap_or_default(),
+                top_end: style.top_end.unwrap_or_default(),
+                bottom_end: style.bottom_end.unwrap_or_default(),
+                bottom_start: style.bottom_start.unwrap_or_default(),
+            },
+            border: style.line_color.map(|color| Line {
+                widths: Edges {
+                    top: style.line_top.unwrap_or_default(),
+                    end: style.line_end.unwrap_or_default(),
+                    bottom: style.line_bottom.unwrap_or_default(),
+                    start: style.line_start.unwrap_or_default(),
+                },
+                color: color.rgb(),
+            }),
             shadow: style.shadow,
             font: style.font,
             weight: style.weight,
@@ -418,14 +540,24 @@ impl From<Style> for protocol::Style {
             offset: style.offset,
             animate: style.animate,
             fit: style.fit,
+            clip: style.clip.unwrap_or_default(),
+            ratio: style.ratio,
+            italic: style.italic.unwrap_or_default(),
+            underline: style.underline.unwrap_or_default(),
+            strike: style.strike.unwrap_or_default(),
+            line_height: style.line_height,
+            letter_spacing: style.letter_spacing,
+            uppercase: style.uppercase.unwrap_or_default(),
+            stretch: style.stretch.unwrap_or_default(),
+            disabled: style.disabled.unwrap_or_default(),
         }
     }
 }
 
-pub type Condition = Rc<dyn Fn() -> bool>;
+pub type Condition = Rc<dyn Fn(Id) -> bool>;
 
-pub fn resolve(layers: &[(Condition, Style)]) -> protocol::Style {
-    let active = layers.iter().filter(|(applies, _)| applies());
+pub fn resolve(id: Id, layers: &[(Condition, Style)]) -> protocol::Style {
+    let active = layers.iter().filter(|(applies, _)| applies(id));
     active
         .fold(style(), |base, (_, style)| style.over(base))
         .into()
@@ -436,14 +568,72 @@ impl<K: 'static> Element<K> {
         self.when(true, style)
     }
 
-    pub fn when(mut self, condition: impl Value<bool>, style: Style) -> Self {
-        self.layers.push((Rc::new(move || condition.read()), style));
+    pub fn when(self, condition: impl Value<bool>, style: Style) -> Self {
+        self.layer(move |_| condition.read(), style)
+    }
+
+    pub(crate) fn layer(mut self, applies: impl Fn(Id) -> bool + 'static, style: Style) -> Self {
+        self.layers.push((Rc::new(applies), style));
         self
     }
 
+    fn touched(self, touch: Touch, style: Style) -> Self {
+        let is_touched = move |id| {
+            let touches = read(id, |node| node.touches);
+            touches.is_some_and(|touches| touches.get().contains(&touch))
+        };
+        self.with(|id| {
+            if read(id, |node| node.touches).is_none() {
+                let touches = state(vec![]);
+                edit(id, |node| node.touches = Some(touches));
+                send(Op::Set(id, Prop::Watched(true)));
+            }
+        })
+        .layer(is_touched, style)
+    }
+
+    pub fn pressed(self, style: Style) -> Self {
+        self.touched(Touch::Pressed, style)
+    }
+
+    pub fn hovered(self, style: Style) -> Self {
+        self.touched(Touch::Hovered, style)
+    }
+
+    pub fn focused(self, style: Style) -> Self {
+        self.touched(Touch::Focused, style)
+    }
+
+    pub fn disabled(self, style: Style) -> Self {
+        let is_disabled = |id| {
+            let enabled = read(id, |node| node.enabled.clone());
+            enabled.is_some_and(|enabled| !enabled())
+        };
+        let style = Style {
+            disabled: Some(true),
+            ..style
+        };
+        self.layer(is_disabled, style)
+    }
+
+    fn on_system(self, system: System, style: Style) -> Self {
+        self.when(move || device().system == system, style)
+    }
+
+    pub fn ios(self, style: Style) -> Self {
+        self.on_system(System::Ios, style)
+    }
+
+    pub fn android(self, style: Style) -> Self {
+        self.on_system(System::Android, style)
+    }
+
+    pub fn web(self, style: Style) -> Self {
+        self.on_system(System::Web, style)
+    }
+
     fn when_wider(self, minimum: f32, style: Style) -> Self {
-        let wide = move || WIDTH.get().1.is_some_and(|width| width.get() >= minimum);
-        self.when(wide, style)
+        self.when(move || window().width >= minimum, style)
     }
 
     pub fn sm(self, style: Style) -> Self {

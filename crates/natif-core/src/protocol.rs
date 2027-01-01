@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::task::Work;
 
@@ -13,6 +13,7 @@ pub trait Host: 'static {
     fn load(&self, store: Store, key: &str) -> Option<String>;
     fn save(&self, store: Store, key: &str, value: Option<&str>);
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync>;
+    fn device(&self) -> Device;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,9 +22,11 @@ pub enum Store {
     Secret,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Op {
     Theme(Theme),
+    Mode(Mode),
     Create(Id, Kind),
     Set(Id, Prop),
     Insert { parent: Id, child: Id, index: usize },
@@ -118,6 +121,15 @@ pub enum Prop {
     Refreshable(bool),
     Refreshing(bool),
     Tappable(bool),
+    DoubleTappable(bool),
+    LongPressable(bool),
+    Watched(bool),
+    Selectable(bool),
+    Autofill(Autofill),
+    Described(Description),
+    Grouped(bool),
+    Unread(bool),
+    TestId(String),
     Options(Vec<String>),
     Choice(Option<usize>),
     Native(String),
@@ -307,8 +319,8 @@ pub struct Style {
     pub justify: Option<Justify>,
     pub background: Option<Rgb>,
     pub color: Option<Rgb>,
-    pub radius: f32,
-    pub border: Option<(f32, Rgb)>,
+    pub corners: Corners,
+    pub border: Option<Line>,
     pub shadow: Option<Shadow>,
     pub font: Option<Font>,
     pub weight: Option<Weight>,
@@ -325,6 +337,115 @@ pub struct Style {
     pub offset: Option<(f32, f32)>,
     pub animate: Option<u32>,
     pub fit: Option<Fit>,
+    pub clip: bool,
+    pub ratio: Option<f32>,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub line_height: Option<f32>,
+    pub letter_spacing: Option<f32>,
+    pub uppercase: bool,
+    pub stretch: bool,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Corners {
+    pub top_start: f32,
+    pub top_end: f32,
+    pub bottom_end: f32,
+    pub bottom_start: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Line {
+    pub widths: Edges,
+    pub color: Rgb,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum Touch {
+    Pressed,
+    Hovered,
+    Focused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Autofill {
+    Username,
+    Password,
+    NewPassword,
+    Name,
+    FirstName,
+    LastName,
+    Email,
+    Phone,
+    Street,
+    City,
+    PostalCode,
+    Country,
+    Code,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Part {
+    Button,
+    Link,
+    Heading,
+    Image,
+    Checkbox,
+    Tab,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Description {
+    pub part: Option<Part>,
+    pub hint: Option<String>,
+    pub value: Option<String>,
+    pub selected: Option<bool>,
+    pub expanded: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Ios,
+    Android,
+    Web,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceKind {
+    Phone,
+    Tablet,
+    Computer,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub system: System,
+    pub system_version: String,
+    pub kind: DeviceKind,
+    pub model: String,
+    pub memory: Option<u64>,
+    pub id: String,
+    pub app_version: String,
+    pub app_build: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Window {
+    pub width: f32,
+    pub height: f32,
+    pub safe: Edges,
+    pub density: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

@@ -23,6 +23,10 @@ impl Host for Phone {
 
     fn save(&self, _: Store, _: &str, _: Option<&str>) {}
 
+    fn device(&self) -> Device {
+        natif::test::device()
+    }
+
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         Arc::new(|_| {})
     }

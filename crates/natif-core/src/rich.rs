@@ -4,7 +4,7 @@ use crate::nav::{Page, go};
 use crate::node::{bind, edit};
 use crate::protocol::{self, Icon, Kind, Prop};
 use crate::style::{Style, colors::Accent, style};
-use crate::view::{Element, Plain, Value};
+use crate::view::{Element, Text, Value};
 
 #[derive(Clone)]
 pub struct Span {
@@ -67,7 +67,7 @@ impl From<Span> for protocol::Span {
     }
 }
 
-pub fn rich_text(value: impl Value<Vec<Span>>) -> Element<Plain> {
+pub fn rich_text(value: impl Value<Vec<Span>>) -> Element<Text> {
     Element::new(Kind::Text).with(move |id| {
         let spans = move || {
             let spans = value.read();

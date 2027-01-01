@@ -221,7 +221,8 @@ impl RowCell {
             view.removeFromSuperview();
         }
         if let Some(row) = self.row() {
-            row.view.setGestureRecognizers(None);
+            row.in_cell.set(true);
+            row.set_gestures();
             content.addSubview(&row.view);
         }
     }
