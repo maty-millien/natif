@@ -776,6 +776,7 @@ fingerprints = ["12:34:..."]
 | `build` | Increase it for each file sent to a store. The `NATIF_BUILD` variable replaces it |
 | `icon` | PNG of 1024 by 1024 pixels. The other sizes are made from it |
 | `launch` | Optional. The screen shown while the app opens, see below |
+| `orientation` | Optional. `"portrait"` or `"landscape"` keeps the app in this direction. iPads and Android tablets ignore it, and on the web it only works once the site is installed |
 | `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
 | `domains` | Optional. Links to these sites open the app |
 | `team` | Apple team ID. Needed for a real iPhone, to publish on iPhone, and for `domains` |

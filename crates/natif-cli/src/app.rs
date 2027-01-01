@@ -20,6 +20,7 @@ pub struct App {
     pub build: u32,
     pub icon: Option<PathBuf>,
     pub launch: Option<Launch>,
+    pub orientation: Option<Orientation>,
     pub scheme: Option<String>,
     #[serde(default)]
     pub domains: Vec<String>,
@@ -50,6 +51,13 @@ pub struct App {
     pub folder: PathBuf,
     #[serde(skip)]
     pub root: PathBuf,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Orientation {
+    Portrait,
+    Landscape,
 }
 
 #[derive(Deserialize)]

@@ -316,6 +316,37 @@ fn the_launch_screen_is_made_for_each_system() {
 }
 
 #[test]
+fn the_app_can_stay_in_one_direction() {
+    let project = Project::new(
+        "orientation",
+        &format!("{SETTINGS}\norientation = \"landscape\""),
+    );
+    project.change_icon();
+    project.launch(&["android"]).wait(WATCHING);
+    project.run(&["build", "ios", "--unsigned"]);
+    project.run(&["build", "web"]);
+    let manifest = format!("{ANDROID}/AndroidManifest.xml");
+    project.expect(&manifest, r#"android:screenOrientation="sensorLandscape""#);
+    project.expect(
+        "target/dist/notes/web/manifest.webmanifest",
+        r#""orientation":"landscape""#,
+    );
+    let info = project
+        .0
+        .join("target/dist/notes/ios/Payload/notes.app/Info.plist");
+    let info = plist::Value::from_file(info)
+        .unwrap()
+        .into_dictionary()
+        .unwrap();
+    for (name, count) in [("", 2), ("~ipad", 4)] {
+        let sides = &info[&format!("UISupportedInterfaceOrientations{name}")];
+        assert_eq!(sides.as_array().unwrap().len(), count);
+    }
+    project.settings(&format!("{SETTINGS}\norientation = \"up\""));
+    project.expect_error(&["build", "web"], "unknown variant `up`");
+}
+
+#[test]
 fn an_svg_becomes_an_android_drawable() {
     let project = Project::new("drawable", SETTINGS);
     let icon = |size: &str| {

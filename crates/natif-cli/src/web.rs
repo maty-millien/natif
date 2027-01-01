@@ -4,7 +4,7 @@ use std::process::Command;
 
 use serde_json::json;
 
-use crate::app::{self, App};
+use crate::app::{self, App, Orientation};
 use crate::package::{self, add_files};
 use crate::server::Server;
 use crate::template::{fill, xml};
@@ -333,6 +333,11 @@ fn manifest(app: &App) -> Result<String> {
         "start_url": "/",
         "display": "standalone",
     });
+    match app.orientation {
+        Some(Orientation::Portrait) => manifest["orientation"] = "portrait".into(),
+        Some(Orientation::Landscape) => manifest["orientation"] = "landscape".into(),
+        None => {}
+    }
     if app.icon.is_some() {
         manifest["icons"] = json!([
             { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },

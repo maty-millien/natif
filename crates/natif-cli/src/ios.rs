@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::app::{App, Permission};
+use crate::app::{App, Orientation, Permission};
 use crate::device::{Device, find};
 use crate::live::{self, Swaps};
 use crate::package::{self, add_files, merge, text};
@@ -649,6 +649,19 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
         let end = if image.is_dark { "-dark" } else { "" };
         let name = format!("{}@{}x{end}", image.name, image.density);
         fs::copy(file, images.join(name))?;
+    }
+    if let Some(orientation) = app.orientation {
+        let sides: &[&str] = match orientation {
+            Orientation::Portrait => &["Portrait"],
+            Orientation::Landscape => &["LandscapeLeft", "LandscapeRight"],
+        };
+        let sides = sides
+            .iter()
+            .map(|side| format!("UIInterfaceOrientation{side}"));
+        let name = "UISupportedInterfaceOrientations";
+        if let Some(all) = info.insert(name.into(), sides.collect()) {
+            info.insert(format!("{name}~ipad"), all);
+        }
     }
     if let Some(launch) = &app.launch {
         let mut screen = json!({ "UIColorName": icons::LAUNCH });

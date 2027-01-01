@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::app::{App, Permission, release};
+use crate::app::{App, Orientation, Permission, release};
 use crate::device::{Device, find};
 use crate::live::{self, Swaps};
 use crate::package::{self, add_files};
@@ -383,6 +383,11 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
     if let Some(icon) = &app.icon {
         icons::android(icon, &project.join("res"))?;
     }
+    let orientation = match app.orientation {
+        Some(Orientation::Portrait) => r#"android:screenOrientation="portrait""#,
+        Some(Orientation::Landscape) => r#"android:screenOrientation="sensorLandscape""#,
+        None => "",
+    };
     let launch = app.launch.as_ref();
     let launch = launch.map(|launch| icons::android_launch(launch, &project.join("res")));
     let launch = launch.transpose()?.unwrap_or_default();
@@ -406,6 +411,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         ("name", android_text(&app.name)),
         ("icon", icon.into()),
         ("launch", launch),
+        ("orientation", orientation.into()),
         ("links", links(app)?),
         ("id", quoted(&app.id)),
         ("build", app.build.to_string()),
