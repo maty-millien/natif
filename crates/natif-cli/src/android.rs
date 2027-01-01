@@ -136,10 +136,10 @@ impl Tools {
         Command::new(self.sdk.join("emulator/emulator"))
     }
 
-    fn linker(&self, target: &str) -> PathBuf {
+    fn compiler(&self, name: &str) -> PathBuf {
         self.ndk
             .join("toolchains/llvm/prebuilt/darwin-x86_64/bin")
-            .join(format!("{target}29-clang"))
+            .join(name)
     }
 }
 
@@ -311,10 +311,11 @@ fn compile(app: &App, tools: &Tools, target: &str, kind: Build) -> Result<PathBu
     let target_dir = app.root.join("target/android");
     let variable = target.to_uppercase().replace('-', "_");
     let mut cargo = app.cargo("rustc", &target_dir);
-    cargo.env(
-        format!("CARGO_TARGET_{variable}_LINKER"),
-        tools.linker(target),
-    );
+    let clang = tools.compiler(&format!("{target}29-clang"));
+    cargo
+        .env(format!("CARGO_TARGET_{variable}_LINKER"), &clang)
+        .env(format!("CC_{target}"), clang)
+        .env(format!("AR_{target}"), tools.compiler("llvm-ar"));
     let profile = if kind == Build::Emulator {
         live::prepare(&mut cargo, target);
         "debug"

@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 19 |
+| [Version 1](#version-1) | 18 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 100 |
+| [Done](#done) | 101 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -17,7 +17,6 @@ The order is a judgment, with no usage figures behind it. The needs of the first
 
 Most apps need these, or they are part of the engine or the tools. The first ones are the most urgent.
 
-- [ ] **SQLite**: A real database, with version changes and live queries. Planned in the spec. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
 - [ ] **Push notifications**: The code is written, but real messages through Apple and Google are still to be tested with their accounts. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
 - [ ] **Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
@@ -360,6 +359,7 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Check the computer**: One command that lists every missing tool for the three systems and offers to install them. *Developer tools. Exists in: `expo-doctor`, `flutter doctor`.*
 - [x] **Launch screen**: An image kept until the app is ready. *Device and system. Exists in: `expo-splash-screen`, Capacitor.*
 - [x] **Colored SVG**: SVG drawings with several colors. Icons have one color today. *Images, icons and drawing. Exists in: `react-native-svg`, Flutter.*
+- [x] **SQLite**: A real database, with version changes and live queries. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
 
 ## What existed when the list was made
 

@@ -23,6 +23,21 @@ const HEADERS: &str = "/*
   Content-Type: application/json
 ";
 
+const DATABASE: &[u8] = b"natif-database";
+
+const SQLITE: [(&str, &[u8]); 4] = [
+    ("start.js", include_bytes!("../templates/sqlite/start.js")),
+    ("worker.js", include_bytes!("../templates/sqlite/worker.js")),
+    (
+        "sqlite3.mjs",
+        include_bytes!("../templates/sqlite/sqlite3.mjs"),
+    ),
+    (
+        "sqlite3.wasm",
+        include_bytes!("../templates/sqlite/sqlite3.wasm"),
+    ),
+];
+
 pub fn launcher(app: &App) -> Result<impl FnMut(&App, HasSameTypes) -> Result + use<>> {
     let site = app.root.join("target/web/site").join(&app.output);
     let server = Server::start(site.clone())?;
@@ -87,8 +102,12 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
         icons::web(icon, site)?;
         head += r#"<link rel="icon" type="image/png" href="/icon-32.png" /><link rel="apple-touch-icon" href="/icon-180.png" />"#;
     }
-    let (tags, starts) = components(app, &target_dir, &assets.join("components"), release)?;
+    let (tags, mut starts) = components(app, &target_dir, &assets.join("components"), release)?;
     head += &tags;
+    let code = fs::read(assets.join(&wasm))?;
+    if !release || code.windows(DATABASE.len()).any(|part| part == DATABASE) {
+        starts.push(sqlite(&assets)?);
+    }
     head += &fonts_and_icons(app, &assets)?;
     let page = fill(
         include_str!("../templates/index.html"),
@@ -313,6 +332,15 @@ fn images(app: &App, folder: &Path) -> Result<String> {
         images[picture.name][kind]["1x"] = format!("/assets/images/{name}").into();
     }
     Ok(images.to_string())
+}
+
+fn sqlite(assets: &Path) -> Result<String> {
+    let name = format!("sqlite-{}", hash(&SQLITE.map(|(_, code)| code).concat()));
+    fs::create_dir_all(assets.join(&name))?;
+    for (file, code) in SQLITE {
+        fs::write(assets.join(&name).join(file), code)?;
+    }
+    Ok(format!("/assets/{name}/start.js"))
 }
 
 fn hashed(file: &Path) -> Result<String> {

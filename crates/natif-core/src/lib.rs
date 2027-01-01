@@ -1,4 +1,5 @@
 mod data;
+mod database;
 mod device;
 mod files;
 mod form;
@@ -14,6 +15,9 @@ mod notify;
 mod protocol;
 mod rich;
 mod runtime;
+mod sql;
+#[cfg(not(target_arch = "wasm32"))]
+mod sqlite;
 mod style;
 #[cfg(all(feature = "live", any(target_os = "ios", target_os = "android")))]
 mod swap;
@@ -38,6 +42,7 @@ pub mod api {
         delete_offline_copies, fetch, get, patch, post, put, query, renew_login, request, saved,
         secret, send,
     };
+    pub use crate::database::{Changes, Database, DatabaseError, Transaction, database};
     pub use crate::device::{
         AppState, Location, PermissionState, Photo, Refusal, app_state, ask, choose_photo,
         is_online, location, network, on_app_state, open_link, open_settings, orientation,
@@ -74,6 +79,7 @@ pub mod api {
     #[cfg(not(feature = "live"))]
     pub use crate::runtime::state;
     pub use crate::runtime::{State, effect, spawn};
+    pub use crate::sql::{Params, SqlValue};
     pub use crate::style::{
         Color, Style, colors::*, device, divider, is_dark, is_landscape, per_system, style, window,
     };

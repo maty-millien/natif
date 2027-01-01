@@ -17,7 +17,7 @@ use crate::files::File;
 use crate::list::{List, hash, list};
 use crate::native::{Bytes, decode, encode};
 use crate::nav::{alert, confirm};
-use crate::runtime::{self, State, batch, current_scope, detached, dispose, effect, state};
+use crate::runtime::{self, State, batch, current_scope, detached, dispose, effect, state, within};
 use crate::task::answer;
 use crate::view::{AnyView, View, button, col, spinner, text};
 use crate::{Align, Body, Id, Op, Request, Response, Role, Store, Upload, style::colors::Muted};
@@ -202,6 +202,7 @@ pub enum Error {
     Timeout,
     Status(u16, String),
     Unreadable(String),
+    Database(String),
 }
 
 impl fmt::Display for Error {
@@ -211,6 +212,7 @@ impl fmt::Display for Error {
             Self::Timeout => write!(f, "The server took too long to answer."),
             Self::Status(status, _) => write!(f, "The server answered with an error ({status})."),
             Self::Unreadable(_) => write!(f, "The answer of the server could not be read."),
+            Self::Database(message) => write!(f, "{message}"),
         }
     }
 }
@@ -446,8 +448,46 @@ impl<T> Clone for Query<T> {
 pub fn query<T: Loaded>(call: Call<T>) -> Query<T> {
     let file = file(&prepared(call.request.clone()));
     let key = hash((type_name::<T>(), &file));
+    open(key, || start(key, file, call))
+}
+
+pub fn follow<T: Loaded>(
+    file: String,
+    known: Option<T>,
+    load: impl Fn(Retry, Box<dyn FnOnce(Result<T, Error>)>) + 'static,
+) -> Query<T> {
+    let key = hash((type_name::<T>(), &file));
+    open(key, || {
+        let shared = Shared::new(Rc::new(|_| Err(Error::Offline)), false);
+        let (scope, turns) = (current_scope(), Rc::new(Cell::new(0)));
+        let reload = Rc::new(move || {
+            if turns.replace(turns.get().min(1) + 1) > 0 {
+                return;
+            }
+            if shared.load.peek() != Load::Ready(()) {
+                shared.load.set(Load::Loading);
+            }
+            let turns = turns.clone();
+            let done = Box::new(move |result| {
+                settle(shared, result);
+                answer_waiting(key);
+                if turns.replace(0) > 1 {
+                    Retry(key).run();
+                }
+            });
+            within(scope, || load(Retry(key), done));
+        });
+        if let Some(known) = known {
+            settle(shared, Ok(known));
+        }
+        add(key, shared, reload.clone(), file, String::new());
+        reload();
+    })
+}
+
+fn open<T: Loaded>(key: u64, start: impl FnOnce()) -> Query<T> {
     if !with(|memory| memory.queries.contains_key(&key)) {
-        detached(|| runtime::scoped(|| start(key, file, call)));
+        detached(|| runtime::scoped(start));
     }
     let shared = with(|memory| {
         let entry = memory.queries.get_mut(&key)?;
@@ -462,19 +502,49 @@ pub fn query<T: Loaded>(call: Call<T>) -> Query<T> {
     }
 }
 
+impl<T: 'static> Shared<T> {
+    fn new(read: Reader<T>, uses_headers: bool) -> Self {
+        Self {
+            load: state(Load::Loading),
+            data: state(None),
+            kept: state(false),
+            read: state(read),
+            uses_headers,
+        }
+    }
+}
+
+fn add<T: 'static>(
+    key: u64,
+    shared: Shared<T>,
+    reload: Rc<dyn Fn()>,
+    file: String,
+    address: String,
+) {
+    let entry = Entry {
+        shared: Rc::new(shared),
+        reload,
+        file,
+        address,
+        users: 0,
+        scope: current_scope(),
+        waiting: vec![],
+    };
+    with(|memory| memory.queries.insert(key, entry));
+}
+
+fn answer_waiting(key: u64) {
+    let waiting = with(|memory| Some(take(&mut memory.queries.get_mut(&key)?.waiting)));
+    waiting.into_iter().flatten().for_each(|done| done());
+}
+
 fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
     let Call {
         request,
         read,
         uses_headers,
     } = call;
-    let shared = Shared {
-        load: state(Load::Loading),
-        data: state(None::<T>),
-        kept: state(false),
-        read: state(read),
-        uses_headers,
-    };
+    let shared = Shared::new(read, uses_headers);
     let address = address(&request.url);
     let name = file.clone();
     let running = Rc::new(Cell::new(None));
@@ -488,23 +558,13 @@ fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
         let name = name.clone();
         let call = launch(request.clone(), move |result| {
             receive(&name, shared, result);
-            let waiting = with(|memory| Some(take(&mut memory.queries.get_mut(&key)?.waiting)));
-            waiting.into_iter().flatten().for_each(|done| done());
+            answer_waiting(key);
         });
         running.set(Some(call));
     });
-    let entry = Entry {
-        shared: Rc::new(shared),
-        reload: reload.clone(),
-        file,
-        address,
-        users: 0,
-        scope: current_scope(),
-        waiting: vec![],
-    };
     #[cfg(feature = "live")]
-    let known = crate::live::answer(&entry.file).map(|answer| (entry.file.clone(), answer));
-    with(|memory| memory.queries.insert(key, entry));
+    let known = crate::live::answer(&file).map(|answer| (file.clone(), answer));
+    add(key, shared, reload.clone(), file, address);
     #[cfg(feature = "live")]
     if let Some((file, answer)) = known {
         return receive(&file, shared, Ok(answer));
@@ -516,16 +576,25 @@ fn receive<T: Loaded>(file: &str, shared: Shared<T>, result: Result<Response, Er
     let read = shared.read.peek();
     match result.and_then(|response| Ok((read(&response)?, response))) {
         Ok((data, response)) => {
-            shared.data.set(Some(data));
-            shared.load.set(Load::Ready(()));
+            settle(shared, Ok(data));
             #[cfg(feature = "live")]
             crate::live::answered(file, &response);
             if shared.kept.peek() {
                 keep_copy(file, response, shared.uses_headers);
             }
         }
+        Err(error) => settle(shared, Err(error)),
+    }
+}
+
+fn settle<T: Loaded>(shared: Shared<T>, result: Result<T, Error>) {
+    match result {
+        Ok(data) => {
+            shared.data.set(Some(data));
+            shared.load.set(Load::Ready(()));
+        }
         Err(error) => {
-            let refused = matches!(error, Error::Status(400..500, _));
+            let refused = matches!(error, Error::Status(400..500, _) | Error::Database(_));
             if refused || shared.load.peek() != Load::Ready(()) {
                 shared.load.set(Load::Failed(error));
             }
@@ -836,6 +905,17 @@ fn refresh(addresses: &[String]) {
         stale.map(|entry| entry.reload.clone()).collect()
     });
     reloads.into_iter().for_each(|reload| reload());
+}
+
+pub fn shared<T: Copy + 'static>(name: &str, make: impl FnOnce() -> T) -> T {
+    let name = (Store::Plain, name.to_string());
+    let known = with(|memory| memory.stored.get(&name).cloned());
+    if let Some(known) = known.and_then(|known| known.downcast_ref::<T>().copied()) {
+        return known;
+    }
+    let made = detached(make);
+    with(|memory| memory.stored.insert(name, Rc::new(made)));
+    made
 }
 
 pub fn saved<T: Data + Serialize>(key: &str, default: T) -> State<T> {

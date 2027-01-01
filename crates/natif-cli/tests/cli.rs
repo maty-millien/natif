@@ -856,6 +856,25 @@ fingerprints = ["AA:BB"]"#;
 }
 
 #[test]
+fn sqlite_is_only_published_with_an_app_that_uses_it() {
+    let project = Project::new("database", SETTINGS);
+    project.change_icon();
+    let page = "target/dist/notes/web/index.html";
+    project.run(&["build", "web"]);
+    project.expect(page, "for (const address of [])");
+    project.write("wasm", "code natif-database code");
+    project.run(&["build", "web"]);
+    project.expect(page, r#"for (const address of ["/assets/sqlite-"#);
+    let html = fs::read_to_string(project.0.join(page)).unwrap();
+    let (_, start) = html.split_once("/assets/sqlite-").unwrap();
+    let folder = start.split_once('/').unwrap().0;
+    for file in ["start.js", "worker.js", "sqlite3.mjs", "sqlite3.wasm"] {
+        let file = format!("target/dist/notes/web/assets/sqlite-{folder}/{file}");
+        assert!(project.0.join(&file).is_file(), "{file} is missing");
+    }
+}
+
+#[test]
 fn everything_missing_is_listed_before_publishing() {
     let project = Project::new(
         "missing",

@@ -69,7 +69,7 @@ case "$(basename "$0") ${1:-}" in
   out="$(after --out-dir "$@")"
   mkdir -p "$out"
   echo script >"$out/app.js"
-  echo wasm >"$out/app_bg.wasm"
+  cat "$CARGO_MANIFEST_DIR/wasm" >"$out/app_bg.wasm" 2>/dev/null || echo wasm >"$out/app_bg.wasm"
   ;;
 "rustc "*)
   echo /

@@ -360,6 +360,8 @@ impl<V: View> App<V> {
     }
 
     pub fn launch_on(device: Device, app: fn() -> V) -> Self {
+        #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+        crate::sqlite::forget_all();
         let model = Rc::default();
         Self { model, app, device }.update(app)
     }

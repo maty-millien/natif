@@ -452,6 +452,73 @@ renew_login(move || async move {
 </details>
 
 <details>
+<summary><b>Database</b></summary>
+
+SQLite, a database kept in a file on the device.
+
+```rust
+#[derive(Clone, PartialEq, Deserialize)]
+struct Note {
+    id: u64,
+    text: String,
+}
+
+fn notes() -> Database {
+    database("notes", [
+        "create table notes (id integer primary key, text text not null)",
+        "alter table notes add column done integer not null default 0",
+    ])
+}
+
+fn home() -> impl View {
+    let open = notes().live::<Note>("select id, text from notes where done = ?", [false]);
+    screen("Notes").content((
+        button("Add", || {
+            spawn(async {
+                let sql = "insert into notes (text) values (?)";
+                if let Err(error) = notes().run(sql, ["Buy milk"]).await {
+                    log_error(error);
+                }
+            })
+        }),
+        open.list(|notes| notes, |note| note.id, |note| text(note.text)),
+    ))
+}
+```
+
+| Need | Code |
+|---|---|
+| Open a database | `database("notes", [version_1, version_2])`, anywhere in the app |
+| Change its tables | Add a text at the end of the list. Never change a text already published |
+| Show rows that stay up to date | `db.live::<Note>(sql, params)`, used like `query`: `.show`, `.list`, `.state` |
+| Read once | `db.query::<Note>(sql, params).await` gives a `Vec<Note>` |
+| Write | `db.run(sql, params).await` gives `rows`, the number of changed rows, and `last_id` |
+| Do everything or nothing | `db.transaction(async \|db\| { db.run(...).await?; Ok::<_, DatabaseError>(()) }).await` |
+
+- Always write `?` in the SQL and give the value in `params`. Values are sent apart from the SQL, so a text typed by a user can never become SQL. Never build the SQL with `format!`.
+- `params` is `()`, a list such as `["a", "b"]`, or up to 12 values of different types, such as `("a", 1, true)`.
+- Rows are read by column name into a struct, in order into a tuple, or into one value such as `u64`. A list or a struct inside a row is read from JSON text.
+- Each version runs once, in order. If one fails, its changes are undone, the older versions stay, and every call gives the error. If the file comes from a newer version of the app, calls give an error and the data stays.
+- A live query runs again when this app changes a table it reads. It reads all its rows again, so add a `limit` to a large one.
+- The work is done away from the screen, one call at a time. For many changes, use one transaction: it is faster.
+- Inside a transaction, only use the `db` it gives. If the code returns an error or the page closes, its changes are undone.
+- A `run` already started finishes even if its page closes.
+- After a live change of the code, the data stays and the live queries run again.
+- In tests, each `App` starts with an empty database in memory.
+
+| System | Engine | Where the file is |
+|---|---|---|
+| **iPhone** | The one of the system | `Library/Application Support/natif`, in the app's folder |
+| **Android** | Added to the app, about 750 KB per processor type once compressed | `databases`, in the app's folder |
+| **Web** | The official build, about 520 KB once compressed, loaded at the first use | The browser's private files |
+
+- On the web, it needs HTTPS or `localhost`, and does not work in some private windows. The browser can erase the data if the disk is full, or if the user clears the site.
+- Several tabs can use the same database, in turn. A tab waits up to 5 seconds, then gives an error. A live query does not see the changes made in another tab.
+- The file is not encrypted. Keep login tokens in `secret`.
+
+</details>
+
+<details>
 <summary><b>Timers and long work</b></summary>
 
 ```rust
