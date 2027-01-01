@@ -12,8 +12,8 @@ use std::sync::Arc;
 use js_sys::{Array, Reflect, Uint8Array};
 use natif_core::{
     Alert, Autofill, Capitals, Description, Device, DeviceKind, Edges, Host, Icon, Id, Input, Kind,
-    Level, Mode, Network, Op, Part, Prop, Request, Response, Role, SHIPPED, Span, Store, System,
-    Touch, View, Work,
+    Level, MenuItem, Mode, Moment, MomentKind, Network, Op, Part, Prop, Request, Response, Role,
+    SHIPPED, Span, Store, System, Toast, Touch, View, Work,
 };
 use serde::Serialize;
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
@@ -57,6 +57,22 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     listen(&window, "focusout", |_: Event| follow_focus());
     listen(&window, "pull", |event: Event| {
         natif_core::pulled(id(&target(&event)))
+    });
+    listen(&window, "cancel", |event: Event| {
+        if target(&event).matches(".panel").unwrap() {
+            event.prevent_default();
+        }
+    });
+    listen(&window, "dismiss", |event: Event| {
+        match target(&event).class_name() == PANEL {
+            true => leave_panel(),
+            false => target(&event).unchecked_into::<HtmlDialogElement>().close(),
+        }
+    });
+    listen(&window, "toast", |event: CustomEvent| {
+        let detail = Array::from(&event.detail());
+        let number = |index| detail.get(index).as_f64().unwrap() as usize;
+        natif_core::answered(number(0), number(1));
     });
     listen(&window, "dark", |_: Event| shaded());
     listen(&window, "double", |event: Event| {
@@ -127,6 +143,12 @@ extern "C" {
     fn show_image(node: &Element);
     fn show_file(image: &Element, address: &str);
     fn limit(field: &Element, composing: bool) -> bool;
+    fn show_toast(toast: String);
+    fn place_toast();
+    fn set_menu(button: &Element, menu: &Element);
+    fn toggle_menu(button: &Element);
+    fn close_menu();
+    fn shape_panel(panel: &Element, shape: String);
 }
 
 #[wasm_bindgen]
@@ -142,6 +164,7 @@ impl Host for Web {
         let mut pushed = false;
         let mut popped = false;
         let mut closed = false;
+        let mut toast: Option<Toast> = None;
         for op in ops {
             match op {
                 Op::Theme(theme) => {
@@ -189,12 +212,17 @@ impl Host for Web {
                         }
                     }
                 }
+                Op::Badge(tab, badge) => {
+                    let link = query("nav").children().item(tab as u32).unwrap();
+                    put(&link, "data-badge", badge.as_deref());
+                }
                 Op::Select(tab) => {
                     select(tab);
                     pushed = true;
                 }
-                Op::Push { screen, path } => {
+                Op::Push { screen, path, full } => {
                     push(&query(".active"), screen, &path);
+                    mark(&find(screen), "data-full", full);
                     pushed = true;
                 }
                 Op::Replace { screen, path } => {
@@ -202,11 +230,18 @@ impl Host for Web {
                     if stack.child_element_count() == 1 {
                         set(&query("nav [aria-current=page]"), "href", &path);
                     }
+                    let is_full = stack
+                        .last_element_child()
+                        .unwrap()
+                        .has_attribute("data-full");
                     push(&stack, screen, &path);
+                    mark(&find(screen), "data-full", is_full);
                 }
                 Op::Pop => {}
-                Op::Panel(screen) => {
-                    show_panel(&find(screen));
+                Op::Panel(screen, shape) => {
+                    let panel = show_panel(&find(screen));
+                    mark(&panel, "data-locked", shape.locked);
+                    shape_panel(&panel, json(&shape));
                     pushed = true;
                 }
                 Op::ClosePanel => {
@@ -215,7 +250,9 @@ impl Host for Web {
                         closed = true;
                     }
                 }
-                Op::Alert(alert) => show(alert),
+                Op::Alert(alert) => show(alert, "alert"),
+                Op::Sheet(alert) => show(alert, "alert sheet"),
+                Op::Toast(new) => toast = Some(new),
                 Op::Fetch(id, request) => spawn_local(async move {
                     natif_core::fetched(id, fetch(id, request).await);
                 }),
@@ -258,6 +295,8 @@ impl Host for Web {
         }
         focus_wanted();
         follow_focus();
+        place_toast();
+        toast.inspect(|toast| show_toast(json(toast)));
         if let Some(title) = document()
             .query_selector(".active > :last-child h1")
             .unwrap()
@@ -329,7 +368,12 @@ fn create(id: Id, kind: Kind) {
         Kind::Grid => ("div", "grid", ""),
         Kind::Text => ("p", "", ""),
         Kind::Button => ("button", "", "<i></i><span></span>"),
-        Kind::Field | Kind::Date | Kind::Select => ("div", "field", include_str!("field.html")),
+        Kind::Field | Kind::Date | Kind::Select | Kind::Checkbox | Kind::Radio | Kind::Segments => {
+            ("div", "field", include_str!("field.html"))
+        }
+        Kind::Menu => ("button", "", "<i></i><span></span>"),
+        Kind::Progress => ("progress", "", ""),
+        Kind::Title => ("div", "title-view", ""),
         Kind::Toggle | Kind::Slider => ("input", "", ""),
         Kind::Native => ("div", "", ""),
         Kind::Image => ("img", "", ""),
@@ -347,14 +391,31 @@ fn create(id: Id, kind: Kind) {
             set(&node, "type", "checkbox");
             set(&node, "role", "switch");
         }
-        Kind::Field | Kind::Date | Kind::Select => {
-            let mut control = control(&node);
-            if kind == Kind::Select {
-                control = replace(&control, "select");
-                control.set_inner_html("<option hidden></option>");
-            } else if kind == Kind::Date {
-                set(&control, "type", "date");
+        Kind::Field | Kind::Date | Kind::Select | Kind::Checkbox | Kind::Radio | Kind::Segments => {
+            let first = boxed(&node);
+            match kind {
+                Kind::Select => {
+                    replace(&first, "select").set_inner_html("<option hidden></option>");
+                }
+                Kind::Date => {
+                    set(&first, "type", "date");
+                    mark(&node, "data-moment", true);
+                }
+                Kind::Checkbox => {
+                    let label = replace(&first, "label");
+                    label.set_class_name("check");
+                    label.set_inner_html("<input type=checkbox><span></span>");
+                }
+                Kind::Radio | Kind::Segments => {
+                    let group = replace(&first, "fieldset");
+                    set(&group, "role", "radiogroup");
+                    if kind == Kind::Segments {
+                        group.set_class_name("segments");
+                    }
+                }
+                _ => {}
             }
+            let control = control(&node);
             part(&node, ".message").set_id(&message_id(&node));
             part(&node, ".hint").set_id(&format!("hint-{id}"));
             set(&control, "aria-describedby", &notes(&node));
@@ -375,8 +436,35 @@ fn create(id: Id, kind: Kind) {
 fn update(node: &Element, prop: Prop) {
     let control = &control(node);
     match prop {
-        Prop::Text(text) => part(node, "h1, span").set_text_content(Some(&text)),
+        Prop::Text(text) => part(node, ":scope > header > h1, :scope > span, .check > span")
+            .set_text_content(Some(&text)),
         Prop::Value(value) if node.class_name() == "native" => set(node, "value", &value),
+        Prop::Value(value) if node.has_attribute("data-moment") => {
+            set(node, "data-value", &value);
+            if moment(control) != value {
+                write_moment(control, &value);
+            }
+        }
+        Prop::Moment(moment) => set_moment(node, moment),
+        Prop::Items(items) => {
+            mark(node, "data-menu", true);
+            set(node, "aria-haspopup", "menu");
+            set_menu(node, &menu(node, &items));
+        }
+        Prop::Badge(badge) => {
+            let node = match node.tag_name().as_str() {
+                "IMG" | "INPUT" => &frame(node),
+                _ => node,
+            };
+            put(node, "data-badge", badge.as_deref());
+            explain(node);
+        }
+        Prop::Header(header) => {
+            mark(node, "data-large", header.large);
+            mark(node, "data-bare", header.hidden);
+        }
+        Prop::AtStart(at_start) => mark(node, "data-start", at_start),
+        Prop::Guarded(guarded) => mark(node, "data-guarded", guarded),
         Prop::Value(value) => {
             fill(&part(control, "[type=search]"), value);
             count(node);
@@ -425,17 +513,17 @@ fn update(node: &Element, prop: Prop) {
         Prop::Refreshing(refreshing) => {
             mark(node, "data-refreshing", refreshing);
         }
-        Prop::Number(value) => fill(node, value.to_string()),
+        Prop::Number(value) => fill(control, value.to_string()),
         Prop::Range { min, max, step } => {
-            set(node, "min", &min.to_string());
-            set(node, "max", &max.to_string());
+            set(control, "min", &min.to_string());
+            set(control, "max", &max.to_string());
             let step = (step > 0.0).then(|| step.to_string());
-            set(node, "step", step.as_deref().unwrap_or("any"));
+            set(control, "step", step.as_deref().unwrap_or("any"));
         }
-        Prop::Enter(style) if node.class_name() == "field" => {
+        Prop::Enter(style) if boxed(node) != *node => {
             let (around, inside) = style::field(&style);
             enter(node, around);
-            enter(control, inside);
+            enter(&boxed(node), inside);
         }
         Prop::Enter(style) => enter(node, style::css(&style, false)),
         Prop::Placeholder(text) => {
@@ -445,6 +533,26 @@ fn update(node: &Element, prop: Prop) {
             }
             if !control.has_attribute("aria-label") {
                 set(control, "aria-label", &text);
+            }
+        }
+        Prop::Options(labels) if control.tag_name() == "FIELDSET" => {
+            for text in labels {
+                let label = append(control, "label");
+                label.set_class_name("check");
+                label.set_inner_html("<input type=radio><span></span>");
+                set(
+                    &part(&label, "input"),
+                    "name",
+                    &format!("choice-{}", node.id()),
+                );
+                part(&label, "span").set_text_content(Some(&text));
+            }
+        }
+        Prop::Choice(choice) if control.tag_name() == "FIELDSET" => {
+            let labels = control.children();
+            for index in 0..labels.length() {
+                let radio = part(&labels.item(index).unwrap(), "input");
+                write(&radio, "checked", choice == Some(index as usize));
             }
         }
         Prop::Options(labels) => {
@@ -490,28 +598,28 @@ fn update(node: &Element, prop: Prop) {
                 _ => {}
             }
         }
-        Prop::On(on) => write(node, "checked", on),
+        Prop::On(on) => write(control, "checked", on),
         Prop::Enabled(enabled) => write(control, "disabled", !enabled),
         Prop::Source(source) => match source.strip_prefix(SHIPPED) {
             Some(name) => {
-                node.remove_attribute("src").unwrap();
-                set(node, "data-image", name);
-                show_image(node);
+                control.remove_attribute("src").unwrap();
+                set(control, "data-image", name);
+                show_image(control);
             }
             None => {
-                node.remove_attribute("data-image").unwrap();
-                node.remove_attribute("srcset").unwrap();
+                control.remove_attribute("data-image").unwrap();
+                control.remove_attribute("srcset").unwrap();
                 if source.starts_with(APP_FILE) {
-                    node.remove_attribute("src").unwrap();
-                    show_file(node, &source);
+                    control.remove_attribute("src").unwrap();
+                    show_file(control, &source);
                 } else {
-                    set(node, "src", &source);
+                    set(control, "src", &source);
                 }
             }
         },
         Prop::Icon(icon) => part(node, "i").set_inner_html(&icons::svg(icon)),
-        Prop::Label(label) => match node.tag_name().as_str() {
-            "IMG" => set(node, "alt", &label),
+        Prop::Label(label) => match control.tag_name().as_str() {
+            "IMG" => set(control, "alt", &label),
             "I" => {
                 set(node, "aria-label", &label);
                 describe(node);
@@ -574,10 +682,11 @@ fn update(node: &Element, prop: Prop) {
         Prop::Unread(unread) => put(node, "aria-hidden", unread.then_some("true")),
         Prop::TestId(name) => set(node, "data-testid", &name),
         Prop::Style(style) => {
-            if node.class_name() == "field" {
+            let first = boxed(node);
+            if first != *node {
                 let (around, inside) = style::field(&style);
                 set(node, "style", &around);
-                set(control, "style", &inside);
+                set(&first, "style", &inside);
             } else {
                 let css = style::css(&style, node.tag_name() == "BUTTON");
                 set(&part(node, "main"), "style", &css);
@@ -598,11 +707,169 @@ fn update(node: &Element, prop: Prop) {
     }
 }
 
-fn control(node: &Element) -> Element {
+fn boxed(node: &Element) -> Element {
     let inside = node.first_element_child();
     inside
-        .filter(|_| node.class_name() == "field")
+        .filter(|_| ["field", "framed"].contains(&node.class_name().as_str()))
         .unwrap_or_else(|| node.clone())
+}
+
+fn control(node: &Element) -> Element {
+    let first = boxed(node);
+    match first.tag_name().as_str() {
+        "LABEL" => part(&first, "input"),
+        _ => first,
+    }
+}
+
+fn frame(node: &Element) -> Element {
+    let frame = document().create_element("div").unwrap();
+    frame.set_class_name("framed");
+    node.replace_with_with_node_1(&frame).unwrap();
+    frame.append_child(node).unwrap();
+    for name in [
+        "id",
+        "data-tap",
+        "tabindex",
+        "data-double",
+        "data-long",
+        "data-watched",
+        "data-testid",
+        "data-pinned",
+        "data-x",
+        "data-y",
+    ] {
+        put(&frame, name, node.get_attribute(name).as_deref());
+        node.remove_attribute(name).unwrap();
+    }
+    let css = node.get_attribute("style").unwrap_or_default();
+    let (around, inside) = style::split(&css);
+    set(&frame, "style", &around);
+    set(node, "style", &inside);
+    describe(&frame);
+    describe(node);
+    frame
+}
+
+fn moment_inputs(control: &Element) -> Vec<Element> {
+    match control.tag_name().as_str() {
+        "FIELDSET" => {
+            let inputs = control.children();
+            (0..inputs.length())
+                .filter_map(|index| inputs.item(index))
+                .collect()
+        }
+        _ => vec![control.clone()],
+    }
+}
+
+fn moment(control: &Element) -> String {
+    let inputs = moment_inputs(control);
+    let values: Vec<String> = inputs
+        .iter()
+        .filter(|input| !input.matches(":out-of-range").unwrap())
+        .filter_map(|input| read(input, "value").as_string())
+        .filter(|value| !value.is_empty())
+        .collect();
+    match values.len() == inputs.len() && values.is_sorted() {
+        true => values.join("/"),
+        false => String::new(),
+    }
+}
+
+fn write_moment(control: &Element, value: &str) {
+    let mut values = value.split('/');
+    for input in moment_inputs(control) {
+        fill(&input, values.next().unwrap_or_default().into());
+    }
+}
+
+fn set_moment(node: &Element, moment: Moment) {
+    let kind = match moment.kind {
+        MomentKind::Time => "time",
+        MomentKind::DateTime => "datetime-local",
+        MomentKind::Date | MomentKind::DateRange => "date",
+    };
+    let mut control = control(node);
+    let mut is_new = control.get_attribute("type").is_some_and(|old| old != kind);
+    if moment.kind == MomentKind::DateRange && control.tag_name() == "INPUT" {
+        let notes = control.get_attribute("aria-describedby");
+        control = replace(&control, "fieldset");
+        control.set_class_name("range");
+        is_new = true;
+        put(&control, "aria-describedby", notes.as_deref());
+        control.set_inner_html("<input aria-label=Start><input aria-label=End>");
+    }
+    for input in moment_inputs(&control) {
+        set(&input, "type", kind);
+        put(&input, "min", moment.min.as_deref());
+        put(&input, "max", moment.max.as_deref());
+    }
+    if is_new {
+        write_moment(
+            &control,
+            &node.get_attribute("data-value").unwrap_or_default(),
+        );
+    }
+}
+
+fn menu(button: &Element, items: &[MenuItem]) -> Element {
+    let menu = document().create_element("div").unwrap();
+    menu.set_class_name("menu");
+    set(&menu, "role", "menu");
+    set(&menu, "data-owner", &button.id());
+    add_items(&menu, items);
+    menu
+}
+
+fn add_items(menu: &Element, items: &[MenuItem]) {
+    for item in items {
+        let button = append(menu, "button");
+        button.set_inner_html("<i></i><span></span><i></i>");
+        part(&button, "span").set_text_content(Some(&item.title));
+        if let Some(icon) = item.icon {
+            part(&button, "i").set_inner_html(&icons::svg(icon));
+        }
+        set(&button, "data-index", &item.index.to_string());
+        mark(&button, "data-danger", item.danger);
+        write(&button, "disabled", !item.enabled);
+        let end = part(&button, "i:last-child");
+        if item.items.is_empty() {
+            set(
+                &button,
+                "role",
+                if item.checked {
+                    "menuitemcheckbox"
+                } else {
+                    "menuitem"
+                },
+            );
+            if item.checked {
+                set(&button, "aria-checked", "true");
+                end.set_inner_html(&icons::svg(Icon::Check));
+            }
+        } else {
+            set(&button, "role", "menuitem");
+            set(&button, "aria-expanded", "false");
+            end.set_inner_html(&icons::svg(Icon::Down));
+            let group = append(menu, "div");
+            set(&group, "role", "group");
+            set(&group, "aria-label", &item.title);
+            mark(&group, "hidden", true);
+            add_items(&group, &item.items);
+        }
+    }
+}
+
+fn explain(node: &Element) {
+    let texts = ["data-badge", "data-hint"].map(|name| node.get_attribute(name));
+    let texts: Vec<_> = texts.into_iter().flatten().collect();
+    let text = texts.join(", ");
+    put(
+        node,
+        "aria-description",
+        Some(text.as_str()).filter(|text| !text.is_empty()),
+    );
 }
 
 fn write_description(node: &Element, control: &Element, description: Description) {
@@ -635,7 +902,8 @@ fn write_description(node: &Element, control: &Element, description: Description
     let more = more.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let more = Some(more.as_str()).filter(|more| !more.is_empty());
     if node == control {
-        put(control, "aria-description", more);
+        put(node, "data-hint", more);
+        explain(node);
     } else {
         part(node, ".hint").set_text_content(more);
     }
@@ -643,7 +911,7 @@ fn write_description(node: &Element, control: &Element, description: Description
 
 fn describe(node: &Element) {
     let default = match node.tag_name().as_str() {
-        "INPUT" if node.matches("[type=checkbox]").unwrap() => Some("switch"),
+        "INPUT" if node.matches("[role=switch]").unwrap() => Some("switch"),
         "I" if node.has_attribute("aria-label") => Some("img"),
         "BUTTON" => None,
         _ if node.class_name() == "spinner" => Some("status"),
@@ -743,16 +1011,22 @@ fn replace(node: &Element, tag: &str) -> Element {
 }
 
 fn insert(parent: &Element, child: &Element, index: usize) {
-    let actions = parent.query_selector(":scope > header > .actions").unwrap();
-    let (parent, index) = match actions {
-        Some(actions) if child.class_name() == "action" => (actions, index),
-        Some(actions) => (
-            part(parent, "main"),
-            index - actions.child_element_count() as usize,
-        ),
-        None => (parent.clone(), index),
+    let Some(header) = parent.query_selector(":scope > header").unwrap() else {
+        return place(parent, child, index);
     };
-    place(&parent, child, index);
+    let [starts, title, actions] =
+        [".starts", ".title", ".actions"].map(|name| part(&header, name));
+    let holder = match child.class_name().as_str() {
+        "action" if child.has_attribute("data-start") => &starts,
+        "action" => &actions,
+        "title-view" => &title,
+        _ => {
+            let above = [&starts, &title, &actions].map(|part| part.child_element_count());
+            let above = above.iter().sum::<u32>() as usize;
+            return place(&part(parent, "main"), child, index - above);
+        }
+    };
+    holder.append_child(child).unwrap();
 }
 
 fn place(parent: &Element, child: &Element, index: usize) {
@@ -852,9 +1126,35 @@ fn returned() {
     if let Some(replace) = LEAVING.take() {
         record(replace);
     } else if let Some(panel) = panel() {
-        panel.close();
+        if panel.has_attribute("data-locked") || guarded().is_some() {
+            record(false);
+            leave_panel();
+        } else {
+            panel.close();
+        }
+    } else if guarded().is_some() {
+        record(false);
+        natif_core::leaving();
     } else {
         open(&address());
+    }
+}
+
+fn guarded() -> Option<Element> {
+    let page = panel().map_or_else(|| query(".active > :last-child"), Element::from);
+    let screen = page.closest("section").unwrap();
+    screen
+        .or_else(|| page.query_selector("section").unwrap())
+        .filter(|screen| screen.has_attribute("data-guarded"))
+}
+
+fn leave_panel() {
+    let Some(panel) = panel().filter(|panel| !panel.has_attribute("data-locked")) else {
+        return;
+    };
+    match guarded() {
+        Some(_) => natif_core::leaving(),
+        None => panel.close(),
     }
 }
 
@@ -880,7 +1180,11 @@ fn focus_wanted() {
     let wanted = WANTED.get().map(|id| id.to_string());
     if let Some(field) = wanted.and_then(|id| document().get_element_by_id(&id)) {
         WANTED.set(None);
-        let control: HtmlElement = control(&field).unchecked_into();
+        let control = match control(&field) {
+            group if group.tag_name() == "FIELDSET" => part(&group, "input"),
+            control => control,
+        };
+        let control: HtmlElement = control.unchecked_into();
         control.focus().unwrap();
     }
 }
@@ -975,9 +1279,25 @@ fn click(event: MouseEvent) {
         natif_core::selected(tab);
     } else if target.closest(".back").unwrap().is_some() {
         match panel() {
-            Some(panel) => panel.close(),
+            Some(_) => leave_panel(),
+            None if guarded().is_some() => natif_core::leaving(),
             None => natif_core::popped(),
         }
+    } else if let Some(item) = target.closest(".menu button").unwrap() {
+        if item.has_attribute("aria-expanded") {
+            let group = item.next_element_sibling().unwrap();
+            let opens = group.has_attribute("hidden");
+            mark(&group, "hidden", !opens);
+            set(&item, "aria-expanded", &opens.to_string());
+        } else {
+            let menu = item.closest(".menu").unwrap().unwrap();
+            let number = |node: &Element, name| node.get_attribute(name).unwrap().parse().unwrap();
+            let (owner, index) = (number(&menu, "data-owner"), number(&item, "data-index"));
+            close_menu();
+            natif_core::chosen(owner, index);
+        }
+    } else if let Some(button) = target.closest("[data-menu]").unwrap() {
+        toggle_menu(&button);
     } else if let Some(node) = target.closest("button[id], [data-tap]").unwrap() {
         match node.get_attribute("data-span") {
             Some(index) => {
@@ -1008,7 +1328,13 @@ fn input(event: Event) {
     };
     let node = target.closest("[id]").unwrap().unwrap();
     let id = id(&node);
-    if target.matches("[role=switch]").unwrap() {
+    if target.matches("[type=radio]").unwrap() {
+        let label = target.parent_element().unwrap();
+        let labels = Array::from(&label.parent_element().unwrap().children());
+        natif_core::chosen(id, labels.index_of(&label, 0) as usize);
+    } else if node.has_attribute("data-moment") {
+        natif_core::input(id, moment(&control(&node)));
+    } else if target.matches("[type=checkbox]").unwrap() {
         natif_core::toggled(id, read(&target, "checked").is_truthy());
     } else if target.matches("[type=range]").unwrap() {
         natif_core::slid(id, read(&target, "valueAsNumber").as_f64().unwrap());
@@ -1040,17 +1366,19 @@ fn dialog(class: &str, label: &str) -> HtmlDialogElement {
     dialog.unchecked_into()
 }
 
-fn show_panel(screen: &Element) {
+fn show_panel(screen: &Element) -> Element {
     let dialog = dialog(PANEL, &part(screen, "h1").text_content().unwrap());
     let close = part(screen, ".back");
     set(&close, "aria-label", "Close");
     part(&close, "i").set_inner_html(&icons::svg(Icon::Close));
     dialog.append_child(screen).unwrap();
+    set(&dialog, "closedby", "none");
     dialog.show_modal().unwrap();
+    dialog.into()
 }
 
-fn show(alert: Alert) {
-    let dialog = dialog("alert", &alert.title);
+fn show(alert: Alert, class: &str) {
+    let dialog = dialog(class, &alert.title);
     dialog.set_id(&alert.id.to_string());
     dialog.set_inner_html("<h2></h2><p></p><form method=dialog></form>");
     part(&dialog, "h2").set_text_content(Some(&alert.title));
@@ -1071,10 +1399,11 @@ fn closed(event: Event) {
     let dialog: HtmlDialogElement = target(&event).unchecked_into();
     dialog.remove();
     if dialog.class_name() == PANEL {
-        if dialog.first_element_child().is_some() {
+        if dialog.query_selector("section").unwrap().is_some() {
             natif_core::panel_closed();
             record(false);
         }
+        place_toast();
         return;
     }
     let choice = dialog.return_value().parse().ok();

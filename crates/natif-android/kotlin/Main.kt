@@ -33,10 +33,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,8 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsCompat
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import kotlin.math.max
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
@@ -156,7 +155,8 @@ fun App() {
     MaterialTheme(colors(), typography = typography()) {
         Sections()
         Panel()
-        Natif.alerts.firstOrNull()?.let { Popup(it) }
+        ToastTime()
+        Natif.alerts.firstOrNull()?.let { if (it.has("isSheet")) ActionSheet(it) else Popup(it) }
     }
 }
 
@@ -180,10 +180,16 @@ private fun colors(): ColorScheme {
     val background = get("background")
     val foreground = get("foreground")
     val border = get("border")
+    val inverse = Rgb(Natif.theme.getJSONObject("accent")).run { if (isDark()) light else dark }
+    val tint = accent.copy(alpha = 0.16f).compositeOver(surface)
     return (if (isDark()) darkColorScheme() else lightColorScheme()).copy(
         primary = accent,
         onPrimary = get("on_accent"),
-        secondaryContainer = accent.copy(alpha = 0.16f).compositeOver(surface),
+        primaryContainer = tint,
+        onPrimaryContainer = foreground,
+        tertiaryContainer = tint,
+        onTertiaryContainer = foreground,
+        secondaryContainer = tint,
         onSecondaryContainer = foreground,
         secondary = foreground,
         background = background,
@@ -198,6 +204,9 @@ private fun colors(): ColorScheme {
         outline = border,
         outlineVariant = border,
         error = get("danger"),
+        inverseSurface = foreground,
+        inverseOnSurface = background,
+        inversePrimary = inverse,
     )
 }
 
@@ -205,7 +214,7 @@ private fun colors(): ColorScheme {
 @Composable
 private fun Sections() {
     val adaptive = NavigationSuiteScaffoldDefaults.navigationSuiteType(currentWindowAdaptiveInfo())
-    val hidden = Natif.tabs.size == 1 || WindowInsets.isImeVisible
+    val hidden = Natif.tabs.size == 1 || WindowInsets.isImeVisible || Natif.tabs[Natif.tab].stack.any { it.full }
     BackHandler(Natif.tab != 0 && Natif.tabs[Natif.tab].stack.size == 1) { Natif.select(0) }
     NavigationSuiteScaffold(
         navigationItems = {
@@ -215,12 +224,16 @@ private fun Sections() {
                     onClick = { Natif.select(index) },
                     icon = { Icon(icon(tab.icon), null) },
                     label = { Text(tab.title, maxLines = 1) },
+                    badge = tab.badge?.let { { CountBadge(it) } },
                 )
             }
         },
         navigationSuiteType = if (hidden) NavigationSuiteType.None else adaptive,
     ) {
-        Crossfade(Natif.tab) { Stack(Natif.tabs[it].stack) }
+        Box {
+            Crossfade(Natif.tab) { Stack(Natif.tabs[it].stack) }
+            if (Natif.panel == null) Toast(Modifier.align(Alignment.BottomCenter))
+        }
     }
 }
 
@@ -239,38 +252,8 @@ private fun Stack(stack: SnapshotStateList<Page>) {
         NavEntry(page, page.node.id) {
             PageView(page.node, WindowInsets.systemBars.union(WindowInsets.displayCutout)) {
                 val first = remember { page === stack.first() }
+                BackHandler(page.node.guarded && !first, Natif::leave)
                 if (!first) IconButton(Natif::back) { Icon(icon("Back"), "Back") }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun Panel() {
-    val sheet = rememberModalBottomSheetState()
-    val scope = rememberCoroutineScope()
-    var shown by remember { mutableStateOf(Natif.panel) }
-    LaunchedEffect(Natif.panel) {
-        if (Natif.panel == null) sheet.hide()
-        shown = Natif.panel
-    }
-    val panel = shown ?: return
-    val half = LocalWindowInfo.current.containerSize.height / 2
-    val covered = { runCatching { sheet.requireOffset().roundToInt() }.getOrDefault(half).coerceIn(0, half) }
-    ModalBottomSheet(
-        { Natif.closePanel(panel) },
-        sheetState = sheet,
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = { WindowInsets(0) },
-    ) {
-        key(panel.id) {
-            val typing = WindowInsets.isImeVisible
-            LaunchedEffect(typing) { if (typing) sheet.expand() }
-            PageView(panel, WindowInsets.navigationBars.only(WindowInsetsSides.Bottom), covered) {
-                IconButton({ scope.launch { sheet.hide() }.invokeOnCompletion { Natif.closePanel(panel) } }) {
-                    Icon(icon("Close"), "Close")
-                }
             }
         }
     }
@@ -278,22 +261,38 @@ private fun Panel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageView(page: Node, bars: WindowInsets, covered: () -> Int = { 0 }, navigation: @Composable () -> Unit) {
-    val (actions, views) = page.children.partition { it.kind == "Action" }
+internal fun PageView(page: Node, bars: WindowInsets, fit: ((Int) -> Unit)? = null, navigation: @Composable () -> Unit) {
+    val (parts, views) = page.children.partition { it.kind in setOf("Action", "Title") }
+    val (starts, ends) = parts.filter { it.kind == "Action" }.partition { it.props["AtStart"] == true }
+    val titleView = parts.find { it.kind == "Title" }
     val (pinned, content) = views.partition { it.style?.pinned == true }
+    val header = page.props["Header"] as JSONObject?
+    val isLarge = header?.getBoolean("large") == true
+    val isHidden = header?.getBoolean("hidden") == true
+    val shrinking = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        Modifier
+            .then(if (isLarge && !isHidden) Modifier.nestedScroll(shrinking.nestedScrollConnection) else Modifier)
+            .then(if (isHidden || titleView != null) Modifier.semantics { paneTitle = page.text } else Modifier),
         topBar = {
             Column(Modifier.windowInsetsPadding(bars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
-                TopAppBar(
-                    title = { Text(page.text, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    navigationIcon = navigation,
-                    actions = {
-                        actions.forEach {
-                            IconButton({ Natif.tap(it.id) }, enabled = it.enabled) { Icon(icon(it.icon!!), it.label) }
-                        }
-                    },
-                    windowInsets = WindowInsets(0),
-                )
+                val title = @Composable {
+                    if (titleView != null) NodeView(titleView, Modifier)
+                    else Text(page.text, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val start = @Composable {
+                    Row {
+                        navigation()
+                        starts.forEach { key(it.id) { ActionView(it) } }
+                    }
+                }
+                val end: @Composable RowScope.() -> Unit = { ends.forEach { key(it.id) { ActionView(it) } } }
+                val none = WindowInsets(0)
+                when {
+                    isHidden -> Unit
+                    isLarge -> LargeTopAppBar(title, navigationIcon = start, actions = end, windowInsets = none, scrollBehavior = shrinking)
+                    else -> TopAppBar(title, navigationIcon = start, actions = end, windowInsets = none)
+                }
                 (page.props["Search"] as String?)?.let { SearchField(page, it) }
             }
         },
@@ -305,6 +304,7 @@ private fun PageView(page: Node, bars: WindowInsets, covered: () -> Int = { 0 },
         val gutter = Modifier.padding(padding.calculateStartPadding(side), 0.dp, padding.calculateEndPadding(side), 0.dp)
         val frame = Modifier.fillMaxSize()
             .then(if (page.props["Scrolls"] == false) Modifier else Modifier.verticalScroll(page.scroll))
+            .then(if (fit == null) Modifier else Modifier.measured(page, insets, fit))
             .onPlaced { page.content = it }
             .padding(
                 top = if (content.firstOrNull()?.fills == true) 0.dp else padding.calculateTopPadding(),
@@ -318,15 +318,17 @@ private fun PageView(page: Node, bars: WindowInsets, covered: () -> Int = { 0 },
                 .pullToRefresh(refreshing, pull, refreshes) { Natif.pull(page) },
         ) {
             ColView(content, style, frame, gutter)
-            val visible = Modifier.matchParentSize().layout { view, limits ->
-                val height = (limits.maxHeight - covered()).coerceAtLeast(0)
-                val placed = view.measure(limits.copy(minHeight = height, maxHeight = height))
-                layout(limits.maxWidth, limits.maxHeight) { placed.place(0, 0) }
-            }
-            Box(visible) { pinned.forEach { key(it.id) { FreeView(it, fills = false) } } }
+            pinned.forEach { key(it.id) { FreeView(it, fills = false) } }
             if (refreshes) PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter))
         }
     }
+}
+
+private fun Modifier.measured(page: Node, insets: PaddingValues, tell: (Int) -> Unit) = layout { view, limits ->
+    val placed = view.measure(limits.copy(minHeight = 0))
+    val around = insets.calculateTopPadding() + insets.calculateBottomPadding()
+    tell(if (page.flows) placed.height + around.roundToPx() else Int.MAX_VALUE / 2)
+    layout(placed.width, max(placed.height, limits.minHeight)) { placed.place(0, 0) }
 }
 
 @Composable

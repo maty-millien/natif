@@ -15,10 +15,11 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::*;
 
-use natif_core::{Device, Host, Id, Mode, Op, Store, Tab, Theme, Weight, Window};
+use natif_core::{Device, Host, Id, Mode, Op, PanelShape, Store, Tab, Theme, Weight, Window};
 
 use crate::events::Events;
 use crate::node::Node;
+use crate::toast::Shown;
 use crate::{device, disk, native, net, screen, share, storage, style};
 
 pub struct App {
@@ -35,9 +36,15 @@ pub struct App {
     pub photo: Cell<Option<Id>>,
     pub locators: RefCell<HashMap<Id, Retained<NSObject>>>,
     pub dated: Cell<Id>,
+    pub picker: RefCell<Option<Retained<UIDatePicker>>>,
+    pub range: RefCell<(String, String)>,
+    pub toast: RefCell<Option<Shown>>,
+    pub keyboard: Cell<f64>,
+    pub locked: Cell<bool>,
+    pub fits: Cell<Option<(Id, f64)>>,
     focus: Cell<Option<Id>>,
     selected: Cell<usize>,
-    stacks: RefCell<Vec<Stack>>,
+    pub stacks: RefCell<Vec<Stack>>,
     nodes: RefCell<HashMap<Id, Rc<Node>>>,
     theme: Cell<Option<Theme>>,
     pub mode: Cell<Mode>,
@@ -196,6 +203,12 @@ impl App {
             photo: Cell::default(),
             locators: RefCell::default(),
             dated: Cell::default(),
+            picker: RefCell::default(),
+            range: RefCell::default(),
+            toast: RefCell::default(),
+            keyboard: Cell::default(),
+            locked: Cell::default(),
+            fits: Cell::default(),
             focus: Cell::default(),
             selected: Cell::default(),
             stacks: RefCell::default(),
@@ -243,23 +256,39 @@ impl App {
                 self.selected.set(tab);
                 later(|| self.show_pages());
             }
-            Op::Push { screen, .. } => {
+            Op::Badge(tab, text) => {
+                if let Some(stack) = self.stacks.borrow().get(tab)
+                    && let Some(item) = stack.navigation.tabBarItem()
+                {
+                    item.setBadgeValue(text.as_deref().map(NSString::from_str).as_deref());
+                }
+            }
+            Op::Push { screen, full, .. } => {
+                with_node(screen, |node| node.full.set(full));
                 let screen = controller(screen);
                 self.change_pages(|pages| pages.extend(screen));
             }
             Op::Replace { screen, .. } => {
                 let screen = controller(screen);
                 self.change_pages(|pages| {
-                    pages.pop();
+                    let old = pages.pop().and_then(|old| node(old.view()?.tag() as Id));
+                    let new = screen
+                        .as_ref()
+                        .and_then(|new| node(new.view()?.tag() as Id));
+                    if let (Some(old), Some(new)) = (old, new) {
+                        new.full.set(old.full.get());
+                    }
                     pages.extend(screen);
                 });
             }
             Op::Pop => self.change_pages(|pages| {
                 pages.pop();
             }),
-            Op::Panel(id) => self.set_panel(controller(id)),
-            Op::ClosePanel => self.set_panel(None),
-            Op::Alert(alert) => self.alert(alert),
+            Op::Panel(id, shape) => self.set_panel(Some(id), &shape),
+            Op::ClosePanel => self.set_panel(None, &PanelShape::default()),
+            Op::Alert(alert) => self.alert(alert, UIAlertControllerStyle::Alert),
+            Op::Sheet(sheet) => self.alert(sheet, UIAlertControllerStyle::ActionSheet),
+            Op::Toast(toast) => self.show_toast(toast),
             Op::Fetch(id, request) => net::fetch(id, request),
             Op::Abort(id) => net::abort(id),
             Op::Ask(id, permission) => device::ask(id, permission),
@@ -346,12 +375,9 @@ impl App {
     }
 
     fn show_pages(&self) {
+        self.refresh_bars();
         let stacks = self.stacks.borrow().clone();
         for Stack { navigation, pages } in stacks {
-            for page in pages.iter().skip(1) {
-                let item = page.navigationItem();
-                item.setLargeTitleDisplayMode(UINavigationItemLargeTitleDisplayMode::Never);
-            }
             let pages = NSArray::from_retained_slice(&pages);
             if navigation.viewControllers() != pages {
                 let window = navigation.viewIfLoaded().and_then(|view| view.window());
@@ -379,10 +405,22 @@ impl App {
         for _ in 0..popped {
             natif_core::popped();
         }
-        later(|| app().focus_waiting());
+        if let Some(page) = navigation.topViewController() {
+            self.dress(navigation, &page, false);
+        }
+        later(|| {
+            app().focus_waiting();
+            app().place_toast();
+        });
     }
 
     pub fn avoid_keyboard(&self, keyboard: CGRect) {
+        let height = self.window().map_or(0.0, |window| {
+            let keyboard = window.convertRect_fromWindow(keyboard, None);
+            UIView::bounds(&window).size.height - keyboard.origin.y
+        });
+        self.keyboard.set(height.max(0.0));
+        self.place_toast();
         for stack in self.stacks.borrow().iter().chain(&*self.panel.borrow()) {
             let Some(view) = stack.navigation.viewIfLoaded() else {
                 continue;
@@ -473,7 +511,7 @@ impl App {
         self.stacks.borrow().clone()
     }
 
-    fn page(&self) -> Option<Retained<UIViewController>> {
+    pub fn page(&self) -> Option<Retained<UIViewController>> {
         let (stacks, panel) = (self.stacks.borrow(), self.panel.borrow());
         let stack = panel.as_ref().or(stacks.get(self.selected.get()))?;
         stack.pages.last().cloned()

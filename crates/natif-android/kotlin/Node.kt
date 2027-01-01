@@ -219,6 +219,7 @@ class Node(val id: Int, val kind: String) {
     val label get() = props["Label"] as String?
     val enabled get() = props["Enabled"] != false
     val error get() = props["Error"] as? String
+    val guarded get() = props["Guarded"] == true
     val tappable get() = props["Tappable"] == true
     val doubleTappable get() = props["DoubleTappable"] == true
     val longPressable get() = props["LongPressable"] == true
@@ -270,8 +271,14 @@ class Node(val id: Int, val kind: String) {
     }
 }
 
-class Page(val node: Node, val path: String)
+class Page(val node: Node, val path: String, val full: Boolean)
+
+class Sheet(val node: Node, shape: JSONObject) {
+    val sizes = shape.getJSONArray("sizes").items<Any>().ifEmpty { listOf(JSONObject("""{"Share":0.5}"""), "Full") }
+    val locked = shape.getBoolean("locked")
+}
 
 class Tab(val title: String, val icon: Any, root: Page) {
+    var badge by mutableStateOf<String?>(null)
     val stack = mutableStateListOf(root)
 }

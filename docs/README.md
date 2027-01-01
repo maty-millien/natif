@@ -126,9 +126,14 @@ A screen function runs once. After that, only what reads a changed value is upda
 | `rich_text(vec![...])` | Several styles in one paragraph, see below |
 | `field(state)` | `.kind(Input::Password)`, `.placeholder`, `.on_submit`. The others are in "Fields and forms" |
 | `toggle(state)` | |
+| `checkbox("I agree", state)` | |
 | `select(state, [(value, "Label"), ...])` | `.placeholder` |
+| `radio(state, [(value, "Label"), ...])`, `segmented(...)` | The same choices, all visible. `segmented` puts them side by side |
+| `menu("Options", items)` | A button that opens a list of actions, see below |
+| `progress(value)` | A bar, from `0.0` to `1.0` |
 | `slider(state, 0.0..=10.0)` | `.step(0.5)`. The state is a number (`f64`) |
-| `date(state)` | `.placeholder`. The text is `YYYY-MM-DD`, or empty for no date |
+| `date(state)` | `.placeholder`. The text is `YYYY-MM-DD`, or empty for no date. `.min("2027-01-01")` and `.max(...)` limit the choice |
+| `time(state)`, `date_time(state)`, `date_range(start, end)` | Like `date`, with `HH:MM`, with `YYYY-MM-DDTHH:MM`, or with two dates |
 | `grid(columns, views)` | Equal columns. `.gap`, and `.md(style().columns(4))` for wide windows |
 | `row(views)`, `col(views)` | `.gap`, `.align`, `.justify`. A row can scroll sideways with `.scrolls()`, or continue on the next line with `.wrap()` |
 | `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)`, or a distance from an edge such as `.top(8.0)` |
@@ -136,7 +141,7 @@ A screen function runs once. After that, only what reads a changed value is upda
 
 - An image fills its space and is cropped. `Fit::Inside` shows all of it, and `Fit::Natural` keeps its own size.
 - A page with one list keeps the rest of its content in place, and the list scrolls. With several lists, even empty ones, or with a list in a `grid`, the whole page scrolls. Only the rows near the screen are created. In a `row`, a list takes the free width. A list cannot be inside a row of another list.
-- `.enabled(...)` works on `button`, `toggle`, `field`, `select`, `slider` and `date`.
+- `.enabled(...)` works on buttons, menus, fields and every view that changes a value.
 - For `select` options that change, put the `select` inside `move ||`.
 - To keep a layer away from the edge, wrap it in a `row` with `.p(...)`, and put `.place` on that row.
 - Every view accepts `.label` for screen readers, `.on_tap` and `.opens(page)`.
@@ -145,6 +150,10 @@ A screen function runs once. After that, only what reads a changed value is upda
 - `.selectable()` lets the user select and copy a `text` or a `rich_text`.
 - Content can be a view, a tuple of up to 24 views, a `Vec`, an `Option`, or a `move ||` that returns one of them. For more views, put tuples inside the tuple. If the branches return different views, end each one with `.any()`.
 - `alert(title, message)` and `confirm(title, message, button, Role::Danger, action)` show a message.
+- `toast("Saved")` shows a message that goes away alone. `toast_action("Deleted", "Undo", action)` adds a button.
+- `action_sheet(title, message, [choice("Delete", Role::Danger, action)])` shows a list of choices. Cancel is added for you.
+- `.badge(state)` puts a small number on any view, a section, or the header button written just before. It takes an `Option<String>`, and an empty text shows a dot. `count_badge("3")` is the same pill alone, to put in a `row`.
+- A `screen` also accepts `.large_title()`, `.no_header()`, `.title_view(view)`, `.start_action(icon, label, action)` for a button on the other side, and `.menu(icon, label, items)`.
 - `on_end` runs when one of the last 5 rows is created, then only after the rows have changed.
 
 ```rust
@@ -156,6 +165,16 @@ rich_text(vec![
 ```
 
 A part (`span`) accepts `color`, the text settings, `style`, `on_tap` and `opens`. One that can be tapped has the main color, unless you give another. Use `move ||` in front of the `vec!` if it follows a value.
+
+```rust
+menu("Options", [
+    item("Edit", edit).icon(Icon::Edit),
+    submenu("Move to", [item("Work", move_to_work).checked(true)]),
+    item("Delete", remove).danger().enabled(false),
+])
+```
+
+The items can also be a `move ||` that returns a `vec!`.
 
 </details>
 
@@ -189,10 +208,10 @@ screen("Sign up").content((
 | Change the keyboard | `.capitals(Capitals::Words)`, `.correction(false)`, `.return_key(ReturnKey::Next)` |
 | Limit and count the characters | `.max_length(80)`, `.counter()` |
 | Fill the field from the device | `.autofill(Autofill::NewPassword)`, or `Username`, `Password`, `Name`, `FirstName`, `LastName`, `Email`, `Phone`, `Street`, `City`, `PostalCode`, `Country`, `Code` |
-| Show a text under the field | `.help(text)`, or `.error(state)` with an `Option<String>`. Also for `select` and `date` |
+| Show a text under the field | `.help(text)`, or `.error(state)` with an `Option<String>`. Also for `select`, `radio`, `checkbox` and the dates |
 | Open and close the keyboard | `next.open()`, `close_keyboard()` |
 | Know when a field is in use | `.on_focus(action)`, `.on_blur(action)` |
-| Check what is typed | `.rules(form, [...])` on a `field` or a `date`, with `required`, `is_email`, `min_length(8, message)` or `rule(\|text\| ..., message)` |
+| Check what is typed | `.rules(form, [...])` on a `field` or the dates, with `required`, `is_email`, `min_length(8, message)` or `rule(\|text\| ..., message)` |
 | Wait for a pause in typing | `debounced(search, 300)` gives a state that changes 300 milliseconds after the last change |
 
 - `form.submit(action)` runs the action if everything is valid. Otherwise, it shows the messages and moves to the first wrong field.
@@ -329,6 +348,9 @@ fn app() -> impl View {
 - `.opens(detail(3))` opens a page on tap. `go(detail(3))`, `back()` and `open("/recipes/3")` do it from code.
 - `replace(detail(3))` opens a page in place of the current one, with no way back to it. `back_to_start()` closes all pages above the first one of the section.
 - `panel(|| screen("Filters").content(...))` opens a panel above the page, and `close_panel()` closes it. Create the values to keep in the page, because those created in the panel are lost when it closes.
+- `panel_sized(PanelShape::new().sizes([PanelSize::Share(0.5), PanelSize::Full]), view)` opens a panel at half height that can grow. `PanelSize::Fit` follows the content. With `.locked()`, only `close_panel()` closes it.
+- `go_full(detail(3))` opens a page above the tabs.
+- `confirm_leave(is_changed, title, message, button)`, written inside a page or a panel, asks the user before leaving while `is_changed` is true. `back()` and `close_panel()` in code never ask.
 
 ```rust
 #[page("/search?q={text}&page={number}")]
@@ -706,7 +728,7 @@ location = "Show the shops near you"
 <details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. Files are kept in memory. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select` or a `menu`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. `badge` gives the badge of a section or a view. Files are kept in memory. See `examples/recipes/src/tests.rs`.
 
 </details>
 

@@ -8,12 +8,13 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::data::{Query, States, set_states};
 use crate::device::Photo;
 use crate::files::File;
+use crate::menu::{Item, show_items};
 use crate::native::{decode, encode};
 use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
 use crate::protocol::{
-    Autofill, Capitals, Description, Icon, Id, Input, Kind, Mode, Op, Part, Prop, ReturnKey,
-    SHIPPED, Theme,
+    Align, Autofill, Capitals, Description, Header, Icon, Id, Input, Kind, Mode, Moment,
+    MomentKind, Op, Part, Prop, ReturnKey, SHIPPED, Theme,
 };
 use crate::runtime::{State, current_scope, effect, in_scope, on_close, send, spawn, within};
 use crate::style::colors::{Accent, Danger};
@@ -144,8 +145,14 @@ macro_rules! fixed_values {
 }
 fixed_values!(
     &'static str => String, String => String, bool => bool, Icon => Icon, Photo => String,
-    File => String, Mode => Mode, Part => Part
+    File => String, f64 => f64, Option<String> => Option<String>, Mode => Mode, Part => Part
 );
+
+impl<T: Clone + 'static, const N: usize> Value<Vec<T>> for [T; N] {
+    fn read(&self) -> Vec<T> {
+        self.to_vec()
+    }
+}
 
 impl<T: Clone + 'static> Value<Vec<T>> for Vec<T> {
     fn read(&self) -> Vec<T> {
@@ -153,14 +160,15 @@ impl<T: Clone + 'static> Value<Vec<T>> for Vec<T> {
     }
 }
 
-type Describe = Box<dyn Fn(&mut Description)>;
+type Change<T> = Box<dyn Fn(&mut T)>;
 
 pub struct Element<K> {
     kind: Kind,
     setup: Vec<Box<dyn FnOnce(Id)>>,
     pub(crate) layers: Vec<(Condition, Style)>,
     pub(crate) errors: Vec<Rc<dyn Fn(Id) -> Option<String>>>,
-    descriptions: Vec<Describe>,
+    descriptions: Vec<Change<Description>>,
+    limits: Vec<Change<Moment>>,
     marker: PhantomData<K>,
 }
 
@@ -176,6 +184,9 @@ pub struct Toggle;
 pub struct Field;
 pub struct Picker;
 pub struct Date;
+pub struct Checkbox;
+pub struct Radio;
+pub struct Segments;
 pub struct Native;
 
 pub trait Spaced: 'static {}
@@ -194,8 +205,18 @@ impl Control for Field {}
 impl Control for Picker {}
 impl Control for Date {}
 impl Control for Slider {}
+impl Control for Checkbox {}
+impl Control for Radio {}
+impl Control for Segments {}
 
-pub trait Entry: Control {}
+pub trait Helped: Control {}
+impl Helped for Field {}
+impl Helped for Picker {}
+impl Helped for Date {}
+impl Helped for Checkbox {}
+impl Helped for Radio {}
+
+pub trait Entry: Helped {}
 impl Entry for Field {}
 impl Entry for Picker {}
 impl Entry for Date {}
@@ -212,6 +233,7 @@ impl<K: 'static> Element<K> {
             layers: vec![],
             errors: vec![],
             descriptions: vec![],
+            limits: vec![],
             marker: PhantomData,
         }
     }
@@ -221,7 +243,7 @@ impl<K: 'static> Element<K> {
         self
     }
 
-    fn set<T: 'static>(self, value: impl Value<T>, prop: fn(T) -> Prop) -> Self {
+    pub(crate) fn set<T: 'static>(self, value: impl Value<T>, prop: fn(T) -> Prop) -> Self {
         self.with(move |id| bind(id, value, prop))
     }
 
@@ -288,6 +310,10 @@ impl<K: 'static> Element<K> {
         self.describes(move |description| description.expanded = Some(expanded.read()))
     }
 
+    pub fn badge(self, badge: impl Value<Option<String>>) -> Self {
+        self.set(badge, Prop::Badge)
+    }
+
     pub fn grouped(self) -> Self {
         self.sets(Prop::Grouped(true))
     }
@@ -313,15 +339,26 @@ impl<K: 'static> View for Element<K> {
             bind(id, error, Prop::Error);
         }
         if !self.descriptions.is_empty() {
-            let description = move || {
-                let mut description = Description::default();
-                let describe = self.descriptions.iter();
-                describe.for_each(|describe| describe(&mut description));
-                description
-            };
+            let description = all_of(Description::default(), self.descriptions);
             bind(id, description, Prop::Described);
         }
+        if !self.limits.is_empty() {
+            let moment = Moment {
+                kind: MomentKind::Date,
+                min: None,
+                max: None,
+            };
+            bind(id, all_of(moment, self.limits), Prop::Moment);
+        }
         attach(id);
+    }
+}
+
+fn all_of<T: Clone + 'static>(start: T, changes: Vec<Change<T>>) -> impl Fn() -> T {
+    move || {
+        let mut value = start.clone();
+        changes.iter().for_each(|change| change(&mut value));
+        value
     }
 }
 
@@ -381,8 +418,42 @@ pub fn spinner() -> Element<Plain> {
     Element::new(Kind::Spinner)
 }
 
+pub fn progress(value: impl Value<f64>) -> Element<Plain> {
+    let share = move || match value.read() {
+        share if share.is_nan() => 0.0,
+        share => share.clamp(0.0, 1.0),
+    };
+    Element::new(Kind::Progress).set(share, Prop::Number)
+}
+
+pub fn count_badge(content: impl Value<String>) -> Element<Text> {
+    const PILL: Style = style()
+        .px(2)
+        .min_width(20.0)
+        .text_align(Align::Center)
+        .rounded_full()
+        .bg(Danger)
+        .color(ON_DANGER)
+        .small()
+        .semibold();
+    const DOT: Style = style().px(0).min_width(8.0).width(8.0).height(8.0);
+    let content = Rc::new(move || content.read());
+    let shown = content.clone();
+    text(move || shown())
+        .style(PILL)
+        .when(move || content().is_empty(), DOT)
+}
+
 pub fn toggle(on: State<bool>) -> Element<Toggle> {
-    Element::new(Kind::Toggle)
+    switch(Kind::Toggle, on)
+}
+
+pub fn checkbox(label: impl Value<String>, on: State<bool>) -> Element<Checkbox> {
+    switch(Kind::Checkbox, on).set(label, Prop::Text)
+}
+
+fn switch<K: Control>(kind: Kind, on: State<bool>) -> Element<K> {
+    Element::new(kind)
         .with(move |id| {
             edit(id, |node| {
                 node.toggle = Some(Rc::new(move |value| on.set(value)))
@@ -410,7 +481,9 @@ impl<K: Entry> Element<K> {
     pub fn placeholder(self, placeholder: impl Value<String>) -> Self {
         self.set(placeholder, Prop::Placeholder)
     }
+}
 
+impl<K: Helped> Element<K> {
     pub fn help(self, help: impl Value<String>) -> Self {
         self.set(help, Prop::Help)
     }
@@ -420,6 +493,8 @@ impl<K: Entry> Element<K> {
         self
     }
 }
+
+const ON_DANGER: Color = Color::hex(0xFFFFFF).dark(0x000000);
 
 impl Element<Button> {
     pub fn icon(self, icon: impl Value<Icon>) -> Self {
@@ -431,15 +506,25 @@ impl Element<Button> {
     }
 
     pub fn danger(self) -> Self {
-        let text = Color::hex(0xFFFFFF).dark(0x000000);
-        self.style(style().bg(Danger).color(text))
+        self.style(style().bg(Danger).color(ON_DANGER))
     }
 }
 
 fn written<K: Written>(kind: Kind, value: State<String>) -> Element<K> {
+    receiving(kind, move || value.get(), move |text| value.set(text))
+}
+
+fn receiving<K: Written>(
+    kind: Kind,
+    value: impl Fn() -> String + 'static,
+    change: impl Fn(String) + 'static,
+) -> Element<K> {
+    let value: Rc<dyn Fn() -> String> = Rc::new(value);
+    let shown = value.clone();
+    let value = move || value();
     Element::new(kind)
-        .receives(move |text| value.set(text))
-        .with(move |id| edit(id, |node| node.value = Some(value)))
+        .receives(change)
+        .with(move |id| edit(id, |node| node.value = Some(shown)))
         .set(value, Prop::Value)
 }
 
@@ -514,10 +599,72 @@ pub fn date(value: State<String>) -> Element<Date> {
     written(Kind::Date, value)
 }
 
+pub fn time(value: State<String>) -> Element<Date> {
+    date(value).moment(MomentKind::Time)
+}
+
+pub fn date_time(value: State<String>) -> Element<Date> {
+    date(value).moment(MomentKind::DateTime)
+}
+
+pub fn date_range(start: State<String>, end: State<String>) -> Element<Date> {
+    let range = move || match (start.get(), end.get()) {
+        (start, end) if start.is_empty() || end.is_empty() => String::new(),
+        (start, end) => format!("{start}/{end}"),
+    };
+    let change = move |range: String| {
+        let (first, last) = range.split_once('/').unwrap_or_default();
+        start.set(first.into());
+        end.set(last.into());
+    };
+    receiving(Kind::Date, range, change).moment(MomentKind::DateRange)
+}
+
+impl Element<Date> {
+    fn limit(mut self, limit: impl Fn(&mut Moment) + 'static) -> Self {
+        self.limits.push(Box::new(limit));
+        self
+    }
+
+    fn moment(self, kind: MomentKind) -> Self {
+        self.limit(move |moment| moment.kind = kind)
+    }
+
+    pub fn min(self, min: impl Value<String>) -> Self {
+        self.limit(move |moment| moment.min = Some(min.read()).filter(|min| !min.is_empty()))
+    }
+
+    pub fn max(self, max: impl Value<String>) -> Self {
+        self.limit(move |moment| moment.max = Some(max.read()).filter(|max| !max.is_empty()))
+    }
+}
+
 pub fn select<T: Clone + PartialEq + 'static>(
     value: State<T>,
     options: impl IntoIterator<Item = (T, impl Into<String>)>,
 ) -> Element<Picker> {
+    choices(Kind::Select, value, options)
+}
+
+pub fn radio<T: Clone + PartialEq + 'static>(
+    value: State<T>,
+    options: impl IntoIterator<Item = (T, impl Into<String>)>,
+) -> Element<Radio> {
+    choices(Kind::Radio, value, options)
+}
+
+pub fn segmented<T: Clone + PartialEq + 'static>(
+    value: State<T>,
+    options: impl IntoIterator<Item = (T, impl Into<String>)>,
+) -> Element<Segments> {
+    choices(Kind::Segments, value, options)
+}
+
+fn choices<T: Clone + PartialEq + 'static, K: Control>(
+    kind: Kind,
+    value: State<T>,
+    options: impl IntoIterator<Item = (T, impl Into<String>)>,
+) -> Element<K> {
     let options = options
         .into_iter()
         .map(|(value, label)| (value, label.into()));
@@ -530,7 +677,7 @@ pub fn select<T: Clone + PartialEq + 'static>(
         }
     };
     let choice = move || values.iter().position(|choice| *choice == value.get());
-    Element::new(Kind::Select)
+    Element::new(kind)
         .with(|id| {
             edit(id, |node| node.choose = Some(Rc::new(choose)));
             send(Op::Set(id, Prop::Options(labels)));
@@ -570,6 +717,8 @@ pub struct Screen<C> {
     setup: Vec<Box<dyn FnOnce(Id)>>,
     actions: Vec<Element<Button>>,
     refreshes: Vec<Refresh>,
+    header: Header,
+    title: Option<Element<Plain>>,
     content: C,
 }
 
@@ -578,6 +727,8 @@ pub fn screen(title: impl Value<String>) -> Screen<()> {
         setup: vec![Box::new(|id| bind(id, title, Prop::Text))],
         actions: vec![],
         refreshes: vec![],
+        header: Header::default(),
+        title: None,
         content: (),
     }
 }
@@ -620,11 +771,51 @@ impl<C> Screen<C> {
         label: impl Value<String>,
         action: impl Fn() + 'static,
     ) -> Self {
-        let button = Element::new(Kind::Action)
-            .runs(action)
-            .icon(icon)
-            .label(label);
+        self.actions.push(header_button(icon, label).runs(action));
+        self
+    }
+
+    pub fn start_action(
+        mut self,
+        icon: impl Value<Icon>,
+        label: impl Value<String>,
+        action: impl Fn() + 'static,
+    ) -> Self {
+        let button = header_button(icon, label).runs(action);
+        self.actions.push(button.sets(Prop::AtStart(true)));
+        self
+    }
+
+    pub fn menu(
+        mut self,
+        icon: impl Value<Icon>,
+        label: impl Value<String>,
+        items: impl Value<Vec<Item>>,
+    ) -> Self {
+        let button = header_button(icon, label).with(|id| show_items(id, items));
         self.actions.push(button);
+        self
+    }
+
+    pub fn badge(mut self, badge: impl Value<Option<String>>) -> Self {
+        let button = self.actions.pop();
+        let button = button.expect("put .badge after the header button it belongs to");
+        self.actions.push(button.badge(badge));
+        self
+    }
+
+    pub fn large_title(mut self) -> Self {
+        self.header.large = true;
+        self
+    }
+
+    pub fn no_header(mut self) -> Self {
+        self.header.hidden = true;
+        self
+    }
+
+    pub fn title_view(mut self, view: impl View) -> Self {
+        self.title = Some(Element::new(Kind::Title).with(|id| view.build(id)));
         self
     }
 
@@ -633,9 +824,15 @@ impl<C> Screen<C> {
             setup: self.setup,
             actions: self.actions,
             refreshes: self.refreshes,
+            header: self.header,
+            title: self.title,
             content,
         }
     }
+}
+
+fn header_button(icon: impl Value<Icon>, label: impl Value<String>) -> Element<Button> {
+    Element::new(Kind::Action).icon(icon).label(label)
 }
 
 impl<C: View> View for Screen<C> {
@@ -645,6 +842,11 @@ impl<C: View> View for Screen<C> {
         if !self.refreshes.is_empty() {
             follow_pulls(screen, self.refreshes);
         }
+        if self.header != Header::default() {
+            send(Op::Set(screen, Prop::Header(self.header)));
+            undo(screen, Prop::Header(Header::default()));
+        }
+        self.title.build(parent);
         self.actions.build(parent);
         self.content.build(parent);
     }

@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 47 |
+| [Version 1](#version-1) | 35 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 72 |
+| [Done](#done) | 84 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -24,18 +24,6 @@ Most apps need these, or they are part of the engine or the tools. The first one
 - [ ] **Local notifications**: Now, later, or repeated. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
 - [ ] **Android channels**: Groups that users can turn off. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **Checkbox and radio buttons**: Choose with a visible list of options. *Interface components. Exists in: Expo UI, Flutter.*
-- [ ] **Segmented control**: Two to five choices side by side. *Interface components. Exists in: Expo UI, Flutter.*
-- [ ] **Time, and date with time**: `date` only gives a day. Also minimum, maximum and date range. *Interface components. Exists in: Expo UI, Flutter.*
-- [ ] **Menu**: A button that opens a list of actions, with submenus. *Interface components. Exists in: Expo UI, Flutter.*
-- [ ] **Short message**: A message that disappears alone, with an action such as "Undo". *Interface components. Exists in: Capacitor Toast, Flutter SnackBar.*
-- [ ] **Progress bar**: Show a known percentage. Only the endless spinner exists. *Interface components. Exists in: Expo UI, Flutter.*
-- [ ] **Action sheet**: A list of choices from the bottom of the screen. *Interface components. Exists in: React Native, Capacitor.*
-- [ ] **Badge**: A number on a tab, an icon or a list row. *Interface components. Exists in: Expo Router, Flutter.*
-- [ ] **Panel sizes**: Half height, several stops, and a panel that cannot be closed by a swipe. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **Full screen page**: A page shown above the tabs. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **Block the way back**: Ask before losing unsaved changes. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **Header options**: Large title, hidden header, custom view, and buttons on the left. *Navigation. Exists in: Expo Router, Flutter.*
 - [ ] **Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
 - [ ] **Freshness rules**: Reload after a delay, on return to the app or when the network returns. *Data and network. Exists in: TanStack Query.*
 - [ ] **Translations**: One file per language, checked when building. *Languages and accessibility. Exists in: `expo-localization` with i18n packages, Flutter.*
@@ -360,6 +348,18 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Role, state and hint**: Tell the screen reader what a view is and does. *Languages and accessibility. Exists in: React Native, Flutter.*
 - [x] **Group and hide**: Read a card as one item, and skip decoration. *Languages and accessibility. Exists in: React Native, Flutter.*
 - [x] **Test identifiers**: Find a view without using its text. *Tests. Exists in: React Native, Flutter.*
+- [x] **Checkbox and radio buttons**: Choose with a visible list of options. *Interface components. Exists in: Expo UI, Flutter.*
+- [x] **Segmented control**: Two to five choices side by side. *Interface components. Exists in: Expo UI, Flutter.*
+- [x] **Time, and date with time**: `date` only gives a day. Also minimum, maximum and date range. *Interface components. Exists in: Expo UI, Flutter.*
+- [x] **Menu**: A button that opens a list of actions, with submenus. *Interface components. Exists in: Expo UI, Flutter.*
+- [x] **Short message**: A message that disappears alone, with an action such as "Undo". *Interface components. Exists in: Capacitor Toast, Flutter SnackBar.*
+- [x] **Progress bar**: Show a known percentage. Only the endless spinner exists. *Interface components. Exists in: Expo UI, Flutter.*
+- [x] **Action sheet**: A list of choices from the bottom of the screen. *Interface components. Exists in: React Native, Capacitor.*
+- [x] **Badge**: A number on a tab, an icon or a list row. *Interface components. Exists in: Expo Router, Flutter.*
+- [x] **Panel sizes**: Half height, several stops, and a panel that cannot be closed by a swipe. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **Full screen page**: A page shown above the tabs. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **Block the way back**: Ask before losing unsaved changes. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **Header options**: Large title, hidden header, custom view, and buttons on the left. *Navigation. Exists in: Expo Router, Flutter.*
 
 ## What existed when the list was made
 

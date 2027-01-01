@@ -172,7 +172,7 @@ impl<K: Written> Element<K> {
             };
             edit(id, |node| node.focus.push(Rc::new(follow)));
             let problem = move || {
-                let text = read(id, |node| node.value)?.get();
+                let text = read(id, |node| node.value.clone())?();
                 let broken = rules.iter().find(|rule| !(rule.accepts)(&text))?;
                 Some(broken.message.clone())
             };

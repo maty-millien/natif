@@ -24,6 +24,7 @@ const ICON_SIZE: f32 = 24.0;
 const BOX_MIN: f32 = 44.0;
 const GROW_SCALE: f32 = 1000.0;
 const NOTE_GAP: f32 = 4.0;
+const BAR: f64 = 70.0;
 
 enum Item {
     View(Rc<Node>),
@@ -123,6 +124,11 @@ impl Layout {
         self.tree.layout(self.root).unwrap().size.height.into()
     }
 
+    fn size(&self) -> CGSize {
+        let size = self.tree.layout(self.root).unwrap().size;
+        CGSize::new(size.width.into(), size.height.into())
+    }
+
     fn place(&self, id: NodeId, x: f64, y: f64) {
         let layout = self.tree.layout(id).unwrap();
         let (x, y) = (
@@ -175,9 +181,13 @@ impl Layout {
                     CGPoint::new(layout.padding.left.into(), layout.padding.top.into()),
                     CGSize::new(size.width.into(), size.height.into()),
                 ));
+                if node.kind == Kind::Radio {
+                    node.place_options(size.width.into(), true);
+                }
             }
         };
         style::show(node, set_frames);
+        node.place_badge(size);
         node.describe();
         node.show_rows();
         stack(&node.holder(), node.children.borrow().iter());
@@ -214,7 +224,8 @@ fn each_table(node: &Node, action: &impl Fn(&Node, &Table)) {
 }
 
 fn content(children: &[Rc<Node>]) -> impl Iterator<Item = &Rc<Node>> {
-    (children.iter()).filter(|child| child.kind != Kind::Action && !child.is_pinned())
+    (children.iter())
+        .filter(|child| !matches!(child.kind, Kind::Action | Kind::Title) && !child.is_pinned())
 }
 
 fn stack<'a>(parent: &UIView, children: impl Iterator<Item = &'a Rc<Node>>) {
@@ -370,7 +381,7 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
     let fills = has_list(node, &|table| !table.flows());
     let share = (style.grow).or((fills || (in_row && holds_list)).then_some(1.0));
     let grow = share.is_some();
-    let natural = (node.kind == Kind::Button || style.fit == Some(Fit::Natural))
+    let natural = (node.is_plain_button() || style.fit == Some(Fit::Natural))
         && style.width.is_none()
         && !parent.is_some_and(|parent| matches!(parent.kind, Kind::Row | Kind::Grid));
     let aligned = parent.is_some_and(|parent| parent.style.get().align.is_some());
@@ -380,7 +391,15 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
         && (node.is_box()
             || matches!(
                 node.kind,
-                Kind::Text | Kind::Col | Kind::Row | Kind::Grid | Kind::Slider
+                Kind::Text
+                    | Kind::Col
+                    | Kind::Row
+                    | Kind::Grid
+                    | Kind::Slider
+                    | Kind::Checkbox
+                    | Kind::Radio
+                    | Kind::Segments
+                    | Kind::Progress
             ));
     let shrinks = wrapped || (can_shrink && !percent);
     let icon = (node.kind == Kind::Icon).then_some(ICON_SIZE);
@@ -512,6 +531,7 @@ fn measure(node: &Node, known: Size<Option<f32>>, space: Size<AvailableSpace>) -
     let size = match flowing(node) {
         Some(table) => CGSize::new(0.0, table.contentSize().height),
         None if node.kind == Kind::List => CGSize::ZERO,
+        None if node.kind == Kind::Radio => node.place_options(limit.width, false),
         None => {
             (node.inner.borrow().as_ref()).map_or(CGSize::ZERO, |inner| inner.sizeThatFits(limit))
         }
@@ -552,6 +572,56 @@ pub fn place_row(row: &Rc<Node>, width: f64) {
     let layout = row_layout(row, width);
     let y = ROW_Y.max((ROW_MIN - layout.height()) / 2.0);
     style::animate_changes(row, || layout.place(layout.root, ROW_X, y));
+}
+
+define_class!(
+    #[unsafe(super(UIView))]
+    #[name = "NatifTitle"]
+    pub struct TitleView;
+
+    unsafe impl NSObjectProtocol for TitleView {}
+
+    impl TitleView {
+        #[unsafe(method(sizeThatFits:))]
+        fn fitting_size(&self, room: CGSize) -> CGSize {
+            let size = self.layout(None).map_or(CGSize::ZERO, |layout| layout.size());
+            match size.width > room.width {
+                true => self.layout(Some(room.width)).map_or(size, |layout| layout.size()),
+                false => size,
+            }
+        }
+
+        #[unsafe(method(intrinsicContentSize))]
+        fn natural_size(&self) -> CGSize {
+            self.layout(None).map_or(CGSize::ZERO, |layout| layout.size())
+        }
+
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            unsafe { msg_send![super(self), layoutSubviews] }
+            let size = UIView::bounds(self).size;
+            if let Some(layout) = self.layout(Some(size.width)) {
+                let y = (size.height - layout.height()) / 2.0;
+                layout.place_children(layout.root, 0.0, y);
+            }
+        }
+    }
+);
+
+impl TitleView {
+    pub fn new() -> Retained<Self> {
+        let title: Retained<Self> = unsafe { msg_send![Self::alloc(app().mtm), init] };
+        title.setTranslatesAutoresizingMaskIntoConstraints(false);
+        title
+    }
+
+    fn layout(&self, width: Option<f64>) -> Option<Layout> {
+        let size = Size {
+            width: width.map_or(auto(), |width| length(width as f32)),
+            height: auto(),
+        };
+        Some(Layout::new(&node(self.tag() as usize)?, size, 0.0))
+    }
 }
 
 type Shown = (
@@ -643,6 +713,30 @@ impl Page {
 
     pub fn set_scrolls(&self, scrolls: bool) {
         self.ivars().scrolls.set(scrolls);
+    }
+
+    pub fn natural_height(&self) -> f64 {
+        let Some(node) = node(self.tag() as usize) else {
+            return 0.0;
+        };
+        let (width, safe) = (UIView::bounds(self).size.width, self.safeAreaInsets());
+        let window = app().window();
+        let room = match width > 0.0 {
+            true => width - safe.left - safe.right,
+            false => window.map_or(0.0, |window| UIView::bounds(&window).size.width),
+        };
+        let size = Size {
+            width: length(room as f32),
+            height: auto(),
+        };
+        let lists = Cell::new(0.0);
+        each_table(&node, &|_, table| {
+            if !table.flows() {
+                lists.set(lists.get() + table.contentSize().height);
+            }
+        });
+        let bar = if safe.top > 0.0 { safe.top } else { BAR };
+        bar + Layout::new(&node, size, 0.0).height() + lists.get()
     }
 
     pub fn refresh(&self) {
@@ -747,6 +841,7 @@ impl Page {
                 place_pinned();
             });
         }
+        app().content_changed(self);
     }
 
     fn stretch_list(&self, node: &Node, layout: &Layout, safe_top: f64) {

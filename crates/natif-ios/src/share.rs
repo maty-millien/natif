@@ -5,7 +5,6 @@ use block2::RcBlock;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject};
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::*;
 use objc2_ui_kit::*;
 use objc2_uniform_type_identifiers::*;
@@ -44,16 +43,7 @@ impl App {
             },
         );
         unsafe { window.setCompletionWithItemsHandler(RcBlock::as_ptr(&done)) };
-        if let (Some(popover), Some(view)) = (
-            window.popoverPresentationController(),
-            self.top().viewIfLoaded(),
-        ) {
-            let size = UIView::bounds(&view).size;
-            let center = CGPoint::new(size.width / 2.0, size.height / 2.0);
-            popover.setSourceView(Some(&view));
-            popover.setSourceRect(CGRect::new(center, CGSize::ZERO));
-            popover.setPermittedArrowDirections(UIPopoverArrowDirection::empty());
-        }
+        self.center(&window);
         self.add_modal(window.into_super());
     }
 

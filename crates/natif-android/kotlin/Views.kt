@@ -106,6 +106,18 @@ private fun Modifier.box(node: Node, style: Style, tappable: Boolean): Modifier 
 
 @Composable
 internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.touchable) {
+    if ("Badge" !in node.props) return BareView(node, outer, tappable)
+    Box(outer, propagateMinConstraints = true) {
+        BareView(node, Modifier, tappable)
+        (node.props["Badge"] as? String)?.let {
+            val out = if (it.isEmpty()) 2.dp else 6.dp
+            Box(Modifier.matchParentSize().wrapContentSize(Alignment.TopEnd, unbounded = true).offset(out, -out)) { CountBadge(it) }
+        }
+    }
+}
+
+@Composable
+private fun BareView(node: Node, outer: Modifier, tappable: Boolean) {
     node.shown = true
     if (node.motion < 1f) Motion(node)
     val style = node.look
@@ -131,7 +143,13 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.touc
         "Grid" -> GridView(node.children, style, box)
         "Layers" -> LayersView(node.children, box)
         "Text" -> TextView(node, style, box)
-        "Button" -> ButtonView(node, style, sized)
+        "Title" -> RowView(node.children, style, box)
+        "Button" -> ButtonView(node, style, sized, clicks(node))
+        "Menu" -> MenuView(node, style, sized)
+        "Checkbox" -> CheckboxView(node, style, placed)
+        "Radio" -> RadioView(node, style, placed)
+        "Segments" -> SegmentsView(node, sized)
+        "Progress" -> ProgressView(node, style, sized)
         "Field" -> FieldView(node, style, placed)
         "Toggle" -> Switch(
             node.props["On"] == true,
@@ -305,7 +323,7 @@ internal fun font(style: Style) = when (style.font) {
 ).dressed(style)
 
 @Composable
-private fun ButtonView(node: Node, style: Style, modifier: Modifier) {
+internal fun ButtonView(node: Node, style: Style, modifier: Modifier, tap: () -> Unit) {
     val color = style.color?.now()
     val background = (style.background ?: style.gradient?.from)?.now()
     val shape = style.shapeOr(ButtonDefaults.shape)
@@ -316,7 +334,7 @@ private fun ButtonView(node: Node, style: Style, modifier: Modifier) {
     val held = modifier.holdable(node).then(special)
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides target) {
         Button(
-            clicks(node),
+            tap,
             style.gradient?.let { held.background(it.brush(), shape) } ?: held,
             node.enabled,
             shape,

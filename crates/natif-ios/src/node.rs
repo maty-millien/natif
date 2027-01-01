@@ -12,12 +12,12 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSClassFromString, NSInteger, NSString, ns_string};
 use objc2_ui_kit::*;
 
-use natif_core::{Edges, Icon, Id, Input, Kind, Prop, Span, Style};
+use natif_core::{Edges, Header, Icon, Id, Input, Kind, Moment, MomentKind, Prop, Span, Style};
 
 use crate::access::Access;
 use crate::app::{app, later, theme};
 use crate::field::Entry;
-use crate::layout::Page;
+use crate::layout::{Page, TitleView};
 use crate::list::Table;
 use crate::rich::{RichText, is_fancy};
 use crate::shape::Shapes;
@@ -49,13 +49,22 @@ pub struct Node {
     pub gradient: OnceCell<Retained<GradientView>>,
     pub shapes: OnceCell<Shapes>,
     pub clipper: OnceCell<Retained<UIView>>,
+    pub badge: OnceCell<Retained<UILabel>>,
+    pub on: Cell<bool>,
+    pub choice: Cell<Option<usize>>,
+    pub moment: RefCell<Moment>,
+    pub header: Cell<Header>,
+    pub guarded: Cell<bool>,
+    pub full: Cell<bool>,
+    pub at_start: Cell<bool>,
+    pub close: RefCell<Option<Retained<UIBarButtonItem>>>,
     pub entry: Entry,
     pub spans: RefCell<Vec<Span>>,
     range: Cell<(f64, f64, f64)>,
     number: Cell<f64>,
     placeholder: RefCell<String>,
-    options: RefCell<Vec<String>>,
-    action: Option<Retained<UIBarButtonItem>>,
+    pub options: RefCell<Vec<String>>,
+    pub action: Option<Retained<UIBarButtonItem>>,
     parent: RefCell<Weak<Node>>,
 }
 
@@ -64,6 +73,7 @@ impl Node {
         let mtm = app().mtm;
         let view = match kind {
             Kind::Screen => Page::new().into_super(),
+            Kind::Title => TitleView::new().into_super(),
             _ => UIView::new(mtm),
         };
         view.setTag(id as NSInteger);
@@ -123,6 +133,19 @@ impl Node {
             gradient: OnceCell::new(),
             shapes: OnceCell::new(),
             clipper: OnceCell::new(),
+            badge: OnceCell::new(),
+            on: Cell::default(),
+            choice: Cell::default(),
+            moment: RefCell::new(Moment {
+                kind: MomentKind::Date,
+                min: None,
+                max: None,
+            }),
+            header: Cell::default(),
+            guarded: Cell::default(),
+            full: Cell::default(),
+            at_start: Cell::default(),
+            close: RefCell::default(),
             entry: Entry::default(),
             spans: RefCell::default(),
             range: Cell::new((0.0, 1.0, 0.0)),
@@ -181,8 +204,11 @@ impl Node {
             }
             Prop::Error(error) => self.set_error(error),
             Prop::On(on) => {
+                self.on.set(on);
                 if let Some(switch) = self.inner_as::<UISwitch>() {
                     switch.setOn_animated(on, true);
+                } else {
+                    self.show_marks(self.style.get());
                 }
             }
             Prop::Enabled(enabled) => {
@@ -191,6 +217,7 @@ impl Node {
                 } else if let Some(action) = &self.action {
                     action.setEnabled(enabled);
                 }
+                self.enable_options(enabled);
             }
             Prop::Source(source) => {
                 self.value.replace(source);
@@ -258,8 +285,39 @@ impl Node {
             }
             Prop::Options(options) => {
                 self.options.replace(options);
+                if self.kind != Kind::Select {
+                    self.fill_options();
+                }
             }
-            Prop::Choice(choice) => self.set_choice(choice),
+            Prop::Choice(choice) => {
+                self.choice.set(choice);
+                match self.kind {
+                    Kind::Select => self.set_choice(choice),
+                    _ => self.show_options(),
+                }
+            }
+            Prop::Items(items) => self.set_items(&items),
+            Prop::Moment(moment) => {
+                self.moment.replace(moment);
+                let value = self.value.borrow().clone();
+                self.set_value(value);
+                return;
+            }
+            Prop::Badge(text) => self.set_badge(text),
+            Prop::Header(header) => {
+                self.header.set(header);
+                later(|| app().refresh_bars());
+            }
+            Prop::Guarded(guarded) => {
+                self.guarded.set(guarded);
+                later(|| app().refresh_bars());
+            }
+            Prop::AtStart(at_start) => {
+                self.at_start.set(at_start);
+                if let Some(parent) = self.parent.borrow().upgrade() {
+                    parent.update_bar();
+                }
+            }
             Prop::Native(name) => self.set_native(&name),
             Prop::Tappable(tappable) => {
                 self.tappable.set(tappable);
@@ -353,7 +411,7 @@ impl Node {
     fn set_value(&self, text: String) {
         let value = &*NSString::from_str(&text);
         if self.kind == Kind::Date {
-            self.show_choice(date::title(&text));
+            self.show_choice(date::title(self.moment.borrow().kind, &text));
             self.value.replace(text);
             return;
         }
@@ -373,6 +431,9 @@ impl Node {
     }
 
     fn show_number(&self) {
+        if let Some(bar) = self.inner_as::<UIProgressView>() {
+            bar.setProgress_animated(self.number.get() as f32, self.placed.get());
+        }
         if let Some(slider) = self.inner_as::<UISlider>()
             && !slider.isTracking()
         {
@@ -620,20 +681,16 @@ impl Node {
     }
 
     fn children_changed(&self) {
-        if let Some(controller) = &self.controller {
-            let children = self.children.borrow();
-            let actions: Vec<_> = (children.iter().rev())
-                .filter_map(|child| child.action.clone())
-                .collect();
-            let actions = NSArray::from_retained_slice(&actions);
-            controller
-                .navigationItem()
-                .setRightBarButtonItems(Some(&actions));
-        }
+        self.update_bar();
         self.refresh();
     }
 
     pub fn refresh(&self) {
+        if self.kind == Kind::Title {
+            self.view.invalidateIntrinsicContentSize();
+            self.view.setNeedsLayout();
+            return;
+        }
         if let Some(parent) = self.parent.borrow().upgrade() {
             return parent.refresh();
         }
@@ -662,7 +719,11 @@ impl Node {
     }
 
     pub fn is_button(&self) -> bool {
-        matches!(self.kind, Kind::Button | Kind::Select | Kind::Date)
+        self.is_plain_button() || matches!(self.kind, Kind::Select | Kind::Date)
+    }
+
+    pub fn is_plain_button(&self) -> bool {
+        matches!(self.kind, Kind::Button | Kind::Menu)
     }
 }
 
@@ -685,6 +746,7 @@ fn inner(kind: Kind) -> Option<Retained<UIView>> {
         | Kind::Row
         | Kind::Layers
         | Kind::Grid
+        | Kind::Title
         | Kind::Native => {
             return None;
         }
@@ -694,6 +756,23 @@ fn inner(kind: Kind) -> Option<Retained<UIView>> {
             listen(&button, sel!(tap:), UIControlEvents::TouchUpInside);
             button.into_super().into_super()
         }
+        Kind::Menu => {
+            let button = UIButton::new(mtm);
+            button.setShowsMenuAsPrimaryAction(true);
+            button.into_super().into_super()
+        }
+        Kind::Checkbox => {
+            let button = UIButton::new(mtm);
+            listen(&button, sel!(checked:), UIControlEvents::TouchUpInside);
+            button.into_super().into_super()
+        }
+        Kind::Radio => UIView::new(mtm),
+        Kind::Segments => {
+            let segments = UISegmentedControl::new(mtm);
+            listen(&segments, sel!(segment:), UIControlEvents::ValueChanged);
+            segments.into_super().into_super()
+        }
+        Kind::Progress => UIProgressView::new(mtm).into_super(),
         Kind::Select | Kind::Date => {
             let button = UIButton::new(mtm);
             button.setContentHorizontalAlignment(UIControlContentHorizontalAlignment::Leading);

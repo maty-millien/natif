@@ -183,7 +183,14 @@ pub fn css(style: &Style, is_button: bool) -> String {
 }
 
 pub fn field(style: &Style) -> (String, String) {
-    let css = css(style, false);
+    let (around, mut inside) = split(&css(style, false));
+    if style.disabled {
+        inside += "opacity:1;";
+    }
+    (around, inside)
+}
+
+pub fn split(css: &str) -> (String, String) {
     let (mut around, mut inside): (String, String) = css
         .split_inclusive(';')
         .partition(|line| AROUND_A_FIELD.iter().any(|name| line.starts_with(name)));
@@ -191,11 +198,8 @@ pub fn field(style: &Style) -> (String, String) {
         let end = inside.find("font-family:").unwrap_or(inside.len());
         around += &inside[start..end];
     }
-    if style.height.is_some() {
+    if inside.split(';').any(|line| line.starts_with("height:")) {
         inside += "flex:none;";
-    }
-    if style.disabled {
-        inside += "opacity:1;";
     }
     (around, inside)
 }

@@ -15,7 +15,7 @@ pub struct Node {
     pub scope: Id,
     pub tap: Option<Rc<dyn Fn()>>,
     pub input: Option<Rc<dyn Fn(String)>>,
-    pub value: Option<State<String>>,
+    pub value: Option<Rc<dyn Fn() -> String>>,
     pub focus: Vec<Rc<dyn Fn(bool)>>,
     pub pull: Option<Rc<dyn Fn()>>,
     pub double_tap: Option<Rc<dyn Fn()>>,
@@ -47,6 +47,17 @@ pub fn read<R>(id: Id, f: impl FnOnce(&Node) -> Option<R>) -> Option<R> {
 
 pub fn edit(id: Id, f: impl FnOnce(&mut Node)) {
     NODES.with_borrow_mut(|nodes| nodes.get_mut(&id).map(f));
+}
+
+pub type Action = Rc<dyn Fn()>;
+
+pub fn act_on(id: Id, actions: Vec<Option<Action>>) {
+    let choose = move |index: usize| {
+        if let Some(Some(action)) = actions.get(index) {
+            action();
+        }
+    };
+    edit(id, |node| node.choose = Some(Rc::new(choose)));
 }
 
 type Change = Rc<dyn Fn(String)>;

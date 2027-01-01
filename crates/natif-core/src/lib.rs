@@ -5,6 +5,7 @@ mod form;
 mod list;
 #[cfg(feature = "live")]
 pub mod live;
+mod menu;
 mod message;
 mod native;
 mod nav;
@@ -50,16 +51,18 @@ pub mod api {
     pub use crate::list::list;
     #[cfg(feature = "live")]
     pub use crate::live::state;
+    pub use crate::menu::{Item, item, menu, submenu};
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
     pub use crate::nav::{
-        Page, Route, Section, alert, back, back_to_start, close_panel, confirm, encode, go,
-        on_page_hidden, on_page_shown, open, panel, replace, section, sections,
+        Choice, Page, Route, Section, action_sheet, alert, back, back_to_start, choice,
+        close_panel, confirm, confirm_leave, encode, go, go_full, on_page_hidden, on_page_shown,
+        open, panel, panel_sized, replace, section, sections, toast, toast_action,
     };
     pub use crate::protocol::{
         Align, Autofill, Capitals, Device, DeviceKind, Direction, Fit, Icon, Input, Justify, Mode,
-        Network, Part, Permission, Place, Request, ReturnKey, Role, Shadow as Size, Shadow::*,
-        Share, System, Theme, Window,
+        Network, PanelShape, PanelSize, Part, Permission, Place, Request, ReturnKey, Role,
+        Shadow as Size, Shadow::*, Share, System, Theme, Window,
     };
     pub use crate::rich::{Span, rich_text, span, span_icon};
     #[cfg(not(feature = "live"))]
@@ -70,8 +73,9 @@ pub mod api {
     };
     pub use crate::task::{after, background, debounced, every, sleep};
     pub use crate::view::{
-        AnyView, Element, Native, View, button, col, date, field, grid, icon, image, layers,
-        native, native_data, row, screen, select, slider, space, spinner, text, toggle,
+        AnyView, Element, Native, View, button, checkbox, col, count_badge, date, date_range,
+        date_time, field, grid, icon, image, layers, native, native_data, progress, radio, row,
+        screen, segmented, select, slider, space, spinner, text, time, toggle,
     };
     pub use Load::*;
     pub use inventory::submit;
@@ -187,6 +191,7 @@ entries! {
     answered(alert: Id, button: usize) { runtime::batch(|| nav::answered(alert, button)) }
     open(address: &str) { nav::open(address) }
     popped() { nav::popped() }
+    leaving() { runtime::batch(nav::leaving) }
     panel_closed() { nav::panel_closed() }
     selected(tab: usize) { nav::selected(tab) }
     resized(window: Window) { style::set_window(window) }

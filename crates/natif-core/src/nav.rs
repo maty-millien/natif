@@ -6,13 +6,15 @@ use std::rc::Rc;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::device::{AppState, app_state};
-use crate::node::{create, free, read};
+use crate::node::{Action, create, free, read};
 use crate::runtime::{
     batch, current_scope, detached, effect, in_scope, later, nearest, new_id, on_cleanup, scoped,
     send, state, within,
 };
 use crate::view::{AnyView, Value, View, screen, text};
-use crate::{Alert, AlertButton, Icon, Id, Kind, Op, Prop, Role, Tab};
+use crate::{
+    Alert, AlertButton, Icon, Id, Kind, Op, PanelShape, PanelSize, Prop, Role, Tab, Toast,
+};
 
 #[derive(Clone)]
 pub struct Page {
@@ -64,7 +66,11 @@ impl Page {
             false => build_screen(|| (self.view)()),
         };
         let path = self.path;
-        OpenPage { path, screen }
+        OpenPage {
+            path,
+            screen,
+            is_full: false,
+        }
     }
 }
 
@@ -105,7 +111,11 @@ fn build_screen<V: View>(view: impl FnOnce() -> V) -> Id {
         scoped(|| {
             let screen = create(Some(Kind::Screen), None);
             let scope = current_scope();
-            with(|nav| nav.visits.insert(scope, Visit::default()));
+            let visit = Visit {
+                screen,
+                ..Default::default()
+            };
+            with(|nav| nav.visits.insert(scope, visit));
             on_cleanup(move || drop(with(|nav| nav.visits.remove(&scope))));
             send(Op::Set(screen, Prop::Scrolls(true)));
             view().build(screen);
@@ -116,13 +126,37 @@ fn build_screen<V: View>(view: impl FnOnce() -> V) -> Id {
 
 #[derive(Clone, Default)]
 struct Visit {
+    screen: Id,
+    guards: Rc<RefCell<Vec<Rc<Guard>>>>,
+    is_guarded: Rc<Cell<bool>>,
+    is_asking: Rc<Cell<bool>>,
     shown: Rc<Cell<bool>>,
     actions: Rc<RefCell<Vec<(Id, VisitAction)>>>,
 }
 
 type VisitAction = Rc<dyn Fn(bool)>;
 
+struct Guard {
+    is_active: Cell<bool>,
+    title: String,
+    message: String,
+    button: String,
+}
+
 impl Visit {
+    fn guard(&self) -> Option<Rc<Guard>> {
+        let guards = self.guards.borrow();
+        guards.iter().find(|guard| guard.is_active.get()).cloned()
+    }
+
+    fn update_guard(&self) {
+        let is_guarded = self.guard().is_some();
+        let was_guarded = self.is_guarded.replace(is_guarded);
+        if was_guarded != is_guarded && read(self.screen, |node| node.kind).is_some() {
+            send(Op::Set(self.screen, Prop::Guarded(is_guarded)));
+        }
+    }
+
     fn change(&self, shown: bool) {
         if self.shown.replace(shown) != shown {
             let actions = self.actions.borrow().clone();
@@ -153,8 +187,89 @@ pub fn on_page_hidden(action: impl Fn() + 'static) {
     });
 }
 
+pub fn confirm_leave(
+    when: impl Value<bool>,
+    title: impl Into<String>,
+    message: impl Into<String>,
+    button: impl Into<String>,
+) {
+    let visit = current_visit();
+    let guard = Rc::new(Guard {
+        is_active: Cell::new(false),
+        title: title.into(),
+        message: message.into(),
+        button: button.into(),
+    });
+    visit.guards.borrow_mut().push(guard.clone());
+    let (guarded, left) = (visit.clone(), guard.clone());
+    effect(move || {
+        guard.is_active.set(when.read());
+        guarded.update_guard();
+    });
+    on_cleanup(move || {
+        let mut guards = visit.guards.borrow_mut();
+        guards.retain(|guard| !Rc::ptr_eq(guard, &left));
+        drop(guards);
+        visit.update_guard();
+    });
+}
+
+pub fn leaving() {
+    let top = || {
+        with(|nav| {
+            let can_go_back = nav.stack().len() > 1;
+            let page = nav.stack().last().filter(|_| can_go_back);
+            let page = page.map(|page| page.screen);
+            nav.panel.or(page)
+        })
+    };
+    let Some(screen) = top() else {
+        return;
+    };
+    let leave = move || {
+        if top() == Some(screen) {
+            match with(|nav| nav.panel.is_some()) {
+                true => close_panel(),
+                false => back(),
+            }
+        }
+    };
+    let Some(visit) = visit_of(screen) else {
+        return;
+    };
+    let Some(guard) = visit.guard() else {
+        return leave();
+    };
+    if visit.is_asking.replace(true) {
+        return;
+    }
+    let (stay, accept) = (visit.is_asking.clone(), visit.is_asking);
+    let choices = vec![
+        choice("Cancel", Role::Cancel, move || stay.set(false)),
+        choice(guard.button.clone(), Role::Danger, move || {
+            accept.set(false);
+            leave();
+        }),
+    ];
+    ask(
+        Op::Alert,
+        guard.title.clone(),
+        guard.message.clone(),
+        choices,
+    );
+}
+
+fn visit_of(screen: Id) -> Option<Visit> {
+    let scope = scope_of(screen)?;
+    with(|nav| nav.visits.get(&scope).cloned())
+}
+
+fn current_visit() -> Visit {
+    nearest(|scope| with(|nav| nav.visits.get(&scope).cloned())).unwrap_or_default()
+}
+
 fn on_visit(action: impl Fn(bool) + 'static) -> Visit {
-    let visit = nearest(|scope| with(|nav| nav.visits.get(&scope).cloned())).unwrap_or_default();
+    let visit = current_visit();
     let (id, scope) = (new_id(), current_scope());
     let action = Rc::new(move |shown| within(scope, || action(shown)));
     visit.actions.borrow_mut().push((id, action));
@@ -185,7 +300,7 @@ fn scope_of(screen: Id) -> Option<Id> {
 }
 
 fn close_screen(screen: Id) {
-    let visit = scope_of(screen).and_then(|scope| with(|nav| nav.visits.get(&scope).cloned()));
+    let visit = visit_of(screen);
     batch(|| {
         visit.into_iter().for_each(|visit| visit.change(false));
         free(screen);
@@ -210,11 +325,26 @@ pub struct Section {
     title: String,
     icon: Icon,
     page: Page,
+    badge: Option<Rc<dyn Fn() -> Option<String>>>,
+}
+
+impl Section {
+    pub fn badge(self, badge: impl Value<Option<String>>) -> Self {
+        Self {
+            badge: Some(Rc::new(move || badge.read())),
+            ..self
+        }
+    }
 }
 
 pub fn section(title: impl Into<String>, icon: Icon, page: Page) -> Section {
     let title = title.into();
-    Section { title, icon, page }
+    Section {
+        title,
+        icon,
+        page,
+        badge: None,
+    }
 }
 
 pub struct Sections(Vec<Section>);
@@ -236,6 +366,7 @@ impl View for Sections {
 struct OpenPage {
     path: String,
     screen: Id,
+    is_full: bool,
 }
 
 #[derive(Default)]
@@ -243,7 +374,7 @@ struct Nav {
     tabs: Vec<Vec<OpenPage>>,
     current: usize,
     panel: Option<Id>,
-    alerts: HashMap<Id, Vec<Rc<dyn Fn()>>>,
+    alerts: HashMap<Id, Vec<Action>>,
     visits: HashMap<Id, Visit>,
 }
 
@@ -270,7 +401,15 @@ fn with<R>(f: impl FnOnce(&mut Nav) -> R) -> R {
 
 pub fn launch(sections: Vec<Section>) {
     let mut tabs = vec![];
-    for Section { title, icon, page } in sections {
+    let mut badges = vec![];
+    for section in sections {
+        let Section {
+            title,
+            icon,
+            page,
+            badge,
+        } = section;
+        badges.extend(badge.map(|badge| (tabs.len(), badge)));
         let page = page.build();
         let (path, screen) = (page.path.clone(), page.screen);
         with(|nav| nav.tabs.push(vec![page]));
@@ -292,6 +431,15 @@ pub fn launch(sections: Vec<Section>) {
         }
     });
     send(Op::Tabs(tabs));
+    for (tab, badge) in badges {
+        let shown = RefCell::new(None);
+        effect(move || {
+            let badge = badge();
+            if shown.replace(badge.clone()) != badge {
+                send(Op::Badge(tab, badge));
+            }
+        });
+    }
     update_shown();
 }
 
@@ -305,7 +453,7 @@ pub fn scopes() -> HashMap<Id, String> {
 }
 
 #[cfg(feature = "live")]
-pub type Places = (Vec<Vec<String>>, usize);
+pub type Places = (Vec<Vec<(String, bool)>>, usize);
 
 #[cfg(feature = "live")]
 pub fn leave() -> Places {
@@ -317,7 +465,7 @@ pub fn leave() -> Places {
     let stacks = nav.tabs.into_iter().map(|stack| {
         let paths = stack.into_iter().map(|page| {
             free(page.screen);
-            page.path
+            (page.path, page.is_full)
         });
         paths.collect()
     });
@@ -333,18 +481,43 @@ pub fn restore((stacks, current): Places) {
     };
     for (tab, stack) in stacks.iter().enumerate().take(count) {
         select(tab);
-        let pages = stack.iter().skip(1).filter_map(|path| find(path));
-        pages.for_each(go);
+        let pages = stack.iter().skip(1);
+        let pages = pages.filter_map(|(path, is_full)| Some((find(path)?, *is_full)));
+        pages.for_each(|(page, is_full)| show(page, false, is_full));
     }
     select(current.min(count.saturating_sub(1)));
 }
 
+impl PanelShape {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn sizes(self, sizes: impl IntoIterator<Item = PanelSize>) -> Self {
+        Self {
+            sizes: sizes.into_iter().collect(),
+            ..self
+        }
+    }
+
+    pub fn locked(self) -> Self {
+        Self {
+            locked: true,
+            ..self
+        }
+    }
+}
+
 pub fn panel<V: View>(view: impl FnOnce() -> V) {
+    panel_sized(PanelShape::new(), view);
+}
+
+pub fn panel_sized<V: View>(shape: PanelShape, view: impl FnOnce() -> V) {
     batch(|| {
         close_panel();
         let screen = build_screen(view);
         with(|nav| nav.panel = Some(screen));
-        send(Op::Panel(screen));
+        send(Op::Panel(screen, shape));
         update_shown();
     });
 }
@@ -365,28 +538,33 @@ pub fn panel_closed() {
 }
 
 pub fn go(page: Page) {
-    show(page, false);
+    show(page, false, false);
+}
+
+pub fn go_full(page: Page) {
+    show(page, false, true);
 }
 
 pub fn replace(page: Page) {
-    show(page, true);
+    show(page, true, false);
 }
 
-fn show(page: Page, replaces: bool) {
+fn show(page: Page, replaces: bool, is_full: bool) {
     batch(|| {
         close_panel();
         if with(|nav| nav.stack().last().is_some_and(|top| top.path == page.path)) {
             return;
         }
-        let page = page.build();
-        let (screen, path) = (page.screen, page.path.clone());
+        let mut page = page.build();
+        page.is_full = is_full || with(|nav| nav.stack().last().is_some_and(|top| top.is_full));
+        let (screen, path, full) = (page.screen, page.path.clone(), page.is_full);
         if replaces {
             send(Op::Replace { screen, path });
             if let Some(old) = with(|nav| nav.stack().pop()) {
                 close_screen(old.screen);
             }
         } else {
-            send(Op::Push { screen, path });
+            send(Op::Push { screen, path, full });
         }
         with(|nav| nav.stack().push(page));
         update_shown();
@@ -535,9 +713,10 @@ fn keep(count: usize) {
 
 pub fn alert(title: impl Into<String>, message: impl Into<String>) {
     ask(
+        Op::Alert,
         title,
         message,
-        vec![("OK".into(), Role::Normal, Rc::new(|| {}))],
+        vec![choice("OK", Role::Normal, || {})],
     );
 }
 
@@ -548,26 +727,62 @@ pub fn confirm(
     role: Role,
     action: impl Fn() + 'static,
 ) {
-    let cancel: Choice = ("Cancel".into(), Role::Cancel, Rc::new(|| {}));
-    ask(
-        title,
-        message,
-        vec![cancel, (button.into(), role, Rc::new(action))],
-    );
+    let choices = vec![cancel(), choice(button, role, action)];
+    ask(Op::Alert, title, message, choices);
 }
 
-type Choice = (String, Role, Rc<dyn Fn()>);
+pub fn action_sheet(
+    title: impl Into<String>,
+    message: impl Into<String>,
+    choices: impl IntoIterator<Item = Choice>,
+) {
+    let choices = choices.into_iter().chain([cancel()]).collect();
+    ask(Op::Sheet, title, message, choices);
+}
 
-fn ask(title: impl Into<String>, message: impl Into<String>, choices: Vec<Choice>) {
+pub struct Choice(String, Role, Action);
+
+pub fn choice(title: impl Into<String>, role: Role, action: impl Fn() + 'static) -> Choice {
+    Choice(title.into(), role, Rc::new(action))
+}
+
+fn cancel() -> Choice {
+    choice("Cancel", Role::Cancel, || {})
+}
+
+pub fn toast(text: impl Into<String>) {
+    show_toast(text.into(), None, Rc::new(|| {}));
+}
+
+pub fn toast_action(
+    text: impl Into<String>,
+    button: impl Into<String>,
+    action: impl Fn() + 'static,
+) {
+    show_toast(text.into(), Some(button.into()), Rc::new(action));
+}
+
+fn show_toast(text: String, button: Option<String>, action: Action) {
+    let id = new_id();
+    with(|nav| nav.alerts.insert(id, vec![action]));
+    batch(|| send(Op::Toast(Toast { id, text, button })));
+}
+
+fn ask(
+    op: fn(Alert) -> Op,
+    title: impl Into<String>,
+    message: impl Into<String>,
+    choices: Vec<Choice>,
+) {
     let id = new_id();
     let choices = choices.into_iter();
     let (buttons, actions) = choices
-        .map(|(title, role, action)| (AlertButton { title, role }, action))
+        .map(|Choice(title, role, action)| (AlertButton { title, role }, action))
         .unzip();
     with(|nav| nav.alerts.insert(id, actions));
     let (title, message) = (title.into(), message.into());
     batch(|| {
-        send(Op::Alert(Alert {
+        send(op(Alert {
             id,
             title,
             message,

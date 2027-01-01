@@ -51,7 +51,12 @@ impl Node {
             let label = access.label.borrow().clone();
             if (label.is_some() || is_described) && !is_item {
                 let has_links = rich.as_ref().is_some_and(|text| text.has_links());
-                target.setIsAccessibilityElement(self.kind != Kind::Native && !has_links, mtm);
+                let has_parts = has_links || self.holds_parts();
+                target.setIsAccessibilityElement(!has_parts, mtm);
+                if self.holds_parts() {
+                    let group = UIAccessibilityContainerType::SemanticGroup;
+                    target.setAccessibilityContainerType(group, mtm);
+                }
             }
             let words = words.map(|words| words.join(", "));
             let title = || uppercase.then(|| self.title.borrow().clone());
@@ -107,6 +112,10 @@ impl Node {
         action.setAccessibilityIdentifier(native(&access.test_id.borrow()).as_deref());
     }
 
+    fn holds_parts(&self) -> bool {
+        matches!(self.kind, Kind::Native | Kind::Radio | Kind::Segments)
+    }
+
     fn words(&self, all: bool) -> Option<Vec<String>> {
         if self.access.unread.get() {
             return Some(vec![]);
@@ -114,7 +123,14 @@ impl Node {
         let is_control = self.is_button()
             || matches!(
                 self.kind,
-                Kind::Field | Kind::Toggle | Kind::Slider | Kind::Native
+                Kind::Field
+                    | Kind::Toggle
+                    | Kind::Slider
+                    | Kind::Native
+                    | Kind::Checkbox
+                    | Kind::Radio
+                    | Kind::Segments
+                    | Kind::Progress
             )
             || (self.inner_as::<RichText>()).is_some_and(|text| text.has_links());
         if is_control && !all {
