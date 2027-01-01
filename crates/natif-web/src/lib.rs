@@ -199,6 +199,7 @@ fn create(id: Id, kind: Kind) {
     node.set_class_name(class);
     node.set_inner_html(content);
     match kind {
+        Kind::Screen => part(&node, "i").set_inner_html(&icons::svg(Icon::Back)),
         Kind::Toggle => {
             set(&node, "type", "checkbox");
             set(&node, "role", "switch");
@@ -256,16 +257,17 @@ fn update(node: &Element, prop: Prop) {
             }
             replace(node, &tag).set_class_name("native");
         }
-        Prop::Input(Input::Multiline) => {
-            replace(node, "textarea");
-        }
         Prop::Input(input) => {
             let (kind, keyboard) = match input {
+                Input::Multiline => {
+                    replace(node, "textarea");
+                    return;
+                }
                 Input::Email => ("email", "email"),
                 Input::Password => ("password", "text"),
                 Input::Number => ("text", "decimal"),
                 Input::Url => ("url", "url"),
-                Input::Text | Input::Multiline => ("text", "text"),
+                Input::Text => ("text", "text"),
             };
             set(node, "type", kind);
             set(node, "inputmode", keyboard);
@@ -544,28 +546,25 @@ fn panel() -> Option<HtmlDialogElement> {
     panel.map(JsCast::unchecked_into)
 }
 
-fn show_panel(screen: &Element) {
+fn dialog(class: &str, label: &str) -> HtmlDialogElement {
     let dialog = append(&document().body().unwrap(), "dialog");
-    dialog.set_class_name(PANEL);
-    set(
-        &dialog,
-        "aria-label",
-        &part(screen, "h1").text_content().unwrap(),
-    );
+    dialog.set_class_name(class);
+    set(&dialog, "aria-label", label);
+    dialog.unchecked_into()
+}
+
+fn show_panel(screen: &Element) {
+    let dialog = dialog(PANEL, &part(screen, "h1").text_content().unwrap());
     let close = part(screen, ".back");
     set(&close, "aria-label", "Close");
     part(&close, "i").set_inner_html(&icons::svg(Icon::Close));
     dialog.append_child(screen).unwrap();
-    let dialog: HtmlDialogElement = dialog.unchecked_into();
     dialog.show_modal().unwrap();
 }
 
 fn show(alert: Alert) {
-    let cancel = alert.buttons.iter().position(|b| b.role == Role::Cancel);
-    let dialog = append(&document().body().unwrap(), "dialog");
+    let dialog = dialog("alert", &alert.title);
     dialog.set_id(&alert.id.to_string());
-    dialog.set_class_name("alert");
-    set(&dialog, "aria-label", &alert.title);
     dialog.set_inner_html("<h2></h2><p></p><form method=dialog></form>");
     part(&dialog, "h2").set_text_content(Some(&alert.title));
     part(&dialog, "p").set_text_content(Some(&alert.message));
@@ -575,9 +574,9 @@ fn show(alert: Alert) {
         button.set_class_name(&format!("{:?}", choice.role));
         button.set_text_content(Some(&choice.title));
     }
+    let cancel = alert.buttons.iter().position(|b| b.role == Role::Cancel);
     let cancel = cancel.unwrap_or(alert.buttons.len() - 1);
     set(&dialog, "data-cancel", &cancel.to_string());
-    let dialog: HtmlDialogElement = dialog.unchecked_into();
     dialog.show_modal().unwrap();
 }
 

@@ -85,14 +85,15 @@ internal fun FieldView(node: Node, style: Style, modifier: Modifier) {
         .then(if (stroke == null) Modifier else Modifier.border(stroke, shape))
     val color = style.color?.now() ?: Color.Unspecified
     val background = style.background?.now() ?: Color.Unspecified
+    val border = if (stroke == null) Color.Unspecified else Color.Transparent
     val colors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = color,
         unfocusedTextColor = color,
         focusedContainerColor = background,
         unfocusedContainerColor = background,
         disabledContainerColor = background,
-        unfocusedBorderColor = if (stroke == null) Color.Unspecified else Color.Transparent,
-        disabledBorderColor = if (stroke == null) Color.Unspecified else Color.Transparent,
+        unfocusedBorderColor = border,
+        disabledBorderColor = border,
     )
     val padding = style.paddingOr(OutlinedTextFieldDefaults.contentPadding())
     if (keyboard == KeyboardType.Password) {
@@ -131,15 +132,16 @@ internal fun FieldView(node: Node, style: Style, modifier: Modifier) {
 private fun PickerButton(node: Node, style: Style, modifier: Modifier, value: String?, icon: String, open: () -> Unit) {
     val theme = MaterialTheme.colorScheme
     val muted = if (value == null && node.enabled) theme.onSurfaceVariant else Color.Unspecified
+    val background = style.background?.now() ?: Color.Transparent
     OutlinedButton(
         open,
         modifier.heightIn(min = 56.dp).semantics { stateDescription = value ?: node.placeholder },
         node.enabled,
         style.shapeOr(OutlinedTextFieldDefaults.shape),
         ButtonDefaults.outlinedButtonColors(
-            style.background?.now() ?: Color.Transparent,
+            background,
             style.color?.now() ?: theme.onSurface,
-            style.background?.now() ?: Color.Transparent,
+            background,
         ),
         border = style.stroke() ?: BorderStroke(1.dp, theme.outline),
         contentPadding = style.paddingOr(PaddingValues(16.dp)),

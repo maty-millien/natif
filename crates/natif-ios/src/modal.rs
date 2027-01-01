@@ -55,9 +55,9 @@ impl App {
 
     pub fn modal_dismissed(&'static self, modal: &UIViewController) {
         if self.is_panel(modal) {
-            self.panel.take();
-            natif_core::panel_closed();
-        } else if self.modal.borrow().as_deref() == Some(modal) {
+            return self.close_panel();
+        }
+        if self.modal.borrow().as_deref() == Some(modal) {
             device::photo_taken(None);
         }
         self.show_modals();

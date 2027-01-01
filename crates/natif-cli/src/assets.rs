@@ -1,3 +1,4 @@
+use std::fmt::Display;
 use std::fs;
 use std::path::PathBuf;
 
@@ -29,9 +30,9 @@ pub fn fonts(app: &App) -> Result<Vec<Font>> {
 
 fn font(file: PathBuf) -> Result<Font> {
     let data = fs::read(&file)?;
-    let wrong = |problem: &str| format!("a valid font: {} {problem}", file.display());
-    let face = FontRef::from_index(&data, 0).map_err(|error| wrong(&error.to_string()))?;
-    let names = face.name().map_err(|error| wrong(&error.to_string()))?;
+    let wrong = |problem: &dyn Display| format!("a valid font: {} {problem}", file.display());
+    let face = FontRef::from_index(&data, 0).map_err(|error| wrong(&error))?;
+    let names = face.name().map_err(|error| wrong(&error))?;
     let name = |id| {
         names
             .name_record()
@@ -41,7 +42,7 @@ fn font(file: PathBuf) -> Result<Font> {
     };
     let family = name(NameId::TYPOGRAPHIC_FAMILY_NAME)
         .or_else(|| name(NameId::FAMILY_NAME))
-        .ok_or_else(|| wrong("has no family name"))?;
+        .ok_or_else(|| wrong(&"has no family name"))?;
     let os2 = face.os2().ok();
     let weight = os2.as_ref().map_or(400, |os2| os2.us_weight_class());
     let italic = os2.is_some_and(|os2| os2.fs_selection().contains(SelectionFlags::ITALIC))
@@ -62,25 +63,25 @@ pub fn icons(app: &App) -> Result<Vec<Icon>> {
 }
 
 fn icon(file: PathBuf) -> Result<Icon> {
-    let wrong = |problem: &str| format!("a valid icon: {} {problem}", file.display());
+    let wrong = |problem: &dyn Display| format!("a valid icon: {} {problem}", file.display());
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
     if !name
         .chars()
         .all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter))
     {
-        return Err(wrong("needs a name with only letters, digits and hyphens").into());
+        return Err(wrong(&"needs a name with only letters, digits and hyphens").into());
     }
     let tree = Tree::from_data(
         &fs::read(&file)?,
         &Options::default(),
         &Resolvers::default(),
     )
-    .map_err(|error| wrong(&error.to_string()))?;
+    .map_err(|error| wrong(&error))?;
     if tree.size().width() != tree.size().height() {
-        return Err(wrong("is not square").into());
+        return Err(wrong(&"is not square").into());
     }
     if !has_path(tree.root()) {
-        return Err(wrong("has no shape. Texts and photos are not supported").into());
+        return Err(wrong(&"has no shape. Texts and photos are not supported").into());
     }
     Ok(Icon {
         name: name.into(),

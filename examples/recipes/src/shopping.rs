@@ -37,13 +37,13 @@ fn item_row(Item { id, name, done }: Item) -> impl View {
     };
     let delete = move || items().update(|items| items.retain(|item| item.id != id));
     let delete_label = format!("Delete {name}");
+    let (symbol, color) = match done {
+        true => (Icon::Check, Accent),
+        false => (Icon::Add, Muted),
+    };
     row((
         row((
-            icon(if done { Icon::Check } else { Icon::Add }).color(if done {
-                Accent
-            } else {
-                Muted
-            }),
+            icon(symbol).color(color),
             text(name).grow().when(done, style().color(Muted)),
         ))
         .gap(3)

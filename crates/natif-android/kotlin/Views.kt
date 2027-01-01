@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 
+private fun Modifier.tap(node: Node) = clickable(role = Role.Button) { Natif.tap(node.id) }
+
 @Composable
 private fun Modifier.box(node: Node, style: Style, tappable: Boolean): Modifier {
     val shape = RoundedCornerShape(style.radius)
@@ -41,7 +43,7 @@ private fun Modifier.box(node: Node, style: Style, tappable: Boolean): Modifier 
         .background(style.background?.now() ?: Color.Transparent)
         .then(style.gradient?.let { Modifier.background(it.brush()) } ?: Modifier)
         .then(style.stroke()?.let { Modifier.border(it, shape) } ?: Modifier)
-        .then(if (tappable) Modifier.clickable(role = Role.Button) { Natif.tap(node.id) } else Modifier)
+        .then(if (tappable) Modifier.tap(node) else Modifier)
         .padding(style.padding)
 }
 
@@ -194,7 +196,7 @@ private fun ListView(list: Node, modifier: Modifier) {
     LazyColumn(modifier.fillMaxSize(), list.list) {
         items(keys.size, { keys[it] }) { index ->
             val row = remember { LiveRow(list, keys[index], index) }.node ?: return@items
-            val tap = if (row.tappable) Modifier.clickable(role = Role.Button) { Natif.tap(row.id) } else Modifier
+            val tap = if (row.tappable) Modifier.tap(row) else Modifier
             Column(Modifier.animateItem().then(tap)) {
                 Box(Modifier.heightIn(min = 56.dp).padding(16.dp, 12.dp), Alignment.CenterStart) {
                     NodeView(row, Modifier.fillMaxWidth(), tappable = false)

@@ -79,15 +79,11 @@ pub fn css(style: &Style, is_button: bool) -> String {
             .columns
             .map(|count| format!("repeat({count},minmax(0,1fr))")),
     );
-    add(
-        "--from",
-        style.gradient.map(|gradient| color(gradient.from)),
-    );
-    add("--to", style.gradient.map(|gradient| color(gradient.to)));
-    add(
-        "background-image",
-        style.gradient.map(|gradient| direction(gradient.direction)),
-    );
+    if let Some(gradient) = style.gradient {
+        add("--from", Some(color(gradient.from)));
+        add("--to", Some(color(gradient.to)));
+        add("background-image", Some(direction(gradient.direction)));
+    }
     add("opacity", style.opacity.map(|opacity| opacity.to_string()));
     add("scale", style.scale.map(|scale| scale.to_string()));
     add("rotate", style.rotate.map(|angle| format!("{angle}deg")));

@@ -7,11 +7,19 @@ use crate::new_recipe::new_recipe;
 use crate::shopping;
 
 const VIDEO: &str = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
+const WHITE: Color = Color::hex(0xFFFFFF);
 const BLACK: Color = Color::hex(0x000000);
 const CARD: Style = style().p(4).rounded(Lg).bg(Surface);
 
 fn favorite_recipes() -> State<Vec<Recipe>> {
     saved("favorites", vec![])
+}
+
+fn is_favorite(id: u64) -> bool {
+    favorite_recipes()
+        .get()
+        .iter()
+        .any(|recipe| recipe.id == id)
 }
 
 fn planned(id: u64) -> State<String> {
@@ -131,17 +139,13 @@ fn detail(id: u64) -> impl View {
 }
 
 fn plan(id: u64) -> impl View {
-    let favorites = favorite_recipes();
-    move || {
-        let is_favorite = favorites.get().iter().any(|recipe| recipe.id == id);
-        is_favorite.then(|| date(planned(id)).placeholder("Plan a day"))
-    }
+    move || is_favorite(id).then(|| date(planned(id)).placeholder("Plan a day"))
 }
 
 fn heart(recipe: Recipe) -> impl View {
     let favorites = favorite_recipes();
     let id = recipe.id;
-    let is_favorite = move || favorites.get().iter().any(|recipe| recipe.id == id);
+    let is_favorite = move || is_favorite(id);
     let title = move || match is_favorite() {
         true => "Remove from favorites",
         false => "Add to favorites",
@@ -160,7 +164,7 @@ fn heart(recipe: Recipe) -> impl View {
     };
     icon(heart)
         .size(8)
-        .color(Color::hex(0xFFFFFF))
+        .color(WHITE)
         .label(title)
         .on_tap(change)
         .animate(250)
@@ -213,7 +217,7 @@ fn cover(recipe: Recipe) -> impl View {
     let title = text(recipe.name.clone())
         .family("Young Serif")
         .text_size(24.0)
-        .color(Color::hex(0xFFFFFF))
+        .color(WHITE)
         .grow();
     let banner = row((title, heart(recipe.clone())))
         .gap(3)

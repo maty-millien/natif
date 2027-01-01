@@ -13,6 +13,7 @@ use crate::{Id, Kind, Op, Prop};
 
 type Rows<T> = Rc<Vec<(u64, T)>>;
 
+#[derive(Clone)]
 pub struct List<T> {
     items: Rc<dyn Fn() -> Rows<T>>,
     row: Rc<dyn Fn(T) -> AnyView>,
@@ -43,16 +44,6 @@ pub fn hash(value: impl Hash) -> u64 {
     let mut hasher = FnvHasher::default();
     value.hash(&mut hasher);
     hasher.finish() >> 1
-}
-
-impl<T> Clone for List<T> {
-    fn clone(&self) -> Self {
-        Self {
-            items: self.items.clone(),
-            row: self.row.clone(),
-            empty: self.empty.clone(),
-        }
-    }
 }
 
 impl<T> List<T> {

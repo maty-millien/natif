@@ -27,7 +27,7 @@ object Network {
         }
         try {
             val method = json.getString("method")
-            val body = if (json.isNull("body")) null else json.getString("body")
+            val body = json.text("body")
             val empty = if (method in setOf("POST", "PUT", "PATCH")) "" else null
             val files = json.getJSONArray("files").items<JSONArray>()
             val form = MultipartBody.Builder().setType(MultipartBody.FORM)

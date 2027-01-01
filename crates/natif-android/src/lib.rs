@@ -114,7 +114,7 @@ export! {
     Java_dev_natif_Natif_start(_env) { natif_main() }
     Java_dev_natif_Natif_tap(_env, id: i32) { natif_core::tap(id as usize) }
     Java_dev_natif_Natif_input(env, id: i32, text: JByteArray<'a>) {
-        natif_core::input(id as usize, read(env.convert_byte_array(&text)?))
+        natif_core::input(id as usize, read(env, &text)?)
     }
     Java_dev_natif_Natif_submitted(_env, id: i32) { natif_core::submitted(id as usize) }
     Java_dev_natif_Natif_toggled(_env, id: i32, on: bool) { natif_core::toggled(id as usize, on) }
@@ -123,7 +123,7 @@ export! {
     }
     Java_dev_natif_Natif_slid(_env, id: i32, value: f64) { natif_core::slid(id as usize, value) }
     Java_dev_natif_Natif_replied(env, id: i32, ok: bool, text: JByteArray<'a>) {
-        let text = read(env.convert_byte_array(&text)?);
+        let text = read(env, &text)?;
         natif_core::replied(id as usize, if ok { Ok(text) } else { Err(text) })
     }
     Java_dev_natif_Natif_row(_env, list: i32, index: i32) -> i32 {
@@ -134,11 +134,11 @@ export! {
     Java_dev_natif_Natif_panelClosed(_env) { natif_core::panel_closed() }
     Java_dev_natif_Natif_selected(_env, tab: i32) { natif_core::selected(tab as usize) }
     Java_dev_natif_Natif_open(env, path: JByteArray<'a>) {
-        natif_core::open(&read(env.convert_byte_array(&path)?))
+        natif_core::open(&read(env, &path)?)
     }
     Java_dev_natif_Natif_resized(_env, width: f32) { natif_core::resized(width) }
     Java_dev_natif_Natif_fetched(env, id: i32, status: i32, body: JByteArray<'a>) {
-        let body = read(env.convert_byte_array(&body)?);
+        let body = read(env, &body)?;
         let result = match status {
             0 => Err(body),
             status => Ok(Response { status: status as u16, body }),
@@ -150,6 +150,6 @@ export! {
     }
 }
 
-fn read(bytes: Vec<u8>) -> String {
-    String::from_utf8_lossy(&bytes).into_owned()
+fn read(env: &Env, bytes: &JByteArray) -> Result<String, Error> {
+    Ok(String::from_utf8_lossy(&env.convert_byte_array(bytes)?).into_owned())
 }

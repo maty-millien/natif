@@ -283,7 +283,7 @@ fn alignment(align: Option<Align>, view: &UIView) -> NSTextAlignment {
     }
 }
 
-fn is_rtl(view: &UIView) -> bool {
+pub fn is_rtl(view: &UIView) -> bool {
     view.effectiveUserInterfaceLayoutDirection() == UIUserInterfaceLayoutDirection::RightToLeft
 }
 
@@ -307,8 +307,8 @@ pub fn decorate(node: &Node, style: Style) {
         let color = color(rgb).resolvedColorWithTraitCollection(&node.view.traitCollection());
         unsafe { color.CGColor() }
     };
-    let is_field = node.is_box();
-    let radius = if is_field && style.radius == 0.0 {
+    let is_box = node.is_box();
+    let radius = if is_box && style.radius == 0.0 {
         FIELD_RADIUS
     } else {
         style.radius
@@ -319,7 +319,7 @@ pub fn decorate(node: &Node, style: Style) {
     if let (Kind::Image, Some(image)) = (node.kind, &*node.inner.borrow()) {
         image.layer().setCornerRadius(radius);
     }
-    let border = style.border.or(is_field.then(|| (1.0, theme().border)));
+    let border = style.border.or(is_box.then(|| (1.0, theme().border)));
     layer.setBorderWidth(border.map_or(0.0, |(width, _)| width.into()));
     layer.setBorderColor(border.map(|(_, color)| resolve(color)).as_deref());
     let (offset, blur, opacity) = match style.shadow {

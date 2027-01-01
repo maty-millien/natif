@@ -8,7 +8,7 @@ use objc2_foundation::{
 use objc2_photos_ui::*;
 use objc2_ui_kit::*;
 
-use crate::app::{app, later, node};
+use crate::app::{app, later, with_node};
 use crate::list::RowCell;
 use crate::{date, device};
 
@@ -51,9 +51,7 @@ define_class!(
 
         #[unsafe(method(openCalendar:))]
         fn open_calendar(&self, button: &UIButton) {
-            if let Some(node) = node(button.tag() as usize) {
-                date::open(&node);
-            }
+            with_node(button.tag() as usize, |node| date::open(node));
         }
 
         #[unsafe(method(closePanel:))]
@@ -63,9 +61,7 @@ define_class!(
 
         #[unsafe(method(slid:))]
         fn slid(&self, slider: &UISlider) {
-            if let Some(node) = node(slider.tag() as usize) {
-                node.slid(slider);
-            }
+            with_node(slider.tag() as usize, |node| node.slid(slider));
         }
 
         #[unsafe(method(keyboard:))]
@@ -159,9 +155,7 @@ define_class!(
     unsafe impl UITextViewDelegate for Events {
         #[unsafe(method(textViewDidChange:))]
         fn text_view_typed(&self, area: &UITextView) {
-            if let Some(node) = node(area.tag() as usize) {
-                node.text_changed();
-            }
+            with_node(area.tag() as usize, |node| node.text_changed());
             input(area, Some(area.text()));
             later(|| app().reveal_focus());
         }

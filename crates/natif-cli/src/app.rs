@@ -137,10 +137,8 @@ impl App {
             .into_iter()
             .flatten()
             .find(|target| {
-                let kinds = target["kind"].as_array().into_iter().flatten();
-                kinds
-                    .into_iter()
-                    .any(|kind| kind == "lib" || kind == "cdylib")
+                let mut kinds = target["kind"].as_array().into_iter().flatten();
+                kinds.any(|kind| kind == "lib" || kind == "cdylib")
             })
             .map(|target| text(&target["name"]))
             .unwrap_or_default();

@@ -35,7 +35,7 @@ struct Entry {
     shared: Rc<dyn Any>,
     reload: Rc<dyn Fn()>,
     file: String,
-    url: String,
+    address: String,
     users: usize,
     scope: Id,
 }
@@ -278,7 +278,7 @@ fn start<T: Data>(key: u64, file: String, request: Request) {
         data: state(None::<T>),
         kept: state(false),
     };
-    let url = request.url.clone();
+    let address = address(&request.url);
     let name = file.clone();
     let latest = Rc::new(Cell::new(0));
     let reload = Rc::new(move || {
@@ -298,7 +298,7 @@ fn start<T: Data>(key: u64, file: String, request: Request) {
         shared: Rc::new(shared),
         reload: reload.clone(),
         file,
-        url,
+        address,
         users: 0,
         scope: current_scope(),
     };
@@ -348,10 +348,9 @@ fn keep_copy(file: &str, body: &str) {
 }
 
 pub fn delete_offline_copies() {
-    let files = copies().peek();
-    files
-        .iter()
-        .for_each(|file| runtime::save(Store::Plain, file, None));
+    for file in copies().peek() {
+        runtime::save(Store::Plain, &file, None);
+    }
     copies().set(vec![]);
 }
 
@@ -359,8 +358,7 @@ fn leave(key: u64) {
     let unused = with(|memory| {
         let entry = memory.queries.get_mut(&key)?;
         entry.users -= 1;
-        let unused = entry.users == 0;
-        unused.then(|| memory.queries.remove(&key)).flatten()
+        (entry.users == 0).then(|| memory.queries.remove(&key))?
     });
     if let Some(entry) = unused {
         dispose(entry.scope);
@@ -443,22 +441,12 @@ impl<T: Data> Query<T> {
 
 type Then<T> = Rc<dyn Fn(T)>;
 
+#[derive(Clone)]
 struct Plan<T> {
     call: Rc<dyn Fn() -> Call<T>>,
     refreshes: Vec<String>,
     then: Then<T>,
     failed: Then<Error>,
-}
-
-impl<T> Clone for Plan<T> {
-    fn clone(&self) -> Self {
-        Self {
-            call: self.call.clone(),
-            refreshes: self.refreshes.clone(),
-            then: self.then.clone(),
-            failed: self.failed.clone(),
-        }
-    }
 }
 
 pub struct Sender<T> {
@@ -501,7 +489,7 @@ impl<T: Data> Sender<T> {
     }
 
     pub fn refreshes<U>(self, call: Call<U>) -> Self {
-        self.change(|plan| plan.refreshes.push(address(&call.request.url).into()))
+        self.change(|plan| plan.refreshes.push(address(&call.request.url)))
     }
 
     pub fn then(self, action: impl Fn(T) + 'static) -> Self {
@@ -538,14 +526,14 @@ impl<T: Data> Sender<T> {
     }
 }
 
-fn address(url: &str) -> &str {
-    url.split('?').next().unwrap_or_default()
+fn address(url: &str) -> String {
+    url.split('?').next().unwrap_or_default().into()
 }
 
-fn refresh(urls: &[String]) {
+fn refresh(addresses: &[String]) {
     let reloads: Vec<_> = with(|memory| {
         let entries = memory.queries.values();
-        let stale = entries.filter(|entry| urls.iter().any(|url| url == address(&entry.url)));
+        let stale = entries.filter(|entry| addresses.contains(&entry.address));
         stale.map(|entry| entry.reload.clone()).collect()
     });
     reloads.into_iter().for_each(|reload| reload());

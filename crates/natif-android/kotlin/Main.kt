@@ -82,7 +82,7 @@ fun App() {
 }
 
 @Composable
-internal fun colors(): ColorScheme {
+private fun colors(): ColorScheme {
     @Composable fun get(name: String) = Rgb(Natif.theme.getJSONObject(name)).now()
     val accent = get("accent")
     val surface = get("surface")
@@ -155,7 +155,7 @@ private fun Stack(stack: SnapshotStateList<Page>) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Panel() {
+private fun Panel() {
     val sheet = rememberModalBottomSheetState()
     val scope = rememberCoroutineScope()
     var shown by remember { mutableStateOf(Natif.panel) }

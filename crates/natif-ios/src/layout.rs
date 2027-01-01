@@ -103,10 +103,13 @@ impl Layout {
     }
 }
 
+fn content(children: &[Rc<Node>]) -> impl Iterator<Item = &Rc<Node>> {
+    (children.iter()).filter(|child| child.kind != Kind::Action)
+}
+
 fn branch(tree: &mut TaffyTree<Rc<Node>>, node: &Rc<Node>, parent: Option<&Node>) -> NodeId {
     let children = node.children.borrow();
-    let children: Vec<_> = (children.iter())
-        .filter(|child| child.kind != Kind::Action)
+    let children: Vec<_> = content(&children)
         .map(|child| branch(tree, child, Some(node)))
         .collect();
     let id = tree
@@ -145,8 +148,7 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
     } else {
         node.padding()
     };
-    let rtl = node.view.effectiveUserInterfaceLayoutDirection()
-        == UIUserInterfaceLayoutDirection::RightToLeft;
+    let rtl = style::is_rtl(&node.view);
     let sides = |edges: Edges| Rect {
         left: if rtl { edges.end } else { edges.start },
         right: if rtl { edges.start } else { edges.end },
@@ -373,8 +375,8 @@ impl Page {
         let layout = Layout::new(node, size, height as f32);
         style::decorate(node, node.style.get());
         let parent: &UIView = if scrolls { scroll } else { self };
-        for child in node.children.borrow().iter() {
-            if child.kind != Kind::Action && child.view.superview().as_deref() != Some(parent) {
+        for child in content(&node.children.borrow()) {
+            if child.view.superview().as_deref() != Some(parent) {
                 parent.addSubview(&child.view);
             }
         }
@@ -393,9 +395,7 @@ impl Page {
 
     fn stretch_list(&self, node: &Node) {
         let children = node.children.borrow();
-        let content: Vec<_> = (children.iter())
-            .filter(|child| child.kind != Kind::Action)
-            .collect();
+        let content: Vec<_> = content(&children).collect();
         let Some(index) = content.iter().position(|child| child.kind == Kind::List) else {
             return;
         };
@@ -409,11 +409,9 @@ impl Page {
         let size = CGSize::new(bounds.width, bottom - top);
         list.view
             .setFrame(CGRect::new(CGPoint::new(0.0, top), size));
-        if let Some(inner) = &*list.inner.borrow()
-            && let Some(table) = inner.downcast_ref::<UIScrollView>()
-        {
+        if let Some(table) = list.inner_as::<UIScrollView>() {
             table.setFrame(CGRect::new(CGPoint::ZERO, size));
-            set_main_scroll(node, table);
+            set_main_scroll(node, &table);
         }
     }
 }

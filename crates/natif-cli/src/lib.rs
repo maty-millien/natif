@@ -12,7 +12,7 @@ mod web;
 
 use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
 
 use app::App;
@@ -115,6 +115,13 @@ fn hash(bytes: &[u8]) -> String {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
+}
+
+fn copy_into(folder: &Path, files: &[PathBuf]) -> Result {
+    for file in files {
+        std::fs::copy(file, folder.join(file.file_name().unwrap()))?;
+    }
+    Ok(())
 }
 
 fn empty_folder(folder: &Path) -> Result {

@@ -1,13 +1,10 @@
 package dev.natif
 
-import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.*
-import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import kotlin.math.max
@@ -65,12 +62,13 @@ internal fun LayersView(children: List<Node>, modifier: Modifier) {
 internal fun RowView(children: List<Node>, style: Style, modifier: Modifier) {
     Layout({ children.forEach { key(it.id) { NodeView(it, Modifier) } } }, modifier) { items, limits ->
         val gap = style.gap.roundToPx()
-        val widths = widths(children, items, limits.maxWidth - gap * (items.size - 1), limits.hasBoundedWidth)
+        val gaps = gap * (items.size - 1)
+        val widths = widths(children, items, limits.maxWidth - gaps, limits.hasBoundedWidth)
         val tallest = if (style.align == "Stretch") heights(items, widths) else 0
         val cells = items.mapIndexed { index, item ->
             item.measure(Constraints(widths[index], widths[index], tallest, limits.maxHeight))
         }
-        val used = widths.sum() + gap * (items.size - 1)
+        val used = widths.sum() + gaps
         val width = max(used, limits.minWidth)
         val height = max(cells.maxOfOrNull { it.height } ?: 0, limits.minHeight)
         val spare = width - used

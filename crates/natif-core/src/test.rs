@@ -222,7 +222,7 @@ impl<V: View> App<V> {
         let model = self.model.borrow();
         let has_text = |id: &&Id| {
             let node = &model.nodes[*id];
-            accepts(node) && [&node.text, &node.placeholder].contains(&&text.to_string())
+            node.enabled && accepts(node) && (node.text == text || node.placeholder == text)
         };
         let found = shown.iter().find(has_text).copied();
         drop(model);
@@ -237,20 +237,17 @@ impl<V: View> App<V> {
             let button = button.unwrap_or_else(|| panic!("{text:?} is not in {alert:?}"));
             return crate::answered(alert.id, button);
         }
-        let mut id = self.find(text, |node| node.kind != Some(Kind::Screen) && node.enabled);
+        let mut id = self.find(text, |node| node.kind != Some(Kind::Screen));
         while let Some(node) = self.model.borrow().nodes.get(&id)
             && !node.tappable
         {
             id = node.parent;
         }
-        let model = self.model.borrow();
-        let toggle = model
-            .nodes
-            .get(&id)
-            .filter(|node| node.kind == Some(Kind::Toggle));
-        let on = toggle.map(|node| !node.on);
-        drop(model);
-        match on {
+        let switched = match self.model.borrow().nodes.get(&id) {
+            Some(node) if node.kind == Some(Kind::Toggle) => Some(!node.on),
+            _ => None,
+        };
+        match switched {
             Some(on) => crate::toggled(id, on),
             None => crate::tap(id),
         }
@@ -259,31 +256,26 @@ impl<V: View> App<V> {
     #[track_caller]
     pub fn type_in(&self, placeholder: &str, text: &str) {
         let id = self.find(placeholder, |node| {
-            let kind = node.kind.unwrap_or(Kind::Text);
-            let accepts = [Kind::Field, Kind::Screen, Kind::Date, Kind::Native];
-            node.enabled && accepts.contains(&kind)
+            matches!(
+                node.kind,
+                Some(Kind::Field | Kind::Screen | Kind::Date | Kind::Native)
+            )
         });
         crate::input(id, text.into());
     }
 
     #[track_caller]
     pub fn choose(&self, label: &str, option: &str) {
-        let id = self.find(label, |node| {
-            node.kind == Some(Kind::Select) && node.enabled
-        });
+        let id = self.find(label, |node| node.kind == Some(Kind::Select));
         let options = self.model.borrow().nodes[&id].options.clone();
         let index = options.iter().position(|text| text == option);
-        crate::chosen(
-            id,
-            index.unwrap_or_else(|| panic!("{option:?} is not in {options:?}")),
-        );
+        let index = index.unwrap_or_else(|| panic!("{option:?} is not in {options:?}"));
+        crate::chosen(id, index);
     }
 
     #[track_caller]
     pub fn slide(&self, label: &str, value: f64) {
-        let id = self.find(label, |node| {
-            node.kind == Some(Kind::Slider) && node.enabled
-        });
+        let id = self.find(label, |node| node.kind == Some(Kind::Slider));
         crate::slid(id, value);
     }
 
@@ -299,10 +291,10 @@ impl<V: View> App<V> {
     pub fn select(&self, tab: &str) {
         let mut model = self.model.borrow_mut();
         let index = model.tabs.iter().position(|section| section.title == tab);
-        model.current = index.unwrap_or_else(|| panic!("there is no section {tab:?}"));
-        let current = model.current;
+        let index = index.unwrap_or_else(|| panic!("there is no section {tab:?}"));
+        model.current = index;
         drop(model);
-        crate::selected(current);
+        crate::selected(index);
     }
 
     pub fn back(&self) {

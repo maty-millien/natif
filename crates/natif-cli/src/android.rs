@@ -6,12 +6,41 @@ use std::process::{Command, Stdio};
 
 use crate::app::{App, Permission, release};
 use crate::template::{android_text, fill, quoted, xml};
-use crate::{Result, assets, empty_folder, icons, output, run};
+use crate::{Result, assets, copy_into, empty_folder, icons, output, run};
 
 pub const PHONE: (&str, &str) = ("aarch64-linux-android", "arm64-v8a");
 pub const COMPUTER: (&str, &str) = ("x86_64-linux-android", "x86_64");
 
 const WAIT_FOR_BOOT: &str = "until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 1; done";
+
+macro_rules! files {
+    ($($path:literal: $source:literal,)*) => {
+        &[$(($path, include_str!($source))),*]
+    };
+}
+
+const FILES: &[(&str, &str)] = files! {
+    "AndroidManifest.xml": "../templates/AndroidManifest.xml",
+    "build.gradle.kts": "../templates/build.gradle.kts",
+    "settings.gradle.kts": "../templates/settings.gradle.kts",
+    "gradle.properties": "../templates/gradle.properties",
+    "res/xml/natif_paths.xml": "../templates/natif_paths.xml",
+    "rules.pro": "../templates/rules.pro",
+    "kotlin/Main.kt": "../../natif-android/kotlin/Main.kt",
+    "kotlin/Fields.kt": "../../natif-android/kotlin/Fields.kt",
+    "kotlin/Natif.kt": "../../natif-android/kotlin/Natif.kt",
+    "kotlin/Network.kt": "../../natif-android/kotlin/Network.kt",
+    "kotlin/Node.kt": "../../natif-android/kotlin/Node.kt",
+    "kotlin/Storage.kt": "../../natif-android/kotlin/Storage.kt",
+    "kotlin/Views.kt": "../../natif-android/kotlin/Views.kt",
+    "kotlin/Motion.kt": "../../natif-android/kotlin/Motion.kt",
+    "kotlin/Layouts.kt": "../../natif-android/kotlin/Layouts.kt",
+    "kotlin/Device.kt": "../../natif-android/kotlin/Device.kt",
+    "kotlin/Icons.kt": "../../natif-android/kotlin/Icons.kt",
+    "kotlin/Assets.kt": "../templates/Assets.kt",
+    "res/values/theme.xml": "../templates/theme.xml",
+    "res/values-night/theme.xml": "../templates/theme-night.xml",
+};
 
 pub struct Tools {
     pub java: PathBuf,
@@ -166,12 +195,7 @@ fn project(
             include_str!("../templates/Components.kt"),
         )?;
     }
-    for file in components {
-        fs::copy(
-            &file,
-            project.join("kotlin/app").join(file.file_name().unwrap()),
-        )?;
-    }
+    copy_into(&project.join("kotlin/app"), &components)?;
     if let Some(icon) = &app.icon {
         icons::android(icon, &project.join("res"))?;
     }
@@ -206,82 +230,7 @@ fn project(
         ("fonts", fonts),
         ("icons", icons),
     ];
-    for (path, template) in [
-        (
-            "AndroidManifest.xml",
-            include_str!("../templates/AndroidManifest.xml"),
-        ),
-        (
-            "build.gradle.kts",
-            include_str!("../templates/build.gradle.kts"),
-        ),
-        (
-            "settings.gradle.kts",
-            include_str!("../templates/settings.gradle.kts"),
-        ),
-        (
-            "gradle.properties",
-            include_str!("../templates/gradle.properties"),
-        ),
-        (
-            "res/xml/natif_paths.xml",
-            include_str!("../templates/natif_paths.xml"),
-        ),
-        ("rules.pro", include_str!("../templates/rules.pro")),
-        (
-            "kotlin/Main.kt",
-            include_str!("../../natif-android/kotlin/Main.kt"),
-        ),
-        (
-            "kotlin/Fields.kt",
-            include_str!("../../natif-android/kotlin/Fields.kt"),
-        ),
-        (
-            "kotlin/Natif.kt",
-            include_str!("../../natif-android/kotlin/Natif.kt"),
-        ),
-        (
-            "kotlin/Network.kt",
-            include_str!("../../natif-android/kotlin/Network.kt"),
-        ),
-        (
-            "kotlin/Node.kt",
-            include_str!("../../natif-android/kotlin/Node.kt"),
-        ),
-        (
-            "kotlin/Storage.kt",
-            include_str!("../../natif-android/kotlin/Storage.kt"),
-        ),
-        (
-            "kotlin/Views.kt",
-            include_str!("../../natif-android/kotlin/Views.kt"),
-        ),
-        (
-            "kotlin/Motion.kt",
-            include_str!("../../natif-android/kotlin/Motion.kt"),
-        ),
-        (
-            "kotlin/Layouts.kt",
-            include_str!("../../natif-android/kotlin/Layouts.kt"),
-        ),
-        (
-            "kotlin/Device.kt",
-            include_str!("../../natif-android/kotlin/Device.kt"),
-        ),
-        (
-            "kotlin/Icons.kt",
-            include_str!("../../natif-android/kotlin/Icons.kt"),
-        ),
-        ("kotlin/Assets.kt", include_str!("../templates/Assets.kt")),
-        (
-            "res/values/theme.xml",
-            include_str!("../templates/theme.xml"),
-        ),
-        (
-            "res/values-night/theme.xml",
-            include_str!("../templates/theme-night.xml"),
-        ),
-    ] {
+    for (path, template) in FILES {
         fs::write(project.join(path), fill(template, &values)?)?;
     }
     Ok(project)

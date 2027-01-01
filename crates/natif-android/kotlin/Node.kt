@@ -63,8 +63,8 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
         private set
     val maxWidth = number("max_width")?.dp
     val grow = json.optBoolean("grow")
-    val align = name("align")
-    val justify = name("justify")
+    val align = json.text("align")
+    val justify = json.text("justify")
     var background = color("background")
         private set
     var color = color("color")
@@ -73,12 +73,12 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
         private set
     var border = json.optJSONArray("border")?.let { it.getDouble(0).dp to Rgb(it.getJSONObject(1)) }
         private set
-    val shadow = name("shadow")
-    val font = name("font")
-    val weight = name("weight")
-    val textAlign = name("text_align")
+    val shadow = json.text("shadow")
+    val font = json.text("font")
+    val weight = json.text("weight")
+    val textAlign = json.text("text_align")
     val maxLines = number("max_lines")?.toInt() ?: Int.MAX_VALUE
-    val place = when (name("place")) {
+    val place = when (json.text("place")) {
         "TopStart" -> Alignment.TopStart
         "Top" -> Alignment.TopCenter
         "TopEnd" -> Alignment.TopEnd
@@ -92,7 +92,7 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     }
 
     val columns = number("columns")?.toInt() ?: 1
-    val family = name("family")
+    val family = json.text("family")
     val textSize = number("text_size")
     val animate = number("animate")?.toInt()
     var gradient = json.optJSONObject("gradient")?.let(::Gradient)
@@ -106,9 +106,11 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     var offset = json.optJSONArray("offset")?.let { DpOffset(it.getDouble(0).dp, it.getDouble(1).dp) } ?: DpOffset.Zero
         private set
 
-    fun over(base: Style) = Style(JSONObject(base.json.toString())).also { merged ->
-        json.keys().forEach { if (!json.isNull(it) && (it != "radius" || radius > 0.dp)) merged.json.put(it, json.get(it)) }
-    }.let { Style(it.json) }
+    fun over(base: Style): Style {
+        val merged = JSONObject(base.json.toString())
+        json.keys().forEach { if (!json.isNull(it) && (it != "radius" || radius > 0.dp)) merged.put(it, json.get(it)) }
+        return Style(merged)
+    }
 
     fun after(old: Style, part: Float, still: Boolean) = (clone() as Style).apply {
         opacity = lerp(old.opacity, opacity, part)
@@ -135,7 +137,6 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     @Composable fun stroke() = border?.let { (width, color) -> BorderStroke(width, color.now()) }
 
     private fun number(name: String) = json.optDouble(name).takeUnless { it.isNaN() }?.toFloat()
-    private fun name(name: String) = if (json.isNull(name)) null else json.getString(name)
     private fun color(name: String) = json.optJSONObject(name)?.let(::Rgb)
 }
 

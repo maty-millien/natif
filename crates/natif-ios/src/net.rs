@@ -151,9 +151,7 @@ pub fn load_image(node: &Rc<Node>) {
 }
 
 fn show_image(node: &Node, image: Option<&UIImage>) {
-    if let Some(inner) = &*node.inner.borrow()
-        && let Some(view) = inner.downcast_ref::<UIImageView>()
-    {
+    if let Some(view) = node.inner_as::<UIImageView>() {
         view.setImage(image);
     }
     node.refresh();

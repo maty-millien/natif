@@ -61,10 +61,9 @@ pub fn attach(id: Id) {
         }
         if nodes[&id].kind.is_some() {
             let (parent, index) = position(nodes, id);
-            let child = id;
             send(Op::Insert {
                 parent,
-                child,
+                child: id,
                 index,
             });
         }
@@ -100,9 +99,9 @@ fn remove(id: Id) {
     NODES.with_borrow_mut(|nodes| {
         let parent = nodes[&id].parent;
         if parent.is_none_or(|parent| nodes.contains_key(&parent)) {
-            visible(nodes, id)
-                .into_iter()
-                .for_each(|id| send(Op::Remove(id)));
+            for id in visible(nodes, id) {
+                send(Op::Remove(id));
+            }
         }
         nodes.remove(&id);
         if let Some(parent) = parent.and_then(|parent| nodes.get_mut(&parent)) {
@@ -118,12 +117,10 @@ pub fn free(id: Id) {
 }
 
 pub fn screen_of(id: Id) -> Id {
-    match read(id, |node| {
+    let parent = read(id, |node| {
         node.parent.filter(|_| node.kind != Some(Kind::Screen))
-    }) {
-        Some(parent) => screen_of(parent),
-        None => id,
-    }
+    });
+    parent.map_or(id, screen_of)
 }
 
 pub fn bind<T: 'static>(id: Id, value: impl Value<T>, prop: fn(T) -> Prop) {

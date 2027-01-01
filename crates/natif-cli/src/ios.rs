@@ -6,7 +6,7 @@ use plist::{Dictionary, Value};
 
 use crate::app::{App, Permission};
 use crate::template::{fill, quoted, xml};
-use crate::{Result, assets, empty_folder, hash, icons, output, run};
+use crate::{Result, assets, copy_into, empty_folder, hash, icons, output, run};
 
 pub const CERTIFICATE: &str = "NATIF_IOS_CERTIFICATE";
 pub const PROFILE: &str = "NATIF_IOS_PROFILE";
@@ -60,13 +60,11 @@ pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
 }
 
 pub fn signing_problems(app: &App) -> Vec<String> {
-    let certificate = certificate(app).err();
-    let profile = profile_problem(app).err();
     let team = app
         .team
         .is_none()
         .then(|| "the Apple team: set team in [package.metadata.natif]".into());
-    let errors = [certificate, profile];
+    let errors = [certificate(app).err(), profile_problem(app).err()];
     team.into_iter()
         .chain(errors.into_iter().flatten().map(|error| error.to_string()))
         .collect()
@@ -244,12 +242,8 @@ fn build_packages(
     let project = components.join(hash(manifest.as_bytes()));
     empty_folder(&project.join("Sources"))?;
     fs::write(project.join("Package.swift"), manifest)?;
-    for file in app.files("src/native/ios", "swift")? {
-        fs::copy(
-            &file,
-            project.join("Sources").join(file.file_name().unwrap()),
-        )?;
-    }
+    let files = app.files("src/native/ios", "swift")?;
+    copy_into(&project.join("Sources"), &files)?;
     let destination = match sdk {
         "iphoneos" => "generic/platform=iOS",
         _ => "generic/platform=iOS Simulator",

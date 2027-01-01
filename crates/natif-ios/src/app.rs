@@ -61,6 +61,10 @@ pub fn with_node(id: Id, action: impl FnOnce(&Rc<Node>)) {
     }
 }
 
+fn controller(id: Id) -> Option<Retained<UIViewController>> {
+    node(id)?.controller.clone()
+}
+
 pub fn theme() -> Theme {
     app().theme.get().unwrap()
 }
@@ -166,13 +170,13 @@ impl App {
                 later(|| self.show_pages());
             }
             Op::Push { screen, .. } => {
-                let screen = node(screen).and_then(|node| node.controller.clone());
+                let screen = controller(screen);
                 self.change_pages(|pages| pages.extend(screen));
             }
             Op::Pop => self.change_pages(|pages| {
                 pages.pop();
             }),
-            Op::Panel(id) => self.set_panel(node(id).and_then(|node| node.controller.clone())),
+            Op::Panel(id) => self.set_panel(controller(id)),
             Op::ClosePanel => self.set_panel(None),
             Op::Alert(alert) => self.alert(alert),
             Op::Fetch(id, request) => net::fetch(id, request),
@@ -212,7 +216,7 @@ impl App {
                 item.setTitleTextAttributes_forState(font.as_deref(), UIControlState::Normal);
                 navigation.setTabBarItem(Some(&item));
             }
-            let pages = vec![node(tab.screen)?.controller.clone()?];
+            let pages = vec![controller(tab.screen)?];
             Some(Stack { navigation, pages })
         });
         self.stacks.replace(stacks.collect());

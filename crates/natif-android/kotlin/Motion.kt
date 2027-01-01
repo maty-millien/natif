@@ -35,8 +35,7 @@ internal fun family(name: String?): FontFamily? {
 
 @Composable
 internal fun typography(): Typography {
-    val theme = if (Natif.theme.isNull("family")) null else Natif.theme.getString("family")
-    val family = family(theme) ?: return Typography()
+    val family = family(Natif.theme.text("family")) ?: return Typography()
     return with(Typography()) {
         copy(
             displaySmall = displaySmall.copy(fontFamily = family),

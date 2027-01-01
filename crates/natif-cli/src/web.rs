@@ -111,7 +111,7 @@ fn components(app: &App, target_dir: &Path, folder: &Path, release: bool) -> Res
     fs::create_dir_all(folder)?;
     if app.web.packages.is_empty() {
         for file in &files {
-            fs::write(folder.join(hashed(file)?), fs::read(file)?)?;
+            fs::copy(file, folder.join(hashed(file)?))?;
         }
     } else {
         bundle(app, target_dir, &files, folder, release)?;

@@ -245,12 +245,10 @@ pub fn open(address: &str) {
         }
         let (tab, start) = with(|nav| {
             let tab_of = |page: &Page| nav.tabs.iter().position(|tab| tab[0].path == page.path);
-            let root = pages.iter().rposition(|page| tab_of(page).is_some());
-            match root {
-                Some(root) => (tab_of(&pages[root]).unwrap_or_default(), root + 1),
-                None if pages.is_empty() => (0, 0),
-                None => (nav.current, 0),
-            }
+            let mut indexed = pages.iter().enumerate().rev();
+            let root = indexed.find_map(|(index, page)| Some((tab_of(page)?, index + 1)));
+            let fallback = if pages.is_empty() { 0 } else { nav.current };
+            root.unwrap_or((fallback, 0))
         });
         if with(|nav| nav.current != tab) {
             selected(tab);
@@ -300,12 +298,10 @@ type Choice = (String, Role, Rc<dyn Fn()>);
 
 fn ask(title: impl Into<String>, message: impl Into<String>, choices: Vec<Choice>) {
     let id = new_id();
-    let mut buttons = vec![];
-    let mut actions = vec![];
-    for (title, role, action) in choices {
-        buttons.push(AlertButton { title, role });
-        actions.push(action);
-    }
+    let choices = choices.into_iter();
+    let (buttons, actions) = choices
+        .map(|(title, role, action)| (AlertButton { title, role }, action))
+        .unzip();
     with(|nav| nav.alerts.insert(id, actions));
     let (title, message) = (title.into(), message.into());
     batch(|| {

@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.*
-import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -143,5 +142,7 @@ object Natif {
 
 @Suppress("UNCHECKED_CAST")
 internal fun <T> JSONArray.items() = List(length()) { get(it) as T }
+
+internal fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)
 
 private fun JSONObject.entry(action: (String, Any) -> Unit) = keys().next().let { action(it, get(it)) }

@@ -25,10 +25,10 @@ impl Project {
             "tools",
             "java/bin",
             "sdk/platform-tools",
+            "sdk/ndk/29/toolchains",
         ] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
-        fs::create_dir_all(root.join("sdk/ndk/29/toolchains")).unwrap();
         for tool in [
             "tools/cargo",
             "tools/rustc",
@@ -64,6 +64,12 @@ crate-type = ["lib", "cdylib"]
 "#
         );
         fs::write(self.0.join("Cargo.toml"), manifest).unwrap();
+    }
+
+    fn change_icon(&self) {
+        let mut icon = default_icon();
+        icon.put_pixel(512, 512, Rgba([0; 4]));
+        icon.save(self.0.join("i.png")).unwrap();
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -181,9 +187,7 @@ fn the_app_icon_is_checked_and_resized() {
     let web = ["build", "web"];
     project.expect_error(&web, "still the default one");
 
-    let mut icon = default_icon();
-    icon.put_pixel(512, 512, Rgba([0; 4]));
-    icon.save(project.0.join("i.png")).unwrap();
+    project.change_icon();
     project.run(&web);
     for size in [32, 180, 192, 512] {
         let icon = project.image(&format!("target/dist/notes/web/icon-{size}.png"));
@@ -278,9 +282,7 @@ domains = ["notes.a.com"]
 team = "TEAM"
 fingerprints = ["AA:BB"]"#;
     let project = Project::new("site", settings);
-    let mut icon = default_icon();
-    icon.put_pixel(512, 512, Rgba([0; 4]));
-    icon.save(project.0.join("i.png")).unwrap();
+    project.change_icon();
     for (folder, file) in [
         ("assets/fonts", "YoungSerif-Regular.ttf"),
         ("assets/icons", "filter.svg"),
