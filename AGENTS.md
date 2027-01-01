@@ -1,4 +1,9 @@
 - After completing your task, always run `scripts/check.sh`.
+- Write clean, readable code in as few lines as possible.
+- Reuse existing code before writing new code. Never duplicate logic.
+- Remove dead code, including anything your change makes unused.
+- Pick the simplest solution. No abstractions, options or fallbacks for needs that don't exist yet.
+- Fix the root cause, not the symptom.
 - Don't write comments in code unless asked.
 - Write only integration tests.
 - When you finish testing, always shut down the iOS simulators and Android emulators you started, and quit the Simulator and Device Hub apps.
