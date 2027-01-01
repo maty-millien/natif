@@ -8,13 +8,14 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::data::{Query, States, set_states};
 use crate::device::Photo;
 use crate::files::File;
+use crate::list::Scroller;
 use crate::menu::{Item, show_items};
 use crate::native::{decode, encode};
 use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
 use crate::protocol::{
-    Align, Autofill, Capitals, Description, Header, Icon, Id, Input, Kind, Mode, Moment,
-    MomentKind, Op, Part, Prop, ReturnKey, SHIPPED, Theme,
+    Align, Autofill, Capitals, Description, Header, Icon, Id, ImageLoading, Input, Kind, Mode,
+    Moment, MomentKind, Op, Part, Prop, ReturnKey, SHIPPED, Theme,
 };
 use crate::runtime::{State, current_scope, effect, in_scope, on_close, send, spawn, within};
 use crate::style::colors::{Accent, Danger};
@@ -169,6 +170,7 @@ pub struct Element<K> {
     pub(crate) errors: Vec<Rc<dyn Fn(Id) -> Option<String>>>,
     descriptions: Vec<Change<Description>>,
     limits: Vec<Change<Moment>>,
+    loading: Vec<Change<ImageLoading>>,
     marker: PhantomData<K>,
 }
 
@@ -234,6 +236,7 @@ impl<K: 'static> Element<K> {
             errors: vec![],
             descriptions: vec![],
             limits: vec![],
+            loading: vec![],
             marker: PhantomData,
         }
     }
@@ -330,6 +333,10 @@ impl<K: 'static> Element<K> {
 impl<K: 'static> View for Element<K> {
     fn build(self, parent: Id) {
         let id = create(Some(self.kind), Some(parent));
+        if !self.loading.is_empty() {
+            let loading = all_of(ImageLoading::default(), self.loading);
+            bind(id, loading, Prop::Loading);
+        }
         self.setup.into_iter().for_each(|setup| setup(id));
         if !self.layers.is_empty() {
             bind(id, move || resolve(id, &self.layers), Prop::Style);
@@ -401,13 +408,50 @@ impl Element<Text> {
 }
 
 pub fn image(source: impl Value<String>) -> Element<Image> {
-    Element::new(Kind::Image).set(source, |source: String| {
-        let is_shipped = !source.is_empty() && !source.contains([':', '/']);
-        Prop::Source(match is_shipped {
-            true => format!("{SHIPPED}{source}"),
-            false => source,
+    Element::new(Kind::Image).set(source, |source: String| Prop::Source(image_address(source)))
+}
+
+fn image_address(source: String) -> String {
+    let is_shipped = !source.is_empty() && !source.contains([':', '/']);
+    match is_shipped {
+        true => format!("{SHIPPED}{source}"),
+        false => source,
+    }
+}
+
+impl Element<Image> {
+    fn loads(mut self, change: impl Fn(&mut ImageLoading) + 'static) -> Self {
+        self.loading.push(Box::new(change));
+        self
+    }
+
+    pub fn header(self, name: impl Into<String>, value: impl Value<String>) -> Self {
+        let name = name.into();
+        self.loads(move |loading| {
+            let value = value.read();
+            if !value.is_empty() {
+                loading.headers.push((name.clone(), value));
+            }
         })
-    })
+    }
+
+    pub fn placeholder(self, image: impl Into<String>) -> Self {
+        let image = image_address(image.into());
+        self.loads(move |loading| loading.placeholder = Some(image.clone()))
+    }
+
+    pub fn preview(self, source: impl Value<String>) -> Self {
+        self.loads(move |loading| loading.preview = Some(image_address(source.read())))
+    }
+
+    pub fn failed(self, image: impl Into<String>) -> Self {
+        let image = image_address(image.into());
+        self.loads(move |loading| loading.failed = Some(image.clone()))
+    }
+
+    pub fn fade(self) -> Self {
+        self.loads(|loading| loading.fade = true)
+    }
 }
 
 pub fn icon(icon: impl Value<Icon>) -> Element<Plain> {
@@ -801,6 +845,12 @@ impl<C> Screen<C> {
         let button = self.actions.pop();
         let button = button.expect("put .badge after the header button it belongs to");
         self.actions.push(button.badge(badge));
+        self
+    }
+
+    pub fn scroller(mut self, scroller: Scroller) -> Self {
+        self.setup
+            .push(Box::new(move |id| scroller.follow(id, |_| None)));
         self
     }
 

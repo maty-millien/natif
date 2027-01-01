@@ -197,7 +197,7 @@ fn sign(app: &App, bundle: &Path, device: &str) -> Result<PathBuf> {
         include_str!("../templates/project.pbxproj"),
     )?;
     let entitlements = folder.join("app.entitlements");
-    plist::to_file_xml(&entitlements, &declared(app)?)?;
+    plist::to_file_xml(&entitlements, &declared(app, false)?)?;
     let team = app.team.as_deref().unwrap_or_default();
     let setting = |name: &str, value: &Path| format!("{name}={}", value.display());
     run(Command::new("xcodebuild")
@@ -231,7 +231,7 @@ pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
         std::env::var(PROFILE)?,
         bundle.join("embedded.mobileprovision"),
     )?;
-    plist::to_file_xml(&entitlements, &rights(app)?)?;
+    plist::to_file_xml(&entitlements, &rights(app, true)?)?;
     let certificate = certificate(app)?;
     let sign = || {
         let mut codesign = Command::new("codesign");
@@ -293,7 +293,7 @@ fn profile_problem(app: &App) -> Result {
     let expires = profile
         .get("ExpirationDate")
         .and_then(plist::Value::as_date);
-    let declared = declared(app)?;
+    let declared = declared(app, true)?;
     let mut names = declared.as_object().into_iter().flat_map(Map::keys);
     let problem =
         if granted("application-identifier").and_then(plist::Value::as_string) != Some(&id) {
@@ -312,7 +312,7 @@ fn profile_problem(app: &App) -> Result {
     Err(format!("a valid profile: {path} {problem}").into())
 }
 
-fn rights(app: &App) -> Result<Value> {
+fn rights(app: &App, release: bool) -> Result<Value> {
     let team = app.team.as_deref().unwrap_or("SIMULATOR0");
     let id = format!("{team}.{}", app.id);
     let mut rights = json!({
@@ -320,18 +320,22 @@ fn rights(app: &App) -> Result<Value> {
         "com.apple.developer.team-identifier": team,
         "keychain-access-groups": [id],
     });
-    let declared = declared(app)?;
+    let declared = declared(app, release)?;
     add_settings(&mut rights, declared.as_object().unwrap(), "entitlements")?;
     Ok(rights)
 }
 
-fn declared(app: &App) -> Result<Value> {
+fn declared(app: &App, release: bool) -> Result<Value> {
     let links = app.domains.iter().map(|name| format!("applinks:{name}"));
     let links: Vec<_> = links.collect();
     let mut rights = match links.is_empty() {
         true => json!({}),
         false => json!({ "com.apple.developer.associated-domains": links }),
     };
+    if app.push {
+        let server = if release { "production" } else { "development" };
+        rights["aps-environment"] = server.into();
+    }
     add_settings(&mut rights, &app.ios.entitlements, "entitlements")?;
     Ok(rights)
 }
@@ -367,7 +371,7 @@ fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
     };
     if target == SIMULATOR {
         let entitlements = target_dir.join(format!("{}.entitlements", app.output));
-        plist::to_file_xml(&entitlements, &rights(app)?)?;
+        plist::to_file_xml(&entitlements, &rights(app, false)?)?;
         links.push(format!(
             "-Wl,-sectcreate,__TEXT,__entitlements,{}",
             entitlements.display()

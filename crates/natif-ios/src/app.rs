@@ -15,17 +15,21 @@ use objc2_foundation::{
 };
 use objc2_ui_kit::*;
 
-use natif_core::{Device, Host, Id, Mode, Op, PanelShape, Store, Tab, Theme, Weight, Window};
+use natif_core::{
+    Device, Host, Id, Mode, Op, Orientation, PanelShape, ScrollTo, Store, Tab, Theme, Weight,
+    Window,
+};
 
 use crate::events::Events;
 use crate::node::Node;
 use crate::toast::Shown;
-use crate::{device, disk, native, net, screen, share, storage, style};
+use crate::{device, disk, native, net, notify, screen, share, storage, style};
 
 pub struct App {
     pub mtm: MainThreadMarker,
     pub events: Retained<Events>,
     pub session: Retained<NSURLSession>,
+    pub private: Retained<NSURLSession>,
     pub loads: RefCell<HashMap<Id, Option<Retained<NSURLSessionDataTask>>>>,
     pub images: Retained<NSCache<NSString, UIImage>>,
     window: RefCell<Option<Retained<UIWindow>>>,
@@ -48,6 +52,9 @@ pub struct App {
     nodes: RefCell<HashMap<Id, Rc<Node>>>,
     theme: Cell<Option<Theme>>,
     pub mode: Cell<Mode>,
+    pub orientation: Cell<Orientation>,
+    pub aims: RefCell<HashMap<Id, (ScrollTo, bool)>>,
+    pub addresses: RefCell<Vec<Id>>,
     pub shown: Cell<Option<Window>>,
     pub dark: Cell<Option<bool>>,
 }
@@ -59,7 +66,7 @@ pub struct Stack {
 }
 
 thread_local! {
-    static APP: OnceCell<&'static App> = const { OnceCell::new() };
+    pub static APP: OnceCell<&'static App> = const { OnceCell::new() };
 }
 
 pub fn app() -> &'static App {
@@ -178,7 +185,7 @@ impl App {
 
     fn new(mtm: MainThreadMarker) -> Self {
         let events = Events::new(mtm);
-        let tabs = UITabBarController::new(mtm);
+        let tabs = screen::tabs(mtm);
         tabs.setMode(UITabBarControllerMode::TabSidebar);
         tabs.setDelegate(Some(ProtocolObject::from_ref(&*events)));
         unsafe {
@@ -192,7 +199,8 @@ impl App {
         Self {
             mtm,
             events,
-            session: net::session(),
+            session: net::session(true),
+            private: net::session(false),
             loads: RefCell::default(),
             images: net::image_cache(),
             window: RefCell::default(),
@@ -215,6 +223,9 @@ impl App {
             nodes: RefCell::default(),
             theme: Cell::default(),
             mode: Cell::default(),
+            orientation: Cell::default(),
+            aims: RefCell::default(),
+            addresses: RefCell::default(),
             shown: Cell::default(),
             dark: Cell::default(),
         }
@@ -227,6 +238,11 @@ impl App {
                 screen::apply_mode();
                 later(screen::report);
             }
+            Op::Orientation(orientation) => screen::turn(orientation),
+            Op::Channels(_) => {}
+            Op::Notify(id, notification) => notify::send(id, notification),
+            Op::CancelNotification(id) => notify::cancel(id),
+            Op::PushToken(id) => notify::push_address(id),
             Op::Theme(theme) => {
                 self.theme.set(Some(theme));
                 self.tint();
@@ -251,6 +267,7 @@ impl App {
                 });
             }
             Op::Rows(id, keys) => with_node(id, |node| node.set_rows(keys)),
+            Op::Scroll(id, to) => self.scroll_to(id, to),
             Op::Tabs(tabs) => self.build_tabs(tabs),
             Op::Select(tab) => {
                 self.selected.set(tab);
@@ -414,6 +431,7 @@ impl App {
         }
         later(|| {
             app().focus_waiting();
+            app().scroll_waiting();
             app().place_toast();
         });
     }

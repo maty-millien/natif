@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Device.activity = this
         val fresh = Natif.launch(application)
+        Device.hold()
         dress()
         measure()
         if (savedInstanceState == null) {
@@ -142,6 +143,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun follow(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        intent.getStringExtra("page")?.let { return Natif.open(it.encodeToByteArray()) }
         val link = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
         val host = if (link.scheme == "https") "" else link.encodedAuthority.orEmpty()
         val path = "/" + (host + link.encodedPath.orEmpty()).trimStart('/')
@@ -313,6 +316,13 @@ internal fun PageView(page: Node, bars: WindowInsets, fit: ((Int) -> Unit)? = nu
         val refreshes = page.props["Refreshable"] == true
         val refreshing = page.props["Refreshing"] == true
         val pull = rememberPullToRefreshState()
+        LaunchedEffect(page.jump) {
+            val jump = page.jump?.takeIf { it.take() } ?: return@LaunchedEffect
+            if (jump.goal == "Top") shrinking.state.heightOffset = 0f
+            if (!page.flows) content.firstNotNullOfOrNull { it.findList() }?.jump = Jump(jump.goal) else page.scrollTo {
+                if (jump.goal == "Top") 0 else page.scroll.maxValue
+            }
+        }
         Box(
             Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()
                 .pullToRefresh(refreshing, pull, refreshes) { Natif.pull(page) },

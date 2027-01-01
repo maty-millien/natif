@@ -1,8 +1,8 @@
 #![cfg(feature = "live")]
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use natif::test::App;
+use natif::test::{App, ScrollTo};
 use natif::*;
 use natif_core::{live, restart};
 
@@ -145,4 +145,80 @@ fn a_reloaded_page_reads_its_simple_values_from_text() {
     app.expect("typed Some(3) All 1");
     app.expect("[0, 1] taps");
     app.expect("Ann");
+}
+
+thread_local! {
+    static EVENTS: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+}
+
+fn note_event(name: &str) -> impl Fn() + use<> {
+    let event = format!("{name}{}", VERSION.get());
+    move || EVENTS.with_borrow_mut(|events| events.push(event.clone()))
+}
+
+fn greet(id: &str) {
+    let note = note_event(id);
+    notify(Notification::new(id, "Hello", ""), move |_| note());
+}
+
+#[page("/mails")]
+fn mails() -> impl View {
+    let note = note_event("page");
+    listen_native("page", (), move |_: Result<u8, String>| note());
+    let (place, count) = (scroller(), state(0));
+    let delete = move || count.update(|count| *count += 1);
+    let mails = vec![(1_u64, "Today"), (2, "Older")];
+    screen("Mails").content((
+        button("Again", || greet("start")),
+        button("End", move || place.to_end()),
+        text(move || format!("{} deleted", count.get())),
+        list(
+            mails,
+            |mail| mail.0,
+            |mail| text(format!("Mail {}", mail.0)),
+        )
+        .groups(|mail| mail.1)
+        .swipes(move |_| vec![swipe("Delete", Icon::Delete, delete)])
+        .scroller(place),
+    ))
+}
+
+fn mail_app() -> impl View {
+    let note = note_event("app");
+    listen_native("app", (), move |_: Result<u8, String>| note());
+    every(1000, note_event("timer"));
+    greet("start");
+    after(100, || greet("later"));
+    sections([section("Mails", Icon::Mail, mails())])
+}
+
+#[test]
+fn what_the_former_code_started_has_ended() {
+    VERSION.set(1);
+    let app = App::launch(mail_app);
+    app.wait(100);
+    let notifications = app.notifications().len();
+    assert_eq!(notifications, 2);
+    app.reply(Ok(""));
+    app.reply(Ok(""));
+    app.wait(900);
+    assert_eq!(EVENTS.take(), ["start1", "later1", "timer1"]);
+    app.swipe("Mail 2", "Delete");
+
+    VERSION.set(2);
+    live::set_same_types(true);
+    restart(mail_app);
+    app.wait(1000);
+    app.send_native("app", Ok(json!(1)));
+    app.send_native("page", Ok(json!(1)));
+    let events = ["start2", "later2", "timer2", "app2", "page2"];
+    assert_eq!(EVENTS.take(), events);
+    app.expect("1 deleted");
+    app.expect("Older");
+    app.tap("End");
+    assert_eq!(app.scrolled(), Some(ScrollTo::End));
+
+    app.tap("Again");
+    app.reply(Ok(""));
+    assert_eq!(EVENTS.take(), ["start2"]);
 }

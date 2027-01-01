@@ -112,7 +112,15 @@ fn capture(media: &NSString, done: impl Fn(Answer) + 'static) {
 }
 
 fn notifications(id: Id) {
-    let request = RcBlock::new(move |answer, _| reply(id, granted(answer)));
+    allow_notifications(id, move |answer| reply(id, answer));
+}
+
+pub fn allow_notifications(id: Id, done: impl Fn(Answer) + Clone + 'static) {
+    if !NOTIFICATIONS {
+        return undeclared(id, Permission::Notifications);
+    }
+    let asked = done.clone();
+    let request = RcBlock::new(move |answer, _| asked(granted(answer)));
     notification_status(move |status| match status {
         UNAuthorizationStatus::NotDetermined => {
             UNUserNotificationCenter::currentNotificationCenter()
@@ -123,8 +131,8 @@ fn notifications(id: Id) {
                     &request,
                 )
         }
-        UNAuthorizationStatus::Denied => reply(id, Err("blocked")),
-        _ => reply(id, Ok(String::new())),
+        UNAuthorizationStatus::Denied => done(Err("blocked")),
+        _ => done(Ok(String::new())),
     });
 }
 

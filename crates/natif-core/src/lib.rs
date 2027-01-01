@@ -10,6 +10,7 @@ mod message;
 mod native;
 mod nav;
 mod node;
+mod notify;
 mod protocol;
 mod rich;
 mod runtime;
@@ -39,8 +40,8 @@ pub mod api {
     };
     pub use crate::device::{
         AppState, Location, PermissionState, Photo, Refusal, app_state, ask, choose_photo,
-        is_online, location, network, on_app_state, open_link, open_settings, permission,
-        take_photo,
+        is_online, location, network, on_app_state, open_link, open_settings, orientation,
+        permission, take_photo,
     };
     pub use crate::files::{
         Clip, File, FileError, app_file, choose_file, choose_files, copy_image, copy_text,
@@ -50,7 +51,7 @@ pub mod api {
     pub use crate::form::{
         Focus, Form, Rule, close_keyboard, focus, form, is_email, min_length, required, rule,
     };
-    pub use crate::list::list;
+    pub use crate::list::{Scroller, Swipe, list, scroller, swipe};
     #[cfg(feature = "live")]
     pub use crate::live::state;
     pub use crate::menu::{Item, item, menu, submenu};
@@ -61,10 +62,13 @@ pub mod api {
         close_panel, confirm, confirm_leave, encode, go, go_full, on_page_hidden, on_page_shown,
         open, panel, panel_sized, replace, section, sections, toast, toast_action,
     };
+    pub use crate::notify::{
+        Day, cancel_notification, cancel_notifications, channel, channels, notify, push_address,
+    };
     pub use crate::protocol::{
-        Align, Autofill, Capitals, Device, DeviceKind, Direction, Fit, Icon, Input, Justify, Mode,
-        Network, PanelShape, PanelSize, Part, Permission, Place, Request, ReturnKey, Role,
-        Shadow as Size, Shadow::*, Share, System, Theme, Window,
+        Align, Autofill, Capitals, Channel, Device, DeviceKind, Direction, Fit, Icon, Input,
+        Justify, Mode, Network, Notification, Orientation, PanelShape, PanelSize, Part, Permission,
+        Place, Request, ReturnKey, Role, Shadow as Size, Shadow::*, Share, System, Theme, Window,
     };
     pub use crate::rich::{Span, rich_text, span, span_icon};
     #[cfg(not(feature = "live"))]
@@ -187,6 +191,7 @@ entries! {
     chosen(id: Id, index: usize) {
         node::handle(id, |node| node.choose.clone(), |choose| choose(index))
     }
+    swiped(row: Id, index: usize) { chosen(row, index) }
     slid(id: Id, value: f64) {
         node::handle(id, |node| node.slide.clone(), |slide| slide(value))
     }

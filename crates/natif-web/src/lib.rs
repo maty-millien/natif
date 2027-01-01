@@ -5,15 +5,15 @@ mod icons;
 mod live;
 mod style;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use js_sys::{Array, Reflect, Uint8Array};
 use natif_core::{
-    Alert, Autofill, Capitals, Description, Device, DeviceKind, Edges, Host, Icon, Id, Input, Kind,
-    Level, MenuItem, Mode, Moment, MomentKind, Network, Op, Part, Prop, Request, Response, Role,
-    SHIPPED, Span, Store, System, Toast, Touch, View, Work,
+    Alert, Autofill, Capitals, Description, Device, DeviceKind, Edges, Group, Host, Icon, Id,
+    Input, Kind, Level, MenuItem, Mode, Moment, MomentKind, Network, Op, Orientation, Part, Prop,
+    Request, Response, Role, SHIPPED, Span, Store, Swipe, System, Toast, Touch, View, Work,
 };
 use serde::Serialize;
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
@@ -28,6 +28,7 @@ thread_local! {
     static OPENING: Cell<bool> = const { Cell::new(false) };
     static WANTED: Cell<Option<Id>> = const { Cell::new(None) };
     static FOCUSED: Cell<Option<Id>> = const { Cell::new(None) };
+    static GROUPS: RefCell<HashMap<Id, Vec<Group>>> = RefCell::default();
     static LEAVING: Cell<Option<bool>> = const { Cell::new(None) };
     static HAPPENED: Closure<dyn Fn(Id, bool, String)> = Closure::new(|id, ok, text| {
         spawn_local(async move { natif_core::happened(id, if ok { Ok(text) } else { Err(text) }) })
@@ -73,6 +74,13 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
         let detail = Array::from(&event.detail());
         let number = |index| detail.get(index).as_f64().unwrap() as usize;
         natif_core::answered(number(0), number(1));
+    });
+    listen(&window, "visit", |event: CustomEvent| {
+        natif_core::open(&event.detail().as_string().unwrap())
+    });
+    listen(&window, "swiped", |event: CustomEvent| {
+        let index = event.detail().as_f64().unwrap() as usize;
+        natif_core::swiped(id(&target(&event)), index);
     });
     listen(&window, "dark", |_: Event| shaded());
     listen(&window, "double", |event: Event| {
@@ -143,6 +151,13 @@ extern "C" {
     fn show_image(node: &Element);
     fn show_file(image: &Element, address: &str);
     fn limit(field: &Element, composing: bool) -> bool;
+    fn set_plan(image: &Element, plan: String);
+    fn show_planned(image: &Element, source: &str);
+    fn scroll(node: &Element, to: String);
+    fn turn(orientation: &str);
+    #[wasm_bindgen(catch)]
+    async fn notify(notification: String) -> Result<JsValue, JsValue>;
+    fn cancel_notification(id: Option<String>);
     fn show_toast(toast: String);
     fn place_toast();
     fn set_menu(button: &Element, menu: &Element);
@@ -177,6 +192,20 @@ impl Host for Web {
                     Mode::Light => "light",
                     Mode::Dark => "dark",
                 }),
+                Op::Orientation(orientation) => turn(match orientation {
+                    Orientation::Free => "",
+                    Orientation::Portrait => "portrait",
+                    Orientation::Landscape => "landscape",
+                }),
+                Op::Channels(_) => {}
+                Op::Notify(id, notification) => reply(id, notify(json(&notification))),
+                Op::CancelNotification(id) => cancel_notification(id),
+                Op::PushToken(id) => reply(id, async { Err("unavailable".into()) }),
+                Op::Scroll(id, to) => {
+                    if let Some(node) = get(id) {
+                        scroll(&node, json(&to));
+                    }
+                }
                 Op::Create(id, kind) => create(id, kind),
                 Op::Set(id, prop) => {
                     if let Some(node) = get(id) {
@@ -189,6 +218,7 @@ impl Host for Web {
                     index,
                 } => insert(&find(parent), &find(child), index),
                 Op::Remove(id) => {
+                    GROUPS.with_borrow_mut(|all| all.remove(&id));
                     if let Some(node) = get(id) {
                         popped |= node.matches(".stack > *").unwrap();
                         node.remove();
@@ -463,6 +493,16 @@ fn update(node: &Element, prop: Prop) {
             mark(node, "data-large", header.large);
             mark(node, "data-bare", header.hidden);
         }
+        Prop::Loading(loading) => set_plan(control, json(&loading)),
+        Prop::Groups(groups) => {
+            GROUPS.with_borrow_mut(|all| all.insert(id(node), groups));
+            let list = node.clone();
+            spawn_local(async move { title_groups(&list) });
+        }
+        Prop::Swipes(swipes) => {
+            write(node, "swipes", swipe_actions(node, &swipes));
+            dress_row(node);
+        }
         Prop::AtStart(at_start) => mark(node, "data-start", at_start),
         Prop::Guarded(guarded) => mark(node, "data-guarded", guarded),
         Prop::Value(value) => {
@@ -600,6 +640,9 @@ fn update(node: &Element, prop: Prop) {
         }
         Prop::On(on) => write(control, "checked", on),
         Prop::Enabled(enabled) => write(control, "disabled", !enabled),
+        Prop::Source(source) if read(control, "plan").is_truthy() => {
+            show_planned(control, &source);
+        }
         Prop::Source(source) => match source.strip_prefix(SHIPPED) {
             Some(name) => {
                 control.remove_attribute("src").unwrap();
@@ -1036,7 +1079,99 @@ fn place(parent: &Element, child: &Element, index: usize) {
     }
 }
 
+fn list_rows(list: &Element) -> Array {
+    let children = Array::from(&list.children());
+    children.filter(&mut |child, _, _| {
+        let child: Element = child.unchecked_into();
+        child.has_attribute("data-key")
+    })
+}
+
+fn remove_titles(list: &Element) {
+    while let Some(title) = list.query_selector(":scope > .group").unwrap() {
+        title.remove();
+    }
+}
+
+fn title_groups(list: &Element) {
+    remove_titles(list);
+    let groups = GROUPS.with_borrow(|all| all.get(&id(list)).cloned());
+    let rows = list_rows(list);
+    for Group { title: text, start } in groups.unwrap_or_default() {
+        let Ok(row) = rows.get(start as u32).dyn_into::<Element>() else {
+            continue;
+        };
+        let title = document().create_element("li").unwrap();
+        title.set_class_name("group");
+        let heading = append(&title, "p");
+        set(&heading, "role", "heading");
+        set(&heading, "aria-level", "2");
+        heading.set_text_content(Some(&text));
+        list.insert_before(&title, Some(&row)).unwrap();
+    }
+}
+
+fn swipe_actions(row: &Element, swipes: &[Swipe]) -> Element {
+    let holder = document().create_element("div").unwrap();
+    for class in ["swipes start", "swipes end"] {
+        let strip = append(&holder, "div");
+        strip.set_class_name(class);
+        set(&strip, "aria-hidden", "true");
+    }
+    let mut items = vec![];
+    for (index, swipe) in swipes.iter().enumerate() {
+        let side = if swipe.at_start { ".start" } else { ".end" };
+        let button = append(&part(&holder, side), "button");
+        set(&button, "tabindex", "-1");
+        set(&button, "data-index", &index.to_string());
+        set(&button, "style", &style::filled(swipe.color));
+        button.set_inner_html(&format!("<i>{}</i><span></span>", icons::svg(swipe.icon)));
+        part(&button, "span").set_text_content(Some(&swipe.title));
+        items.push(MenuItem {
+            index,
+            title: swipe.title.clone(),
+            icon: Some(swipe.icon),
+            danger: false,
+            enabled: true,
+            checked: false,
+            items: vec![],
+        });
+    }
+    if !items.is_empty() {
+        let more = append(&holder, "button");
+        more.set_class_name("more");
+        set(&more, "aria-label", "Actions");
+        set(&more, "aria-haspopup", "menu");
+        mark(&more, "data-menu", true);
+        more.set_inner_html(&format!("<i>{}</i>", icons::svg(Icon::More)));
+        let menu = menu(row, &items);
+        mark(&menu, "data-swipes", true);
+        set_menu(&more, &menu);
+    }
+    holder
+}
+
+fn dress_row(content: &Element) {
+    let Some(row) = content
+        .parent_element()
+        .filter(|row| row.tag_name() == "LI")
+    else {
+        return;
+    };
+    while let Some(old) = content.next_element_sibling() {
+        old.remove();
+    }
+    if let Ok(holder) = read(content, "swipes").dyn_into::<Element>() {
+        content.remove_attribute("style").unwrap();
+        mark(&row, "data-swipes", holder.child_element_count() > 2);
+        while let Some(part) = holder.first_element_child() {
+            row.append_child(&part).unwrap();
+        }
+    }
+}
+
 fn rows(list: &Element, keys: &[u64]) {
+    remove_titles(list);
     let children = list.children();
     let mut old: HashMap<String, Element> = (0..children.length())
         .filter_map(|index| children.item(index))
@@ -1057,6 +1192,7 @@ fn rows(list: &Element, keys: &[u64]) {
             spawn_local(async move { natif_core::free_row(id(&content)) });
         }
     }
+    title_groups(list);
     observe(list.clone());
 }
 
@@ -1071,9 +1207,10 @@ fn watch(list: &Element) {
             let row = entry.target();
             if let Some(list) = row.parent_element().filter(|_| entry.is_intersecting()) {
                 observer.unobserve(&row);
-                let index = Array::from(&list.children()).index_of(&row, 0);
+                let index = list_rows(&list).index_of(&row, 0);
                 let content = find(natif_core::row(id(&list), index as usize));
                 row.append_child(&content).unwrap();
+                dress_row(&content);
                 focus_wanted();
             }
         }
@@ -1099,6 +1236,7 @@ fn watch(list: &Element) {
 fn push(stack: &Element, screen: Id, path: &str) {
     let screen = find(screen);
     set(&screen, "data-path", path);
+    write(&screen, "born", js_sys::Date::now());
     stack.append_child(&screen).unwrap();
 }
 
@@ -1294,7 +1432,10 @@ fn click(event: MouseEvent) {
             let number = |node: &Element, name| node.get_attribute(name).unwrap().parse().unwrap();
             let (owner, index) = (number(&menu, "data-owner"), number(&item, "data-index"));
             close_menu();
-            natif_core::chosen(owner, index);
+            match menu.has_attribute("data-swipes") {
+                true => natif_core::swiped(owner, index),
+                false => natif_core::chosen(owner, index),
+            }
         }
     } else if let Some(button) = target.closest("[data-menu]").unwrap() {
         toggle_menu(&button);

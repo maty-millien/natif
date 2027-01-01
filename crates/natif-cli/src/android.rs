@@ -26,12 +26,16 @@ macro_rules! files {
     };
 }
 
+const PUSH_LIBRARY: &str = "com.google.firebase:firebase-messaging:26.0.3";
+const PUSH_PLUGIN: (&str, &str) = ("com.google.gms.google-services", "4.6.0");
+
 const FILES: &[(&str, &str)] = files! {
     "AndroidManifest.xml": "../templates/AndroidManifest.xml",
     "build.gradle.kts": "../templates/build.gradle.kts",
     "settings.gradle.kts": "../templates/settings.gradle.kts",
     "gradle.properties": "../templates/gradle.properties",
     "res/xml/natif_paths.xml": "../templates/natif_paths.xml",
+    "res/drawable/natif_bell.xml": "../templates/bell.xml",
     "rules.pro": "../templates/rules.pro",
     "kotlin/Main.kt": "../../natif-android/kotlin/Main.kt",
     "kotlin/Fields.kt": "../../natif-android/kotlin/Fields.kt",
@@ -40,6 +44,8 @@ const FILES: &[(&str, &str)] = files! {
     "kotlin/Controls.kt": "../../natif-android/kotlin/Controls.kt",
     "kotlin/Dates.kt": "../../natif-android/kotlin/Dates.kt",
     "kotlin/Panel.kt": "../../natif-android/kotlin/Panel.kt",
+    "kotlin/Lists.kt": "../../natif-android/kotlin/Lists.kt",
+    "kotlin/Notices.kt": "../../natif-android/kotlin/Notices.kt",
     "kotlin/Natif.kt": "../../natif-android/kotlin/Natif.kt",
     "kotlin/Network.kt": "../../natif-android/kotlin/Network.kt",
     "kotlin/Node.kt": "../../natif-android/kotlin/Node.kt",
@@ -380,7 +386,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         }
     }
 
-    let (packages, manifests) = copy_packages(app, &project)?;
+    let (mut packages, manifests) = copy_packages(app, &project)?;
     if let Some(icon) = &app.icon {
         icons::android(icon, &project.join("res"))?;
     }
@@ -401,10 +407,29 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         Some(_) => "android:icon=\"@mipmap/icon\"",
         None => "",
     };
-    let libraries = app.android.libraries.iter();
+    let mut libraries: Vec<&str> = app.android.libraries.iter().map(|name| &**name).collect();
+    let plugins = app.android.plugins.iter();
+    let mut plugins: Vec<_> = plugins
+        .map(|plugin| (&*plugin.id, &*plugin.version))
+        .collect();
+    let mut push = "";
+    if app.push {
+        if !app.android.files.contains_key("google-services.json") {
+            return Err("push needs the google-services.json file of Firebase. Add it to files in [package.metadata.natif.android]".into());
+        }
+        if !plugins.iter().any(|(id, _)| *id == PUSH_PLUGIN.0) {
+            plugins.push(PUSH_PLUGIN);
+        }
+        libraries.push(PUSH_LIBRARY);
+        packages.insert_str(0, "startPush()\n    ");
+        push = include_str!("../templates/push.xml");
+        let code = include_str!("../../natif-android/kotlin/Push.kt");
+        fs::write(project.join("kotlin/Push.kt"), code)?;
+    }
+    let libraries = libraries.into_iter();
     let libraries = libraries.map(|name| format!("implementation({})\n", quoted(name)));
-    let plugins = app.android.plugins.iter().map(|plugin| {
-        let (id, version) = (quoted(&plugin.id), quoted(&plugin.version));
+    let plugins = plugins.into_iter().map(|(id, version)| {
+        let (id, version) = (quoted(id), quoted(version));
         format!("id({id}) version {version}\n    ")
     });
     let (fonts, icons, images) = resources(app, &project.join("res"))?;
@@ -425,6 +450,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         ("ndk", quoted(&ndk)),
         ("signing", signing.into()),
         ("permissions", permissions(app)),
+        ("push", push.into()),
         ("libraries", libraries.collect::<String>() + drawer),
         ("drawings", drawings),
         ("plugins", plugins.collect()),
@@ -578,7 +604,7 @@ fn permissions(app: &App) -> String {
             Permission::Camera => &["CAMERA"][..],
             Permission::Microphone => &["RECORD_AUDIO"],
             Permission::Location => &["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
-            Permission::Notifications => &["POST_NOTIFICATIONS"],
+            Permission::Notifications => &["POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"],
         });
     let mut lines: String = declared
         .map(|name| format!("android.permission.{name}"))

@@ -38,7 +38,10 @@ impl Node {
                 .setAccessibilityElementsHidden(access.unread.get(), mtm);
             let words = if access.grouped.get() {
                 self.words(true)
-            } else if self.tappable.get() || (is_described && inner.is_none()) {
+            } else if self.tappable.get()
+                || (is_described && inner.is_none())
+                || !self.swipes.borrow().is_empty()
+            {
                 self.words(false)
             } else {
                 None
@@ -48,6 +51,7 @@ impl Node {
                 self.view.setIsAccessibilityElement(is_item, mtm);
             }
             let target = inner.as_ref().filter(|_| !is_item).unwrap_or(&self.view);
+            self.describe_swipes(target);
             let label = access.label.borrow().clone();
             if (label.is_some() || is_described) && !is_item {
                 let has_links = rich.as_ref().is_some_and(|text| text.has_links());

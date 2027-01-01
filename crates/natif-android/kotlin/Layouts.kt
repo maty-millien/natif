@@ -294,34 +294,6 @@ internal object ListSize : LayoutModifier {
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
 }
 
-@Composable
-internal fun FlowingList(list: Node, modifier: Modifier) {
-    val page = list.page
-    val heights = list.heights
-    var top by remember { mutableStateOf<Int?>(null) }
-    val placed = Modifier.onGloballyPositioned { top = page.content?.localPositionOf(it)?.y?.roundToInt() }
-    SubcomposeLayout(modifier.then(placed)) { limits ->
-        val side = 16.dp.roundToPx()
-        val width = Constraints.fixedWidth(limits.maxWidth + 2 * side)
-        val typical = if (heights.isEmpty()) 56.dp.roundToPx() else heights.values.average().roundToInt()
-        val window = page.scroll.viewportSize
-        val near = top?.let { page.scroll.value - it }?.let { it - window / 2..it + window * 3 / 2 }
-        var end = 0
-        val rows = list.keys.mapIndexedNotNull { index, key ->
-            val start = end
-            val height = heights[key] ?: typical
-            val row = if (near != null && start <= near.last && start + height >= near.first) {
-                subcompose(key) { ListRow(list, key, index) }.firstOrNull()?.measure(width)
-            } else {
-                null
-            }
-            if (row != null) heights[key] = row.height
-            end += row?.height ?: height
-            row?.let { start to it }
-        }
-        layout(limits.maxWidth, end) { rows.forEach { (start, row) -> row.placeRelative(-side, start) } }
-    }
-}
 
 private val rigid = setOf("Button", "Icon", "Spinner", "Toggle", "Menu")
 private val described = setOf("Field", "Select", "Date", "Checkbox", "Radio")

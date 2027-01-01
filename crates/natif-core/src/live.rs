@@ -7,9 +7,10 @@ use std::rc::Rc;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, from_str, from_value, json, to_value};
 
-use crate::native::Bytes;
+use crate::native::{Bytes, encode};
 use crate::runtime::{self, State, current_scope, on_cleanup};
-use crate::{Id, Response, nav};
+use crate::task::after;
+use crate::{Id, Notification, Response, nav};
 
 type Name = (String, Vec<usize>, usize);
 
@@ -18,6 +19,8 @@ struct Live {
     page: String,
     made: BTreeMap<Id, Id>,
     answers: HashMap<String, Response>,
+    notified: HashMap<String, String>,
+    repeated: HashMap<String, String>,
     kept: HashMap<Name, Rc<dyn Any>>,
     is_restoring: bool,
     same_types: bool,
@@ -71,6 +74,23 @@ pub fn answer(file: &str) -> Option<Response> {
     })
 }
 
+pub fn was_notified(notification: &Notification) -> bool {
+    let (id, content) = (notification.id.clone(), encode(notification));
+    with(|live| {
+        let is_repeated = live.repeated.remove(&id).as_ref() == Some(&content);
+        live.notified.insert(id, content);
+        is_repeated
+    })
+}
+
+pub fn forget_notifications(id: Option<&str>) {
+    with(|live| {
+        for known in [&mut live.notified, &mut live.repeated] {
+            known.retain(|known, _| id.is_some_and(|id| id != known));
+        }
+    });
+}
+
 pub fn set_same_types(same: bool) {
     with(|live| live.same_types = same);
 }
@@ -90,6 +110,7 @@ pub fn keep() {
     with(|live| {
         live.page.clear();
         live.kept = kept;
+        live.repeated = live.notified.clone();
         live.is_restoring = true;
     });
 }
@@ -99,7 +120,10 @@ pub fn forget() {
         live.kept.clear();
         live.is_restoring = false;
     });
+    after(START, || with(|live| live.repeated.clear()));
 }
+
+const START: u32 = 1000;
 
 struct Basic {
     id: TypeId,
@@ -132,6 +156,7 @@ fn is_basic(id: TypeId) -> bool {
 type Written = (
     Vec<(Name, usize, Value)>,
     Vec<(String, u16, Headers, Bytes)>,
+    HashMap<String, String>,
 );
 type Headers = Vec<(String, String)>;
 
@@ -149,12 +174,17 @@ pub fn write() -> String {
             let body = Bytes(answer.body.clone());
             (file, answer.status, &answer.headers, body)
         });
-        json!((values.collect::<Vec<_>>(), answers.collect::<Vec<_>>())).to_string()
+        json!((
+            values.collect::<Vec<_>>(),
+            answers.collect::<Vec<_>>(),
+            &live.notified
+        ))
+        .to_string()
     })
 }
 
 pub fn read(text: &str) {
-    let Ok((values, answers)) = from_str::<Written>(text) else {
+    let Ok((values, answers, notified)) = from_str::<Written>(text) else {
         return;
     };
     let basics = basics();
@@ -175,6 +205,8 @@ pub fn read(text: &str) {
     with(|live| {
         live.kept = values.collect();
         live.answers = answers.collect();
+        live.notified = notified.clone();
+        live.repeated = notified;
         live.is_restoring = true;
     });
 }

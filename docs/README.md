@@ -44,6 +44,8 @@ In a simulator, an emulator or a browser, a saved change to the Rust code shows 
 | **Text, numbers, true or false**, and an `Option` or a `Vec` of them | Kept |
 | **Your own types** | Kept if only the inside of functions changed. Any change to a type, trait, constant or import makes them start again. In a browser, they always start again |
 | **An open panel** | Closed |
+| **Timers, tasks and native listeners** | Stopped, then started again by the new code |
+| **A notification sent at the start of the app** | Not sent again if it is the same |
 | **Other tabs on iPhone** | Their pages stay, but their scroll position returns to the top |
 
 Values are found again by their order in the page. If you add a `state` above another one of the same type, they can be exchanged until the next restart.
@@ -123,7 +125,7 @@ A screen function runs once. After that, only what reads a changed value is upda
 |---|---|
 | `screen(title)` | `.search(placeholder, state)`, `.action(icon, label, action)`, `.refreshes(query)`, `.content(view)` |
 | `text(value)`, `icon(Icon::Heart)`, `spinner()` | |
-| `image(source)` | `.fit(Fit::Inside)`. The source is a web address, a photo, or the name of an image of the app |
+| `image(source)` | `.fit(Fit::Inside)`, and the settings below. The source is a web address, a photo, or the name of an image of the app |
 | `button(title, action)` | `.icon`, `.plain`, `.danger` |
 | `rich_text(vec![...])` | Several styles in one paragraph, see below |
 | `field(state)` | `.kind(Input::Password)`, `.placeholder`, `.on_submit`. The others are in "Fields and forms" |
@@ -139,7 +141,7 @@ A screen function runs once. After that, only what reads a changed value is upda
 | `grid(columns, views)` | Equal columns. `.gap`, and `.md(style().columns(4))` for wide windows |
 | `row(views)`, `col(views)` | `.gap`, `.align`, `.justify`. A row can scroll sideways with `.scrolls()`, or continue on the next line with `.wrap()` |
 | `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)`, or a distance from an edge such as `.top(8.0)` |
-| `list(items, key, row)` | `.empty(view)`, and `.on_end(action)` to load more rows |
+| `list(items, key, row)` | `.empty(view)`, `.on_end(action)` to load more rows, `.groups`, `.swipes` and `.scroller`, see below |
 
 - An image fills its space and is cropped. `Fit::Inside` shows all of it, and `Fit::Natural` keeps its own size.
 - A page with one list keeps the rest of its content in place, and the list scrolls. With several lists, even empty ones, or with a list in a `grid`, the whole page scrolls. Only the rows near the screen are created. In a `row`, a list takes the free width. A list cannot be inside a row of another list.
@@ -156,7 +158,25 @@ A screen function runs once. After that, only what reads a changed value is upda
 - `action_sheet(title, message, [choice("Delete", Role::Danger, action)])` shows a list of choices. Cancel is added for you.
 - `.badge(state)` puts a small number on any view, a section, or the header button written just before. It takes an `Option<String>`, and an empty text shows a dot. `count_badge("3")` is the same pill alone, to put in a `row`.
 - A `screen` also accepts `.large_title()`, `.no_header()`, `.title_view(view)`, `.start_action(icon, label, action)` for a button on the other side, and `.menu(icon, label, items)`.
+- While an image loads, `.placeholder("grey")` shows an image of the app, and `.preview(address)` shows a tiny image, blurred. `.failed("broken")` is shown if it cannot be loaded, and `.fade()` makes it appear softly.
+- `.header("Authorization", token)` loads a private image. If the value changes, the image loads again. An empty value is not sent.
 - `on_end` runs when one of the last 5 rows is created, then only after the rows have changed.
+
+```rust
+let place = scroller();
+
+list(mails, |mail| mail.id, mail_row)
+    .groups(|mail| mail.day.clone())
+    .swipes(move |mail| vec![
+        swipe("Delete", Icon::Delete, move || remove(mail.id)).danger(),
+        swipe("Pin", Icon::Pin, move || pin(mail.id)).at_start(),
+    ])
+    .scroller(place)
+```
+
+- `groups` shows a title each time it changes from one row to the next, so sort the items first.
+- `swipes` are the actions shown when a row is swiped. Without `.at_start()`, they are at the end of the row. `.color(color)` changes their color.
+- `place.to_top()`, `place.to_end()` and `place.to(&mail.id)` scroll the list. Give `to` the same type as the key of the list. `.scroller(place)` also works on a `screen`, for the top and the end.
 
 ```rust
 rich_text(vec![
@@ -291,6 +311,7 @@ col((text("Pasta").semibold(), text("15 min").small().color(Muted)))
 | Know the device | `device()` gives `system`, `system_version`, `kind`, `model`, `memory`, `id`, `app_version` and `app_build` |
 | Use one value per system | `per_system("iPhone", "Android", "Web")` |
 | Read the size of the window | `window()` gives `width`, `height`, `safe` (the edges to avoid) and `density`. `is_landscape()` is true when it is wider than tall |
+| Keep the screen upright | `orientation(Orientation::Portrait)`, `Landscape` or `Free`. Most browsers refuse it |
 
 `window()` and `is_landscape()` can be followed in `move ||`.
 
@@ -746,9 +767,58 @@ location = "Show the shops near you"
 </details>
 
 <details>
+<summary><b>Notifications</b></summary>
+
+```rust
+let reminder = Notification::new("order-7", "Your order", "It is ready")
+    .opens(order(7))
+    .daily("08:00");
+
+notify(reminder, |result| ...);
+```
+
+| When | Code |
+|---|---|
+| Now | Nothing to add |
+| After a delay | `.after(60_000)`, in milliseconds |
+| At a date | `.at("2027-01-31T18:30")`. A date already past gives `Refusal::Past` |
+| Every day, or every week | `.daily("08:00")`, `.weekly(Day::Monday, "08:00")` |
+
+- Add `notifications` to the permissions, as above. `notify` asks the user when needed.
+- The first text is an id. A notification with the same id replaces the former one, and `cancel_notification("order-7")` removes it. `cancel_notifications()` removes them all.
+- Times are those of the device. Android can show a notification a few minutes late.
+- On Android, users can turn off each kind of notification. List the kinds in `app()` with `channels([channel("orders", "Your orders").urgent()])`, and choose one with `.channel("orders")`.
+- On the web, only `now` and `.after` work, while the site is open.
+
+#### From a server
+
+`push_address(|result| ...)` gives the address of the device. Send it to your server. It can change, so send it at each start of the app. On the web, it gives `Unavailable`.
+
+```toml
+[package.metadata.natif]
+push = true
+
+[package.metadata.natif.android]
+files = { "google-services.json" = "google-services.json" }
+```
+
+| System | To prepare | What the server sends |
+|---|---|---|
+| **iPhone** | With a paid Apple developer account, set `team`, turn on Push Notifications for the app identifier, make a new App Store profile, and create an APNs key (a `.p8` file) | To Apple's service (APNs): `{ "aps": { "alert": { "title": "...", "body": "..." } }, "page": "/orders/7" }` |
+| **Android** | Create a Firebase project with an Android app that has the same `id` as yours, and put its `google-services.json` next to `Cargo.toml` | To Google's service (FCM): `{ "message": { "token": "...", "notification": { "title": "...", "body": "..." }, "data": { "page": "/orders/7" } } }` |
+
+- The phone shows the message by itself. A tap opens the page written in `page`.
+- `push_address` does not ask for the permission. Ask for it first with `ask(Permission::Notifications, ...)`.
+- For iPhone, send the message by HTTP/2 to `https://api.push.apple.com/3/device/ADDRESS`, or to `api.sandbox.push.apple.com` for an app opened with `cargo run ios`. The headers are `apns-topic` with the `id` of the app, `apns-push-type: alert`, `apns-priority: 10`, and `authorization: bearer TOKEN`, a token (JWT) signed with the key. `"sound": "default"` inside `aps` adds a sound.
+- For Android, send the message to `https://fcm.googleapis.com/v1/projects/PROJECT/messages:send`, with an access token of the Firebase service account. Inside `message`, `"android": { "notification": { "channel_id": "orders", "tag": "order-7" } }` chooses the channel, and replaces the former message with the same `tag`.
+- An Android phone without Google Play services gives `Unavailable`.
+
+</details>
+
+<details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select` or a `menu`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. `badge` gives the badge of a section or a view. Files are kept in memory. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select` or a `menu`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. `badge` gives the badge of a section or a view. `swipe("Mail 2", "Delete")` runs the action of a row, `scrolled` gives the last place asked, `notifications` lists those that were sent, and `orientation` gives the one asked. Files are kept in memory. See `examples/recipes/src/tests.rs`.
 
 </details>
 
@@ -777,7 +847,7 @@ fingerprints = ["12:34:..."]
 | `build` | Increase it for each file sent to a store. The `NATIF_BUILD` variable replaces it |
 | `icon` | PNG of 1024 by 1024 pixels. The other sizes are made from it |
 | `launch` | Optional. The screen shown while the app opens, see below |
-| `orientation` | Optional. `"portrait"` or `"landscape"` keeps the app in this direction. iPads and Android tablets ignore it, and on the web it only works once the site is installed |
+| `orientation` | Optional. `"portrait"` or `"landscape"` keeps the app in this direction from its launch. In the code, `orientation(...)` can change it later: on Android it replaces this setting, and on iPhone it can only choose among the directions allowed here. To change direction in the code, leave this setting out. iPads and Android tablets ignore it, and on the web it only works once the site is installed |
 | `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
 | `domains` | Optional. Links to these sites open the app |
 | `team` | Apple team ID. Needed for a real iPhone, to publish on iPhone, and for `domains` |

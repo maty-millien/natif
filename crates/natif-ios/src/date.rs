@@ -67,7 +67,11 @@ fn day(value: &str) -> Option<Retained<NSDateComponents>> {
     Some(components)
 }
 
-fn parts(date: &NSDate) -> Retained<NSDateComponents> {
+pub fn moment(text: &str) -> Option<Retained<NSDate>> {
+    read(MomentKind::DateTime, text)
+}
+
+pub fn parts(date: &NSDate) -> Retained<NSDateComponents> {
     let units = NSCalendarUnit::Year
         | NSCalendarUnit::Month
         | NSCalendarUnit::Day

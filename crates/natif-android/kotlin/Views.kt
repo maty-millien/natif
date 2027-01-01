@@ -4,7 +4,6 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -13,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
@@ -51,10 +51,14 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -165,7 +169,7 @@ private fun BareView(node: Node, outer: Modifier, tappable: Boolean) {
         "Select" -> SelectView(node, style, placed)
         "Date" -> DateView(node, style, placed)
         "Native" -> NativeView(node, if (style.height == null) box.height(200.dp) else box)
-        "Image" -> ImageView(node.props["Source"] as String, style, box)
+        "Image" -> ImageView(node.props["Source"] as String, node.props["Loading"] as JSONObject?, style, box)
         "Icon" -> Icon(icon(node.icon!!), null, box, style.color?.now() ?: LocalContentColor.current)
         "Spinner" -> CircularProgressIndicator(sized, style.color?.now() ?: MaterialTheme.colorScheme.primary)
         "List" -> ListView(node, sized)
@@ -251,28 +255,69 @@ private fun TextStyle.dressed(style: Style) = merge(
 )
 
 @Composable
-private fun ImageView(source: String, style: Style, modifier: Modifier) {
+private fun ShippedImage(source: String, style: Style, modifier: Modifier) {
+    val context = LocalContext.current
+    val name = source.removePrefix("asset:")
+    val image = remember(name) {
+        drawings[name]?.invoke(context)
+            ?: images[name]?.let { BitmapFactory.decodeResource(context.resources, it) }?.let { BitmapPainter(it.asImageBitmap()) }
+    }
+    if (image != null) {
+        val room = if (style.fit == "Inside") modifier.ratio(image.intrinsicSize.width / image.intrinsicSize.height) else modifier
+        return Image(image, null, room, contentScale = scale(style))
+    }
+    LaunchedEffect(name) {
+        Log.e("natif", "No image is named $name in assets/images. Write the name without its end, such as .png or @2x")
+    }
+    Box(modifier)
+}
+
+private fun scale(style: Style) = when (style.fit) {
+    "Inside" -> ContentScale.Fit
+    "Natural" -> ContentScale.None
+    else -> ContentScale.Crop
+}
+
+@Composable
+private fun ImageView(source: String, loading: JSONObject?, style: Style, modifier: Modifier) {
+    if (source.startsWith("asset:")) return ShippedImage(source, style, modifier)
+    val placeholder = loading?.text("placeholder")
+    val preview = loading?.text("preview")
+    val failed = loading?.text("failed")
+    val fades = loading?.optBoolean("fade") == true
+    if (placeholder == null && preview == null && failed == null) return LoadedImage(source, loading, fades, style, modifier)
+    var state by remember(source, "${loading.get("headers")}") { mutableStateOf("loading") }
+    LaunchedEffect(state) {
+        if (state != "loaded") return@LaunchedEffect
+        if (fades) delay(300)
+        state = "done"
+    }
+    Box(modifier, propagateMinConstraints = true) {
+        when {
+            state == "failed" -> if (failed != null) ShippedImage(failed, style, Modifier)
+            state == "done" -> Unit
+            preview != null -> AsyncImage(preview, null, Modifier.blur(16.dp), contentScale = scale(style))
+            placeholder != null -> ShippedImage(placeholder, style, Modifier)
+        }
+        if (state != "failed") LoadedImage(source, loading, fades, style, Modifier, preview == null && placeholder == null) { state = it }
+    }
+}
+
+@Composable
+private fun LoadedImage(
+    source: String,
+    loading: JSONObject?,
+    fades: Boolean,
+    style: Style,
+    modifier: Modifier,
+    hasBackground: Boolean = true,
+    tell: (String) -> Unit = {},
+) {
     val context = LocalContext.current
     val inside = style.fit == "Inside"
     val natural = style.fit == "Natural"
-    val scale = if (inside) ContentScale.Fit else if (natural) ContentScale.None else ContentScale.Crop
-    if (source.startsWith("asset:")) {
-        val name = source.removePrefix("asset:")
-        val image = remember(name) {
-            drawings[name]?.invoke(context)
-                ?: images[name]?.let { BitmapFactory.decodeResource(context.resources, it) }?.let { BitmapPainter(it.asImageBitmap()) }
-        }
-        if (image != null) {
-            val room = if (inside) modifier.ratio(image.intrinsicSize.width / image.intrinsicSize.height) else modifier
-            return Image(image, null, room, contentScale = scale)
-        }
-        LaunchedEffect(name) {
-            Log.e("natif", "No image is named $name in assets/images. Write the name without its end, such as .png or @2x")
-        }
-        return Box(modifier)
-    }
     var size by remember(source) { mutableStateOf(Size.Unspecified) }
-    val waiting = if (style.fit in setOf(null, "Fill")) modifier.background(MaterialTheme.colorScheme.surfaceVariant) else modifier
+    val waiting = if (hasBackground && style.fit in setOf(null, "Fill")) modifier.background(MaterialTheme.colorScheme.surfaceVariant) else modifier
     val request = ImageRequest.Builder(context)
     if (source.startsWith("app:")) {
         val file = Files.file(source)
@@ -280,13 +325,24 @@ private fun ImageView(source: String, style: Style, modifier: Modifier) {
     } else {
         request.data(source)
     }
+    val headers = loading?.getJSONArray("headers")?.items<JSONArray>().orEmpty()
+    if (source.startsWith("http") && headers.isNotEmpty()) {
+        val sent = NetworkHeaders.Builder().apply { headers.forEach { add(it.getString(0), it.getString(1)) } }.build()
+        val key = "$source $headers"
+        request.httpHeaders(sent).memoryCacheKey(key).diskCacheKey(key)
+    }
+    if (fades) request.crossfade(300)
     if (natural) request.size(coil3.size.Size.ORIGINAL)
     AsyncImage(
         request.build(),
         null,
         if (inside && size.isSpecified) waiting.ratio(size.width / size.height) else waiting,
-        onSuccess = { size = it.painter.intrinsicSize },
-        contentScale = if (natural) FixedScale(LocalDensity.current.density) else scale,
+        onSuccess = {
+            size = it.painter.intrinsicSize
+            tell("loaded")
+        },
+        onError = { tell("failed") },
+        contentScale = if (natural) FixedScale(LocalDensity.current.density) else scale(style),
     )
 }
 
@@ -377,36 +433,5 @@ private fun NativeView(node: Node, modifier: Modifier) {
         Box(modifier)
     } else {
         component(node.props["Value"] as String? ?: "", { Natif.input(node.id, it.encodeToByteArray()) }, modifier)
-    }
-}
-
-private class LiveRow(val list: Node, val key: Long, index: Int) : RememberObserver {
-    val node = Natif.build(list, key, index)
-
-    override fun onRemembered() = Unit
-    override fun onAbandoned() = onForgotten()
-    override fun onForgotten() {
-        node?.let { Natif.release(list, key, it) }
-    }
-}
-
-@Composable
-private fun ListView(list: Node, modifier: Modifier) {
-    val keys = list.keys
-    val sized = modifier.then(ListSize)
-    if (list.flows) return FlowingList(list, sized)
-    LazyColumn(sized.fillMaxSize(), list.list) {
-        items(keys.size, { keys[it] }) { ListRow(list, keys[it], it, Modifier.animateItem()) }
-    }
-}
-
-@Composable
-internal fun ListRow(list: Node, key: Long, index: Int, modifier: Modifier = Modifier) {
-    val row = remember { LiveRow(list, key, index) }.node ?: return
-    Column(if (row.touchable) modifier.touchable(row) else modifier) {
-        Box(Modifier.heightIn(min = 56.dp).padding(16.dp, 12.dp), Alignment.CenterStart) {
-            NodeView(row, Modifier.fillMaxWidth(), tappable = false)
-        }
-        HorizontalDivider()
     }
 }

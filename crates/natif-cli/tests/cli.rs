@@ -226,6 +226,18 @@ android.libraries = ['a"$b']"#,
         r#"android:label="\@&lt;{{id}}&amp;&quot;&#39;\\n""#,
     );
     project.expect(&format!("{ANDROID}/res/values/icon.xml"), "#124FB8");
+
+    let push = "name = 'N'\nid = 'com.a.notes'\npush = true";
+    project.settings(push);
+    project.launch(&["android"]).wait("google-services.json");
+    fs::write(project.0.join("services.json"), "{}").unwrap();
+    project.settings(&format!(
+        "{push}\nandroid.files = {{ 'google-services.json' = 'services.json' }}"
+    ));
+    project.launch(&["android"]).wait(WATCHING);
+    project.expect(&gradle, "com.google.gms.google-services");
+    project.expect(&format!("{ANDROID}/kotlin/Push.kt"), "PushService");
+    project.expect(&format!("{ANDROID}/AndroidManifest.xml"), "MESSAGING_EVENT");
 }
 
 #[test]

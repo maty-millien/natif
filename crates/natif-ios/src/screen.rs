@@ -3,13 +3,13 @@ use std::ptr::null_mut;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
-use objc2::{MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::*;
 use objc2_ui_kit::*;
 
-use natif_core::{Device, DeviceKind, Edges, Mode, System, Window};
+use natif_core::{Device, DeviceKind, Edges, Mode, Orientation, System, Window};
 
-use crate::app::{app, later};
+use crate::app::{APP, app, later};
 use crate::style;
 
 unsafe extern "C" {
@@ -52,6 +52,42 @@ define_class!(
         }
     }
 );
+
+define_class!(
+    #[unsafe(super(UITabBarController))]
+    #[name = "NatifTabs"]
+    struct Tabs;
+
+    unsafe impl NSObjectProtocol for Tabs {}
+
+    impl Tabs {
+        #[unsafe(method(supportedInterfaceOrientations))]
+        fn orientations(&self) -> UIInterfaceOrientationMask {
+            match APP.with(|app| app.get().map(|app| app.orientation.get())) {
+                Some(Orientation::Portrait) => UIInterfaceOrientationMask::Portrait,
+                Some(Orientation::Landscape) => UIInterfaceOrientationMask::Landscape,
+                _ => unsafe { msg_send![super(self), supportedInterfaceOrientations] },
+            }
+        }
+    }
+);
+
+pub fn tabs(mtm: MainThreadMarker) -> Retained<UITabBarController> {
+    let tabs: Retained<Tabs> = unsafe { msg_send![Tabs::alloc(mtm), init] };
+    tabs.into_super()
+}
+
+pub fn turn(orientation: Orientation) {
+    app().orientation.set(orientation);
+    app().tabs.setNeedsUpdateOfSupportedInterfaceOrientations();
+    if let Some(scene) = app().window().and_then(|window| window.windowScene()) {
+        let wanted = UIWindowSceneGeometryPreferencesIOS::initWithInterfaceOrientations(
+            UIWindowSceneGeometryPreferencesIOS::alloc(),
+            app().tabs.supportedInterfaceOrientations(),
+        );
+        scene.requestGeometryUpdateWithPreferences_errorHandler(&wanted, None);
+    }
+}
 
 pub fn window(scene: &UIWindowScene) -> Retained<UIWindow> {
     let window = AppWindow::alloc(scene.mtm());

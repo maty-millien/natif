@@ -142,6 +142,45 @@
       };
       const permissions = { Camera: "camera", Microphone: "microphone", Location: "geolocation", Notifications: "notifications" };
 
+      const put_image = async (image, source) => {
+        for (const name of ["src", "srcset", "data-image"]) image.removeAttribute(name);
+        if (!source) return;
+        if (source.startsWith("asset:")) {
+          image.dataset.image = source.slice(6);
+          show_image(image);
+        } else if (source.startsWith("app:")) {
+          await natif.show_file(image, source);
+        } else {
+          image.src = source;
+        }
+      };
+      const near = (node) => new Promise((resolve) => {
+        new IntersectionObserver((entries, observer) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          observer.disconnect();
+          resolve();
+        }, { rootMargin: "800px" }).observe(node);
+      });
+      const private_images = new Map();
+      const private_image = async (source, headers) => {
+        const key = JSON.stringify([source, headers]);
+        if (!private_images.has(key)) {
+          const is_safe = headers.every(([name]) => name.toLowerCase() === "authorization");
+          const answer = await fetch(source, { headers, cache: "no-store", redirect: is_safe ? "follow" : "error" });
+          if (!answer.ok) throw answer.status;
+          private_images.set(key, URL.createObjectURL(await answer.blob()));
+          const [oldest] = private_images.keys();
+          if (private_images.size > 100) {
+            URL.revokeObjectURL(private_images.get(oldest));
+            private_images.delete(oldest);
+          }
+        }
+        return private_images.get(key);
+      };
+
+      const notices = new Map();
+      let scrolling;
+
       const worker = URL.createObjectURL(new Blob([
         'import { initSync, work } from "' + location.origin + '{{script}}";',
         'for (const level of ["info", "warn", "error"]) console[level] = (text) => postMessage([level, text]);',
@@ -260,6 +299,90 @@
           return JSON.stringify(text ? { Text: text } : image ? { Image: give(image) } : null);
         },
 
+        scroll: (node, wanted) => queueMicrotask(() => {
+          const to = JSON.parse(wanted);
+          const is_list = node.tagName === "UL";
+          const page = node.closest("section");
+          if (!page) return;
+          const scroller = page.matches(".fixed") ? page.querySelector("ul") : page.querySelector("main");
+          const top_of = (part) => part.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+          const target = () => {
+            const most = scroller.scrollHeight - scroller.clientHeight;
+            const inside = is_list && node !== scroller;
+            let top = to === "End" ? most : 0;
+            if (inside && to === "Top") top = top_of(node);
+            if (inside && to === "End") top = top_of(node) + node.offsetHeight - scroller.clientHeight;
+            if (to.Row !== undefined) {
+              const row = node.querySelectorAll(":scope > [data-key]")[to.Row];
+              let title = row?.previousElementSibling;
+              while (title && !title.matches(".group")) title = title.previousElementSibling;
+              top = row ? top_of(row) - (title?.offsetHeight ?? 0) : scroller.scrollTop;
+            }
+            return Math.max(0, Math.min(top, most));
+          };
+          const still = matchMedia("(prefers-reduced-motion)").matches || Date.now() - page.born < 300;
+          const turn = scrolling = {};
+          const go = (behavior) => scroller.scrollTo({ top: target(), behavior });
+          go(still ? "instant" : "smooth");
+          let [last, calm, right] = [-1, 0, 0];
+          const check = () => {
+            if (scrolling !== turn || !scroller.isConnected) return;
+            calm = scroller.scrollTop === last ? calm + 1 : 0;
+            last = scroller.scrollTop;
+            if (calm > 6) {
+              if (Math.abs(last - target()) > 1) {
+                go("instant");
+                right = 0;
+              } else if (++right > 20) {
+                return;
+              }
+            }
+            requestAnimationFrame(check);
+          };
+          check();
+        }),
+
+        turn(orientation) {
+          const { orientation: screen_orientation } = screen;
+          if (!orientation) return screen_orientation?.unlock?.();
+          screen_orientation?.lock?.(orientation).catch(() => {});
+        },
+
+        async notify(wanted) {
+          const { id, title, body, page, when } = JSON.parse(wanted);
+          const delay = when === "Now" ? 0 : when.After;
+          if (delay === undefined || delay > 2 ** 31 - 1 || !window.Notification) throw "unavailable";
+          await natif.ask("Notifications");
+          natif.cancel_notification(id);
+          const show = () => {
+            const notice = new Notification(title, { body, tag: id });
+            notices.set(id, () => notice.close());
+            notice.onclick = () => {
+              window.focus();
+              notice.close();
+              if (page !== null) dispatchEvent(new CustomEvent("visit", { detail: page }));
+            };
+          };
+          if (delay > 0) {
+            const timer = setTimeout(show, delay);
+            notices.set(id, () => clearTimeout(timer));
+            return "";
+          }
+          try {
+            show();
+          } catch {
+            throw "unavailable";
+          }
+          return "";
+        },
+
+        cancel_notification(id) {
+          for (const key of id === undefined ? [...notices.keys()] : [id]) {
+            notices.get(key)?.();
+            notices.delete(key);
+          }
+        },
+
         show_toast(wanted) {
           const { id, text, button } = JSON.parse(wanted);
           toast?.end(1);
@@ -326,12 +449,12 @@
           });
         },
 
-        toggle_menu(button) {
+        toggle_menu(button, point) {
           const { menu } = button;
           if (shut === button || menu.matches(":popover-open")) return natif.close_menu();
           button.closest("section").append(menu);
           menu.showPopover();
-          const at = button.getBoundingClientRect();
+          const at = point ? new DOMRect(...point, 0, 0) : button.getBoundingClientRect();
           const { width, height } = menu.getBoundingClientRect();
           const from_left = at.left + at.right < innerWidth;
           const left = from_left ? at.left : at.right - width;
@@ -574,6 +697,44 @@
 
         show_image,
 
+        set_plan(image, plan) {
+          image.plan = JSON.parse(plan);
+          if (image.wanted !== undefined) natif.show_planned(image, image.wanted);
+        },
+
+        async show_planned(image, source) {
+          const { headers, placeholder, preview, failed, fade } = image.plan;
+          const turn = image.turn = {};
+          const is_current = () => image.turn === turn;
+          image.wanted = source;
+          const first = preview ?? placeholder;
+          if (image.ready !== source) {
+            await put_image(image, first);
+            if (!is_current()) return;
+            image.blurred?.cancel();
+            const round = getComputedStyle(image).borderRadius;
+            const blurred = { filter: "blur(12px)", clipPath: "inset(0 round " + round + ")" };
+            image.blurred = preview === null ? undefined : image.animate([blurred, blurred], { fill: "forwards" });
+          }
+          await near(image);
+          if (!is_current()) return;
+          let shown = source;
+          try {
+            if (headers.length > 0 && /^https?:/.test(source)) shown = await private_image(source, headers);
+            const test = new Image();
+            await put_image(test, shown);
+            await test.decode();
+            if (is_current()) image.ready = source;
+          } catch {
+            shown = failed ?? first;
+            if (is_current()) image.ready = undefined;
+          }
+          if (!is_current()) return;
+          await put_image(image, shown);
+          if (image.ready || failed !== null) image.blurred?.cancel();
+          if (fade && image.ready) image.animate([{ opacity: 0, offset: 0 }], 300);
+        },
+
         async show_file(image, address) {
           image.dataset.file = address;
           try {
@@ -687,6 +848,88 @@
         held = [];
         touch("pressed", []);
       };
+      for (const name of ["pointerdown", "wheel", "keydown"]) addEventListener(name, () => { scrolling = undefined; }, { passive: true });
+
+      let swipe;
+      let open_row;
+      const WIDTH = 84;
+      const strips = (row) => ({ 1: row.querySelector(":scope > .start"), "-1": row.querySelector(":scope > .end") });
+      const slide = (row, x, animated) => {
+        const way = getComputedStyle(row).direction === "rtl" ? -1 : 1;
+        row.classList.toggle("sliding", animated);
+        row.firstElementChild.style.translate = x === 0 ? "" : x * way + "px";
+        for (const [side, strip] of Object.entries(strips(row))) {
+          const width = Math.max(0, x * side);
+          strip.style.width = width + "px";
+          strip.classList.toggle("full", width > row.offsetWidth * 0.6);
+        }
+        if (x !== 0) open_row = { row, x };
+        else if (open_row?.row === row) open_row = undefined;
+      };
+      const close_row = () => open_row && slide(open_row.row, 0, true);
+      const act = (row, index) => {
+        slide(row, 0, true);
+        row.firstElementChild.dispatchEvent(new CustomEvent("swiped", { detail: Number(index) }));
+      };
+      addEventListener("pointerdown", ({ target, pointerType, button, clientX, clientY }) => {
+        const row = target.closest("li[data-swipes]");
+        if (target.closest(".swipes")) return;
+        const from = open_row?.row === row ? open_row?.x ?? 0 : 0;
+        if (open_row) {
+          ignores_click = open_row.row === row;
+          if (!ignores_click) close_row();
+        }
+        swipe = row && button === 0 && pointerType !== "mouse" ? { row, clientX, clientY, from, x: from } : undefined;
+      });
+      addEventListener("pointermove", ({ clientX, clientY, timeStamp }) => {
+        if (!swipe) return;
+        const { row, from, moving } = swipe;
+        const way = getComputedStyle(row).direction === "rtl" ? -1 : 1;
+        const [x, y] = [(clientX - swipe.clientX) * way, clientY - swipe.clientY];
+        if (!moving && Math.hypot(x, y) < 10) return;
+        if (!moving && Math.abs(y) > Math.abs(x)) {
+          swipe = undefined;
+          return;
+        }
+        if (!moving) {
+          swipe.moving = true;
+          ignores_click = true;
+          release();
+        }
+        const wanted = Math.max(-row.offsetWidth, Math.min(row.offsetWidth, from + x));
+        const strip = strips(row)[Math.sign(wanted)];
+        const next = strip?.childElementCount ? wanted : 0;
+        swipe.speed = (next - swipe.x) / Math.max(1, timeStamp - (swipe.time ?? timeStamp - 16));
+        swipe.time = timeStamp;
+        swipe.x = next;
+        slide(row, next, false);
+      });
+      const end_swipe = (event) => {
+        if (!swipe) return;
+        const { row, moving, x, speed } = swipe;
+        swipe = undefined;
+        if (!moving) return open_row?.row === row && close_row();
+        const strip = strips(row)[Math.sign(x)];
+        if (x === 0 || event.type === "pointercancel") return slide(row, 0, true);
+        if (Math.abs(x) > row.offsetWidth * 0.6) return act(row, strip.firstElementChild.dataset.index);
+        const width = strip.childElementCount * WIDTH;
+        const opens = Math.abs(speed) > 0.3 ? Math.sign(speed) === Math.sign(x) : Math.abs(x) > width / 2;
+        slide(row, opens ? Math.sign(x) * width : 0, true);
+      };
+      addEventListener("pointerup", end_swipe);
+      addEventListener("pointercancel", end_swipe);
+      addEventListener("scroll", close_row, true);
+      addEventListener("click", ({ target }) => {
+        const action = target.closest?.(".swipes button");
+        if (action) act(action.closest("li"), action.dataset.index);
+      });
+      addEventListener("contextmenu", (event) => {
+        const row = event.target.closest("li[data-swipes]");
+        if (!row || event.defaultPrevented || event.target.closest("[data-long]") || ["touch", "pen"].includes(event.pointerType)) return;
+        event.preventDefault();
+        natif.toggle_menu(row.querySelector(":scope > .more"), [event.clientX, event.clientY]);
+      });
+
       addEventListener("pointerup", release);
       addEventListener("pointercancel", release);
       addEventListener("contextmenu", (event) => {
@@ -906,6 +1149,20 @@
       .fixed .row > :is(ul, :has(ul)) { align-self: stretch; }
       li { padding: 12px 16px; border-bottom: 1px solid var(--border); }
       li:empty { height: 72px; }
+      ul { isolation: isolate; }
+      .group { position: sticky; top: 0; z-index: 2; padding-block: 8px; background: var(--surface); color: var(--muted); font-size: .875rem; font-weight: 600; }
+      .scrolls .group { top: -16px; }
+      li[data-swipes] { position: relative; overflow: clip; touch-action: pan-y; }
+      li[data-swipes] * { touch-action: pan-y; }
+      .sliding > * { transition: translate .2s, width .2s; }
+      .swipes { position: absolute; inset-block: 0; display: flex; width: 0; overflow: hidden; }
+      .swipes.start { inset-inline-start: 0; }
+      .swipes.end { inset-inline-end: 0; flex-direction: row-reverse; }
+      .swipes button { flex: 1 1 0; flex-direction: column; gap: 2px; width: auto; min-width: 0; padding: 0; border-radius: 0; font-size: .8125rem; overflow: hidden; white-space: nowrap; transition: flex .15s; }
+      .swipes i { width: 20px; height: 20px; }
+      .swipes.full button:not(:first-child) { flex-grow: 0; }
+      .more { position: absolute; top: calc(50% - 22px); inset-inline-end: 8px; z-index: 1; width: 44px; padding: 0; background: var(--surface); color: var(--accent); }
+      .more:not(:focus-visible, [aria-expanded=true]) { opacity: 0; pointer-events: none; }
 
       dialog { border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: inherit; }
       dialog::backdrop { background: #0006; }

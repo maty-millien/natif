@@ -27,6 +27,11 @@ pub enum Store {
 pub enum Op {
     Theme(Theme),
     Mode(Mode),
+    Orientation(Orientation),
+    Channels(Vec<Channel>),
+    Notify(Id, Notification),
+    CancelNotification(Option<String>),
+    PushToken(Id),
     Create(Id, Kind),
     Set(Id, Prop),
     Insert {
@@ -36,6 +41,7 @@ pub enum Op {
     },
     Remove(Id),
     Rows(Id, Vec<u64>),
+    Scroll(Id, ScrollTo),
     Tabs(Vec<Tab>),
     Badge(usize, Option<String>),
     Select(usize),
@@ -158,6 +164,9 @@ pub enum Prop {
     Header(Header),
     AtStart(bool),
     Guarded(bool),
+    Groups(Vec<Group>),
+    Swipes(Vec<Swipe>),
+    Loading(ImageLoading),
     Native(String),
     Style(Style),
     Range { min: f64, max: f64, step: f64 },
@@ -650,4 +659,68 @@ pub enum Icon {
     Up,
     Warning,
     Custom(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum ScrollTo {
+    Top,
+    End,
+    Row(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Group {
+    pub title: String,
+    pub start: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Swipe {
+    pub title: String,
+    pub icon: Icon,
+    pub color: Rgb,
+    pub at_start: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ImageLoading {
+    pub headers: Vec<(String, String)>,
+    pub placeholder: Option<String>,
+    pub preview: Option<String>,
+    pub failed: Option<String>,
+    pub fade: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Orientation {
+    #[default]
+    Free,
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Channel {
+    pub id: String,
+    pub name: String,
+    pub is_urgent: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Notification {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub page: Option<String>,
+    pub channel: Option<String>,
+    pub when: When,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum When {
+    Now,
+    After(u32),
+    At(String),
+    Daily(String),
+    Weekly { day: u8, time: String },
 }
