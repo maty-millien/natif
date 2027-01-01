@@ -2,9 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
+use crate::language::word;
 use crate::runtime::{
     State, batch, current_scope, detached, effect, in_scope, new_id, send, state, within,
 };
+use crate::words;
 use crate::{Id, Network, Op, Orientation, Permission, PhotoSource};
 
 type Reply = Result<String, String>;
@@ -28,7 +30,9 @@ pub enum AppState {
 }
 
 fn system() -> (State<Network>, State<AppState>) {
-    SYSTEM.get().expect("the app is not started")
+    SYSTEM
+        .get()
+        .expect("this only works once the app is started: call it in app() or in a page")
 }
 
 pub fn network() -> Network {
@@ -76,14 +80,14 @@ pub enum Refusal {
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            Self::Denied => "You refused the permission.",
-            Self::Blocked => "Allow it in the settings of the device.",
-            Self::Undeclared => "This app did not declare the permission.",
-            Self::Cancelled => "Cancelled.",
-            Self::Past => "This time is already past.",
-            Self::Unavailable => "This is not available right now.",
-        })
+        f.write_str(&word(match self {
+            Self::Denied => &words::denied,
+            Self::Blocked => &words::blocked,
+            Self::Undeclared => &words::undeclared,
+            Self::Cancelled => &words::cancelled,
+            Self::Past => &words::past,
+            Self::Unavailable => &words::unavailable,
+        }))
     }
 }
 

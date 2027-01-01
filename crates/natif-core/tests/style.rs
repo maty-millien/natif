@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use natif_core::api::*;
 use natif_core::{
-    Corners, Edges, Host, Id, ImageLoading, Length, Line, Op, Prop, Response, Rgb, SHIPPED, Store,
-    Touch, View, start,
+    Corners, Edges, Format, Host, Id, ImageLoading, Length, Line, Locale, Op, PageDetails, Prop,
+    Response, Rgb, SHIPPED, Store, Touch, View, start,
 };
 
 #[derive(Clone, Default)]
@@ -30,6 +30,18 @@ impl Host for Recorder {
 
     fn device(&self) -> Device {
         natif_core::test::device()
+    }
+
+    fn now(&self) -> u64 {
+        0
+    }
+
+    fn locale(&self) -> Locale {
+        Locale::default()
+    }
+
+    fn format(&self, _: &str, _: Format) -> String {
+        String::new()
     }
 
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
@@ -327,4 +339,26 @@ fn an_image_loads_again_with_a_new_token() {
             ..expected
         }
     );
+}
+
+#[test]
+fn a_page_describes_itself_and_its_links() {
+    let ops = launch(|| {
+        let page = Page::new("/orders/7".into(), &[], || screen("Order"));
+        screen("Home")
+            .description("A shop")
+            .share_image("logo")
+            .content(text("Order").opens(page))
+    });
+    let details = PageDetails {
+        description: Some("A shop".into()),
+        image: Some(format!("{SHIPPED}logo")),
+        address: None,
+    };
+    let has = |wanted: &Prop| {
+        let is_wanted = |op: &Op| matches!(op, Op::Set(_, prop) if prop == wanted);
+        ops.iter().any(is_wanted)
+    };
+    assert!(has(&Prop::Details(details)));
+    assert!(has(&Prop::Link("/orders/7".into())));
 }

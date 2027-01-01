@@ -55,23 +55,28 @@ class MainActivity : ComponentActivity() {
     val documents = registerForActivityResult(OpenMultipleDocuments()) { Device.result.complete(it) }
 
     private var wasDark: Boolean? = null
+    private var isFresh = false
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
+        isFresh = Natif.launch(Native.app)
+        if (!isFresh) Languages.tell()
         val night = mapOf("Dark" to Configuration.UI_MODE_NIGHT_YES, "Light" to Configuration.UI_MODE_NIGHT_NO)[Natif.mode]
-        if (Build.VERSION.SDK_INT < 31 && night != null) applyOverrideConfiguration(Configuration().apply { uiMode = night })
+        val config = Configuration()
+        Languages.dress(config)
+        if (Build.VERSION.SDK_INT < 31 && night != null) config.uiMode = night
+        applyOverrideConfiguration(config)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Device.activity = this
-        val fresh = Natif.launch(application)
         Device.hold()
         dress()
         measure()
         if (savedInstanceState == null) {
             follow(intent)
-        } else if (fresh) {
+        } else if (isFresh) {
             savedInstanceState.getString("path")?.let { Natif.open(it.encodeToByteArray()) }
         }
         setContent { App() }
@@ -256,7 +261,7 @@ private fun Stack(stack: SnapshotStateList<Page>) {
             PageView(page.node, WindowInsets.systemBars.union(WindowInsets.displayCutout)) {
                 val first = remember { page === stack.first() }
                 BackHandler(page.node.guarded && !first, Natif::leave)
-                if (!first) IconButton(Natif::back) { Icon(icon("Back"), "Back") }
+                if (!first) IconButton(Natif::back) { Icon(icon("Back"), Languages.word("Back")) }
             }
         }
     }

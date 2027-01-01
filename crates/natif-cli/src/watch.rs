@@ -19,7 +19,8 @@ pub fn paths(app: &App) -> Result<Vec<PathBuf>> {
         .filter_map(|line| line.rsplit_once(" (")?.1.strip_suffix(')'))
         .filter(|source| source.starts_with('/'))
         .flat_map(|folder| {
-            ["src", "assets", "build.rs", "Cargo.toml"].map(|name| Path::new(folder).join(name))
+            ["src", "assets", "texts", "build.rs", "Cargo.toml"]
+                .map(|name| Path::new(folder).join(name))
         });
     let settings = [app.root.join("Cargo.toml")];
     let files = [&app.ios.files, &app.android.files, &app.web.files];

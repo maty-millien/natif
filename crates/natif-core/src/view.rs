@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::data::{Query, States, set_states};
+use crate::data::{Refreshable, States, set_states};
 use crate::device::Photo;
 use crate::files::File;
 use crate::list::Scroller;
@@ -15,12 +15,18 @@ use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
 use crate::protocol::{
     Align, Autofill, Capitals, Description, Header, Icon, Id, ImageLoading, Input, Kind, Mode,
-    Moment, MomentKind, Op, Part, Prop, ReturnKey, SHIPPED, Theme,
+    Moment, MomentKind, Op, PageDetails, Part, Prop, ReturnKey, SHIPPED, Theme,
 };
 use crate::runtime::{State, current_scope, effect, in_scope, on_close, send, spawn, within};
 use crate::style::colors::{Accent, Danger};
 use crate::style::{Color, Condition, Style, resolve, set_mode, set_theme, style};
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be shown on a page",
+    label = "this is not a view, or one of its parts is not",
+    note = "to show a text, write `text(\"Hello\")`. To show a number, write `text(count.to_string())`. A function in a page must return a view too",
+    note = "in a group like `(a, b, c)`, each part must be a view, and there can be 24 at most. For more, put groups inside the group"
+)]
 pub trait View: Sized + 'static {
     #[doc(hidden)]
     fn build(self, parent: Id);
@@ -95,6 +101,7 @@ impl<V: View> View for Vec<V> {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<V: View, F: Fn() -> V + 'static> View for F {
     fn build(self, parent: Id) {
         let group = create(None, Some(parent));
@@ -119,13 +126,34 @@ macro_rules! tuple_views {
 }
 tuple_views!(A B C D E F G H I J K L M N O P Q R S T U V W X);
 
+#[diagnostic::on_unimplemented(
+    message = "this needs `{T}`, and got `{Self}`",
+    label = "give `{T}`, a state that holds it, or `move || ...` that returns it",
+    note = "to write a number in a text, use `text(move || count.get().to_string())`, or `text(move || format!(\"{{}} taps\", count.get()))`"
+)]
 pub trait Value<T>: 'static {
     fn read(&self) -> T;
 }
 
-impl<T, R: Into<T>, F: Fn() -> R + 'static> Value<T> for F {
+#[diagnostic::on_unimplemented(
+    message = "this function must return `{T}`, and it returns `{Self}`",
+    label = "this returns `{Self}`",
+    note = "to write a number in a text, use `text(move || count.get().to_string())`, or `text(move || format!(\"{{}} taps\", count.get()))`"
+)]
+pub trait Gives<T> {
+    fn give(self) -> T;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T, R: Into<T>> Gives<T> for R {
+    fn give(self) -> T {
+        self.into()
+    }
+}
+
+impl<T, R: Gives<T>, F: Fn() -> R + 'static> Value<T> for F {
     fn read(&self) -> T {
-        self().into()
+        self().give()
     }
 }
 
@@ -191,15 +219,53 @@ pub struct Radio;
 pub struct Segments;
 pub struct Native;
 
+#[diagnostic::on_unimplemented(
+    message = "only `row`, `col` and `grid` have a space between their views",
+    label = "this view has no gap"
+)]
 pub trait Spaced: 'static {}
 impl Spaced for Col {}
 impl Spaced for Row {}
 impl Spaced for Grid {}
 
+#[diagnostic::on_unimplemented(
+    message = "only `row` and `col` can place their views",
+    label = "this view does not place other views",
+    note = "put the view in a `row` or a `col`, and write the setting on it"
+)]
 pub trait Stack: Spaced {}
 impl Stack for Col {}
 impl Stack for Row {}
 
+#[diagnostic::on_unimplemented(
+    message = "only a `row` can continue on the next line",
+    label = "this view cannot wrap"
+)]
+pub trait Wraps: 'static {}
+impl Wraps for Row {}
+
+#[diagnostic::on_unimplemented(
+    message = "only an `image` has a way to fit its box",
+    label = "this view is not an image"
+)]
+pub trait Fits: 'static {}
+impl Fits for Image {}
+
+#[diagnostic::on_unimplemented(
+    message = "only a `grid` has columns",
+    label = "this view has no columns",
+    note = "to put views side by side, use `row((a, b))`"
+)]
+pub trait Divided: 'static {}
+impl Divided for Grid {}
+
+pub trait Anything: 'static {}
+impl<K: 'static> Anything for K {}
+
+#[diagnostic::on_unimplemented(
+    message = "only views that the user can use, such as a button or a field, can be turned off",
+    label = "this view cannot be turned off"
+)]
 pub trait Control: 'static {}
 impl Control for Button {}
 impl Control for Toggle {}
@@ -211,6 +277,10 @@ impl Control for Checkbox {}
 impl Control for Radio {}
 impl Control for Segments {}
 
+#[diagnostic::on_unimplemented(
+    message = "only fields, dates and choices can show a help or an error",
+    label = "this view has no help or error"
+)]
 pub trait Helped: Control {}
 impl Helped for Field {}
 impl Helped for Picker {}
@@ -218,12 +288,30 @@ impl Helped for Date {}
 impl Helped for Checkbox {}
 impl Helped for Radio {}
 
-pub trait Entry: Helped {}
+#[diagnostic::on_unimplemented(
+    message = "only `field`, `select`, `image` and the dates have a placeholder",
+    label = "this view has no placeholder"
+)]
+pub trait Entry: Sized + 'static {
+    #[doc(hidden)]
+    fn set_placeholder(element: Element<Self>, text: impl Value<String>) -> Element<Self> {
+        element.set(text, Prop::Placeholder)
+    }
+}
 impl Entry for Field {}
 impl Entry for Picker {}
 impl Entry for Date {}
+impl Entry for Image {
+    fn set_placeholder(element: Element<Self>, image: impl Value<String>) -> Element<Self> {
+        element.loads(move |loading| loading.placeholder = Some(image_address(image.read())))
+    }
+}
 
-pub trait Written: Entry {}
+#[diagnostic::on_unimplemented(
+    message = "only `field` and the dates can have rules",
+    label = "this view has no rules"
+)]
+pub trait Written: Helped {}
 impl Written for Field {}
 impl Written for Date {}
 
@@ -275,7 +363,8 @@ impl<K: 'static> Element<K> {
     }
 
     pub fn opens(self, page: Page) -> Self {
-        self.on_tap(move || go(page.clone()))
+        let link = Prop::Link(page.path.clone());
+        self.on_tap(move || go(page.clone())).sets(link)
     }
 
     pub fn on_double_tap(self, action: impl Fn() + 'static) -> Self {
@@ -435,11 +524,6 @@ impl Element<Image> {
         })
     }
 
-    pub fn placeholder(self, image: impl Into<String>) -> Self {
-        let image = image_address(image.into());
-        self.loads(move |loading| loading.placeholder = Some(image.clone()))
-    }
-
     pub fn preview(self, source: impl Value<String>) -> Self {
         self.loads(move |loading| loading.preview = Some(image_address(source.read())))
     }
@@ -512,8 +596,11 @@ pub fn button(title: impl Value<String>, action: impl Fn() + 'static) -> Element
         .set(title, Prop::Text)
 }
 
-impl<K: Control> Element<K> {
-    pub fn enabled(self, enabled: impl Value<bool>) -> Self {
+impl<K: 'static> Element<K> {
+    pub fn enabled(self, enabled: impl Value<bool>) -> Self
+    where
+        K: Control,
+    {
         let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || enabled.read());
         let value = enabled.clone();
         self.with(|id| edit(id, |node| node.enabled = Some(value)))
@@ -521,18 +608,27 @@ impl<K: Control> Element<K> {
     }
 }
 
-impl<K: Entry> Element<K> {
-    pub fn placeholder(self, placeholder: impl Value<String>) -> Self {
-        self.set(placeholder, Prop::Placeholder)
+impl<K: 'static> Element<K> {
+    pub fn placeholder(self, placeholder: impl Value<String>) -> Self
+    where
+        K: Entry,
+    {
+        K::set_placeholder(self, placeholder)
     }
 }
 
-impl<K: Helped> Element<K> {
-    pub fn help(self, help: impl Value<String>) -> Self {
+impl<K: 'static> Element<K> {
+    pub fn help(self, help: impl Value<String>) -> Self
+    where
+        K: Helped,
+    {
         self.set(help, Prop::Help)
     }
 
-    pub fn error(mut self, error: impl Value<Option<String>>) -> Self {
+    pub fn error(mut self, error: impl Value<Option<String>>) -> Self
+    where
+        K: Helped,
+    {
         self.errors.insert(0, Rc::new(move |_| error.read()));
         self
     }
@@ -763,6 +859,7 @@ pub struct Screen<C> {
     refreshes: Vec<Refresh>,
     header: Header,
     title: Option<Element<Plain>>,
+    details: Vec<Change<PageDetails>>,
     content: C,
 }
 
@@ -773,6 +870,7 @@ pub fn screen(title: impl Value<String>) -> Screen<()> {
         refreshes: vec![],
         header: Header::default(),
         title: None,
+        details: vec![],
         content: (),
     }
 }
@@ -789,7 +887,7 @@ impl<C> Screen<C> {
         self
     }
 
-    pub fn refreshes<T: 'static>(mut self, query: Query<T>) -> Self {
+    pub fn refreshes(mut self, query: impl Refreshable) -> Self {
         self.refreshes
             .push(Rc::new(move |done| query.refresh(done)));
         self
@@ -843,7 +941,8 @@ impl<C> Screen<C> {
 
     pub fn badge(mut self, badge: impl Value<Option<String>>) -> Self {
         let button = self.actions.pop();
-        let button = button.expect("put .badge after the header button it belongs to");
+        let button = button
+            .expect("on a screen, write .badge(...) just after the .action(...) it belongs to");
         self.actions.push(button.badge(badge));
         self
     }
@@ -852,6 +951,23 @@ impl<C> Screen<C> {
         self.setup
             .push(Box::new(move |id| scroller.follow(id, |_| None)));
         self
+    }
+
+    fn detail(mut self, change: impl Fn(&mut PageDetails) + 'static) -> Self {
+        self.details.push(Box::new(change));
+        self
+    }
+
+    pub fn description(self, text: impl Value<String>) -> Self {
+        self.detail(move |details| details.description = Some(text.read()))
+    }
+
+    pub fn share_image(self, source: impl Value<String>) -> Self {
+        self.detail(move |details| details.image = Some(image_address(source.read())))
+    }
+
+    pub fn canonical(self, address: impl Value<String>) -> Self {
+        self.detail(move |details| details.address = Some(address.read()))
     }
 
     pub fn large_title(mut self) -> Self {
@@ -876,6 +992,7 @@ impl<C> Screen<C> {
             refreshes: self.refreshes,
             header: self.header,
             title: self.title,
+            details: self.details,
             content,
         }
     }
@@ -895,6 +1012,11 @@ impl<C: View> View for Screen<C> {
         if self.header != Header::default() {
             send(Op::Set(screen, Prop::Header(self.header)));
             undo(screen, Prop::Header(Header::default()));
+        }
+        if !self.details.is_empty() {
+            let details = all_of(PageDetails::default(), self.details);
+            bind(screen, details, Prop::Details);
+            undo(screen, Prop::Details(PageDetails::default()));
         }
         self.title.build(parent);
         self.actions.build(parent);

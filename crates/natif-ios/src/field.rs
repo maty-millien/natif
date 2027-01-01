@@ -236,7 +236,7 @@ impl Node {
         let (Some(note), Some((message, counter))) = (self.entry.note.get(), sizes) else {
             return;
         };
-        let rtl = style::is_rtl(&self.view);
+        let rtl = style::is_rtl();
         let place = |label: &UILabel, size: CGSize, at_start: bool| {
             let x = match at_start != rtl {
                 true => 0.0,

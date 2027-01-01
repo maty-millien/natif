@@ -1,0 +1,24 @@
+[book]
+title = "natif"
+description = "Write an app once in Rust, for iPhone, Android and the web"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../../target/book"
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/maty-millien/natif"
+edit-url-template = "https://github.com/maty-millien/natif/edit/main/docs/book/{path}"
+additional-css = ["book.css"]
+smart-punctuation = false
+
+[output.html.playground]
+runnable = false
+
+[output.html.fold]
+enable = true
+level = 0

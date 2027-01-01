@@ -27,7 +27,7 @@ use crate::shape::Shapes;
 use crate::style::GradientView;
 use crate::{date, image, log, style};
 
-const AREA_TEXT_ORIGIN: CGPoint = CGPoint::new(5.0, 8.0);
+const AREA_TEXT_ORIGIN: CGPoint = CGPoint::new(0.0, 8.0);
 
 pub struct Node {
     pub id: Id,
@@ -174,6 +174,7 @@ impl Node {
 
     pub fn set(self: &Rc<Self>, prop: Prop) {
         match prop {
+            Prop::Link(_) | Prop::Details(_) => {}
             Prop::Text(text) => self.set_text(text),
             Prop::Spans(spans) => {
                 self.spans.replace(spans);
@@ -433,7 +434,7 @@ impl Node {
         }
     }
 
-    fn set_value(&self, text: String) {
+    pub fn set_value(&self, text: String) {
         let value = &*NSString::from_str(&text);
         if self.kind == Kind::Date {
             self.show_choice(date::title(self.moment.borrow().kind, &text));
@@ -586,6 +587,7 @@ impl Node {
         if input == Input::Multiline {
             let area = UITextView::new(app().mtm);
             area.setScrollEnabled(false);
+            area.textContainer().setLineFragmentPadding(0.0);
             area.setBackgroundColor(None);
             unsafe { area.setDelegate(Some(ProtocolObject::from_ref(&*app().events))) };
             let label = UILabel::new(app().mtm);

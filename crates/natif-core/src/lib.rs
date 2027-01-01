@@ -1,8 +1,11 @@
+#![cfg_attr(target_os = "android", allow(clippy::missing_const_for_thread_local))]
+
 mod data;
 mod database;
 mod device;
 mod files;
 mod form;
+mod language;
 mod list;
 #[cfg(feature = "live")]
 pub mod live;
@@ -12,6 +15,7 @@ mod native;
 mod nav;
 mod node;
 mod notify;
+mod pages;
 mod protocol;
 mod rich;
 mod runtime;
@@ -24,8 +28,11 @@ mod swap;
 mod task;
 pub mod test;
 mod view;
+#[doc(hidden)]
+pub mod words;
 
 pub use message::{Level, report};
+pub use nav::is_found;
 pub use protocol::*;
 #[cfg(feature = "live")]
 pub use runtime::is_running;
@@ -56,6 +63,12 @@ pub mod api {
     pub use crate::form::{
         Focus, Form, Rule, close_keyboard, focus, form, is_email, min_length, required, rule,
     };
+    #[doc(hidden)]
+    pub use crate::language::{Numeric, Texts, language_among, plural};
+    pub use crate::language::{
+        ago, format_date, format_date_time, format_time, language, money, number, percent, region,
+        set_language,
+    };
     pub use crate::list::{Scroller, Swipe, list, scroller, swipe};
     #[cfg(feature = "live")]
     pub use crate::live::state;
@@ -63,13 +76,14 @@ pub mod api {
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
     pub use crate::nav::{
-        Choice, Page, Route, Section, action_sheet, alert, back, back_to_start, choice,
+        Choice, Page, PageValue, Route, Section, action_sheet, alert, back, back_to_start, choice,
         close_panel, confirm, confirm_leave, encode, go, go_full, on_page_hidden, on_page_shown,
         open, panel, panel_sized, replace, section, sections, toast, toast_action,
     };
     pub use crate::notify::{
         Day, cancel_notification, cancel_notifications, channel, channels, notify, push_address,
     };
+    pub use crate::pages::{PagedQuery, pages};
     pub use crate::protocol::{
         Align, Autofill, Capitals, Channel, Device, DeviceKind, Direction, Fit, Icon, Input,
         Justify, Mode, Network, Notification, Orientation, PanelShape, PanelSize, Part, Permission,
@@ -89,6 +103,8 @@ pub mod api {
         date_time, field, grid, icon, image, layers, native, native_data, progress, radio, row,
         screen, segmented, select, slider, space, spinner, text, time, toggle,
     };
+    #[doc(hidden)]
+    pub use crate::words;
     pub use crate::{set_variant, variant};
     pub use Load::*;
     pub use inventory::submit;
@@ -134,17 +150,18 @@ pub fn restart<V: View>(app: fn() -> V) {
 }
 
 fn launch<V: View>(app: fn() -> V, then: impl FnOnce()) {
-    let Some(device) = runtime::host().map(|host| host.device()) else {
+    let Some(host) = runtime::host() else {
         return;
     };
     node::reset();
-    style::reset(device);
+    style::reset(host.device());
     data::reset();
     device::reset();
     nav::reset();
     native::reset();
     guard(|| {
         runtime::batch(|| {
+            language::start(host.locale());
             let sections = app().sections();
             runtime::send(Op::Theme(style::theme()));
             nav::launch(sections);
@@ -221,6 +238,7 @@ entries! {
     selected(tab: usize) { nav::selected(tab) }
     resized(window: Window) { style::set_window(window) }
     dark(dark: bool) { style::set_dark(dark) }
+    located(locale: Locale) { language::set_locale(locale) }
     network(network: Network) { device::set_network(network) }
     active(active: bool) {
         runtime::batch(|| {

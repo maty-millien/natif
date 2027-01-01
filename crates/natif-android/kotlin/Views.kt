@@ -55,7 +55,6 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -237,7 +236,7 @@ private fun TextView(node: Node, style: Style, modifier: Modifier) {
     if (selectable) SelectionContainer(modifier) { view(Modifier) } else view(modifier)
 }
 
-private fun shown(text: String, uppercase: Boolean) = if (uppercase) text.uppercase(Locale.getDefault()) else text
+private fun shown(text: String, uppercase: Boolean) = if (uppercase) text.uppercase(Languages.locale) else text
 
 private fun decoration(style: Style): TextDecoration? {
     val lines = listOfNotNull(

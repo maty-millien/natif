@@ -14,6 +14,9 @@ pub trait Host: 'static {
     fn save(&self, store: Store, key: &str, value: Option<&str>);
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync>;
     fn device(&self) -> Device;
+    fn now(&self) -> u64;
+    fn locale(&self) -> Locale;
+    fn format(&self, language: &str, value: Format) -> String;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -26,6 +29,8 @@ pub enum Store {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Op {
     Theme(Theme),
+    Language(String),
+    Words(Vec<(Word, String)>),
     Mode(Mode),
     Orientation(Orientation),
     Channels(Vec<Channel>),
@@ -43,6 +48,7 @@ pub enum Op {
     Rows(Id, Vec<u64>),
     Scroll(Id, ScrollTo),
     Tabs(Vec<Tab>),
+    Title(usize, String),
     Badge(usize, Option<String>),
     Select(usize),
     Push {
@@ -164,6 +170,8 @@ pub enum Prop {
     Header(Header),
     AtStart(bool),
     Guarded(bool),
+    Link(String),
+    Details(PageDetails),
     Groups(Vec<Group>),
     Swipes(Vec<Swipe>),
     Loading(ImageLoading),
@@ -723,4 +731,53 @@ pub enum When {
     At(String),
     Daily(String),
     Weekly { day: u8, time: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Locale {
+    pub language: String,
+    pub region: String,
+    pub wanted: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Format {
+    Number { value: f64, decimals: Option<u8> },
+    Percent(f64),
+    Money { value: f64, currency: String },
+    Date { value: String, style: DateStyle },
+    Time(String),
+    DateTime { value: String, style: DateStyle },
+    Ago(i64),
+    Plural(f64),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum DateStyle {
+    Short,
+    #[default]
+    Medium,
+    Long,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum Word {
+    Actions,
+    Back,
+    Cancel,
+    Clear,
+    Close,
+    Loading,
+    Ok,
+    Resize,
+    Search,
+    Start,
+    End,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PageDetails {
+    pub description: Option<String>,
+    pub image: Option<String>,
+    pub address: Option<String>,
 }

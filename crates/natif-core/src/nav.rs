@@ -2,16 +2,19 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
+use std::str::FromStr;
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::device::{AppState, app_state};
+use crate::language::word;
 use crate::node::{Action, create, free, read};
 use crate::runtime::{
     batch, current_scope, detached, effect, in_scope, later, nearest, new_id, on_cleanup, scoped,
     send, state, within,
 };
 use crate::view::{AnyView, Value, View, screen, text};
+use crate::words;
 use crate::{
     Alert, AlertButton, Icon, Id, Kind, Op, PanelShape, PanelSize, Prop, Role, Tab, Toast,
 };
@@ -89,7 +92,7 @@ struct Protected(Rc<dyn Fn() -> AnyView>);
 impl View for Protected {
     fn build(self, screen: Id) {
         let login = LOGIN.with_borrow(Clone::clone);
-        let login = login.expect("a protected page needs .login(...) on what the app returns");
+        let login = login.expect("a protected page needs a login page: add .login(signed_in, login()) to what app() returns");
         let page = login.page.view.clone();
         let signed_in = state(false);
         effect(move || signed_in.set((login.signed_in)()));
@@ -245,7 +248,7 @@ pub fn leaving() {
     }
     let (stay, accept) = (visit.is_asking.clone(), visit.is_asking);
     let choices = vec![
-        choice("Cancel", Role::Cancel, move || stay.set(false)),
+        choice(word(&words::cancel), Role::Cancel, move || stay.set(false)),
         choice(guard.button.clone(), Role::Danger, move || {
             accept.set(false);
             leave();
@@ -316,13 +319,42 @@ pub struct Route {
 
 inventory::collect!(Route);
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be written in the address of a page",
+    label = "use `String`, a number or `bool`",
+    note = "to use your own type, derive `Clone` for it, and write `Display` and `FromStr`"
+)]
+pub trait PageValue: Sized + 'static {
+    #[doc(hidden)]
+    fn read(text: &str) -> Option<Self>;
+    #[doc(hidden)]
+    fn write(&self) -> String;
+    #[doc(hidden)]
+    fn again(&self) -> Self;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: FromStr + Display + Clone + 'static> PageValue for T {
+    fn read(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+
+    fn write(&self) -> String {
+        self.to_string()
+    }
+
+    fn again(&self) -> Self {
+        self.clone()
+    }
+}
+
 #[doc(hidden)]
 pub fn encode(value: impl Display) -> String {
     utf8_percent_encode(&value.to_string(), NON_ALPHANUMERIC).to_string()
 }
 
 pub struct Section {
-    title: String,
+    title: Rc<dyn Fn() -> String>,
     icon: Icon,
     page: Page,
     badge: Option<Rc<dyn Fn() -> Option<String>>>,
@@ -337,8 +369,8 @@ impl Section {
     }
 }
 
-pub fn section(title: impl Into<String>, icon: Icon, page: Page) -> Section {
-    let title = title.into();
+pub fn section(title: impl Value<String>, icon: Icon, page: Page) -> Section {
+    let title = Rc::new(move || title.read());
     Section {
         title,
         icon,
@@ -355,7 +387,7 @@ pub fn sections(sections: impl IntoIterator<Item = Section>) -> Sections {
 
 impl View for Sections {
     fn build(self, _: Id) {
-        panic!("sections must be returned by the app function");
+        panic!("sections(...) cannot be inside a page: app() must return it");
     }
 
     fn sections(self) -> Vec<Section> {
@@ -401,7 +433,7 @@ fn with<R>(f: impl FnOnce(&mut Nav) -> R) -> R {
 
 pub fn launch(sections: Vec<Section>) {
     let mut tabs = vec![];
-    let mut badges = vec![];
+    let (mut titles, mut badges) = (vec![], vec![]);
     for section in sections {
         let Section {
             title,
@@ -410,6 +442,8 @@ pub fn launch(sections: Vec<Section>) {
             badge,
         } = section;
         badges.extend(badge.map(|badge| (tabs.len(), badge)));
+        titles.push(title.clone());
+        let title = title();
         let page = page.build();
         let (path, screen) = (page.path.clone(), page.screen);
         with(|nav| nav.tabs.push(vec![page]));
@@ -431,16 +465,27 @@ pub fn launch(sections: Vec<Section>) {
         }
     });
     send(Op::Tabs(tabs));
+    for (tab, title) in titles.into_iter().enumerate() {
+        follow(title(), move || title(), move |title| Op::Title(tab, title));
+    }
     for (tab, badge) in badges {
-        let shown = RefCell::new(None);
-        effect(move || {
-            let badge = badge();
-            if shown.replace(badge.clone()) != badge {
-                send(Op::Badge(tab, badge));
-            }
-        });
+        follow(None, move || badge(), move |badge| Op::Badge(tab, badge));
     }
     update_shown();
+}
+
+fn follow<T: Clone + PartialEq + 'static>(
+    sent: T,
+    value: impl Fn() -> T + 'static,
+    op: impl Fn(T) -> Op + 'static,
+) {
+    let sent = RefCell::new(sent);
+    effect(move || {
+        let value = value();
+        if sent.replace(value.clone()) != value {
+            send(op(value));
+        }
+    });
 }
 
 #[cfg(feature = "live")]
@@ -646,9 +691,19 @@ fn find(address: &str) -> Option<Page> {
     (route.open)(&arguments)
 }
 
+pub fn is_found(address: &str) -> bool {
+    let address = address.split('#').next().unwrap_or_default();
+    let base: fn(&str) -> Vec<&str> = |address| parts(split(address).0).collect();
+    let is_section = |nav: &mut Nav| {
+        let mut sections = nav.tabs.iter().filter_map(|tab| tab.first());
+        sections.any(|page| base(&page.path) == base(address))
+    };
+    with(is_section) || find(address).is_some()
+}
+
 fn not_found(path: &str) -> Page {
     Page::new(path.into(), &[], || {
-        screen("Page not found").content(text("This address does not lead anywhere."))
+        screen(|| word(&words::page_not_found)).content(text(|| word(&words::leads_nowhere)))
     })
 }
 
@@ -716,7 +771,7 @@ pub fn alert(title: impl Into<String>, message: impl Into<String>) {
         Op::Alert,
         title,
         message,
-        vec![choice("OK", Role::Normal, || {})],
+        vec![choice(word(&words::ok), Role::Normal, || {})],
     );
 }
 
@@ -747,7 +802,7 @@ pub fn choice(title: impl Into<String>, role: Role, action: impl Fn() + 'static)
 }
 
 fn cancel() -> Choice {
-    choice("Cancel", Role::Cancel, || {})
+    choice(word(&words::cancel), Role::Cancel, || {})
 }
 
 pub fn toast(text: impl Into<String>) {

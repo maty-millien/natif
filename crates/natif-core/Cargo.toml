@@ -3,6 +3,10 @@ name = "natif-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Views, state, data and pages of natif, without any system"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [features]
 live = []

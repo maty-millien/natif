@@ -24,10 +24,11 @@ pub fn tools(app: &App, platform: Platform, release: bool) -> Vec<String> {
             }
         }
         Platform::Web
-            if !app.web.packages.is_empty()
+            if (app.web.server || !app.web.packages.is_empty())
                 && output(Command::new("npm").arg("--version")).is_err() =>
         {
-            problems.push("Node, for the npm packages: run `brew install node`".into());
+            problems
+                .push("Node, for the npm packages and the server: run `brew install node`".into());
         }
         _ => {}
     }

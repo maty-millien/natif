@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 18 |
+| [Version 1](#version-1) | 6 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 101 |
+| [Done](#done) | 113 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -19,22 +19,10 @@ Most apps need these, or they are part of the engine or the tools. The first one
 
 - [ ] **Push notifications**: The code is written, but real messages through Apple and Google are still to be tested with their accounts. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
-- [ ] **Freshness rules**: Reload after a delay, on return to the app or when the network returns. *Data and network. Exists in: TanStack Query.*
-- [ ] **Translations**: One file per language, checked when building. *Languages and accessibility. Exists in: `expo-localization` with i18n packages, Flutter.*
-- [ ] **Translate the built-in words**: "Try again", "Cancel" and "Close". *Languages and accessibility. Exists in: Flutter.*
-- [ ] **Read the language and region**: And change the language inside the app. *Languages and accessibility. Exists in: `expo-localization`, Flutter.*
-- [ ] **Numbers, money and dates**: Format them for the country of the user. *Languages and accessibility. Exists in: JavaScript Intl, Flutter.*
-- [ ] **Plurals and gender**: Correct sentences in each language. *Languages and accessibility. Exists in: i18n packages, Flutter.*
-- [ ] **Clearer errors**: Short messages when a view or a closure is wrong. *Moving from another framework. Exists in: Flutter.*
-- [ ] **Documentation site**: Search, one page per component, and an example for each system. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Guided first app**: From nothing to the store, for people who do not know Rust. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Stable version**: A promise about changes, a change log and an upgrade guide. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Published on crates.io**: The usual way to install a Rust package. *Moving from another framework. Exists in: pub.dev, npm.*
+- [ ] **Documentation site**: The book is written in docs/book, and is still to be put online with GitHub Pages. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **Stable version**: The change log and a proposal for the rules are written. The owner still has to approve them and release 1.0. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **Published on crates.io**: Everything is ready and rehearsed. The owner still has to add a token and start the release. *Moving from another framework. Exists in: pub.dev, npm.*
 - [ ] **Send to the stores**: The code is written, but sending to App Store Connect and Google Play is still to be tested with real accounts. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
-- [ ] **Page prepared by a server**: Faster first view, and readable by search engines. *Web. Exists in: Expo Router, Next.js.*
-- [ ] **Page details**: Description, share image and canonical address per page. *Web. Exists in: Expo Router, Next.js.*
-- [ ] **Real links**: Open in a new tab, copy the address. *Web. Exists in: Expo Router, Next.js.*
 
 ## After version 1
 
@@ -359,6 +347,18 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Check the computer**: One command that lists every missing tool for the three systems and offers to install them. *Developer tools. Exists in: `expo-doctor`, `flutter doctor`.*
 - [x] **Launch screen**: An image kept until the app is ready. *Device and system. Exists in: `expo-splash-screen`, Capacitor.*
 - [x] **Colored SVG**: SVG drawings with several colors. Icons have one color today. *Images, icons and drawing. Exists in: `react-native-svg`, Flutter.*
+- [x] **Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
+- [x] **Freshness rules**: Reload after a delay, on return to the app or when the network returns. *Data and network. Exists in: TanStack Query.*
+- [x] **Translations**: One file per language, checked when building. *Languages and accessibility. Exists in: `expo-localization` with i18n packages, Flutter.*
+- [x] **Translate the built-in words**: "Try again", "Cancel" and "Close". *Languages and accessibility. Exists in: Flutter.*
+- [x] **Read the language and region**: And change the language inside the app. *Languages and accessibility. Exists in: `expo-localization`, Flutter.*
+- [x] **Numbers, money and dates**: Format them for the country of the user. *Languages and accessibility. Exists in: JavaScript Intl, Flutter.*
+- [x] **Plurals and gender**: Correct sentences in each language. *Languages and accessibility. Exists in: i18n packages, Flutter.*
+- [x] **Page prepared by a server**: Faster first view, and readable by search engines. *Web. Exists in: Expo Router, Next.js.*
+- [x] **Page details**: Description, share image and canonical address per page. *Web. Exists in: Expo Router, Next.js.*
+- [x] **Real links**: Open in a new tab, copy the address. *Web. Exists in: Expo Router, Next.js.*
+- [x] **Clearer errors**: Short messages when a view or a closure is wrong. *Moving from another framework. Exists in: Flutter.*
+- [x] **Guided first app**: From nothing to the store, for people who do not know Rust. *Moving from another framework. Exists in: Expo, Flutter.*
 - [x] **SQLite**: A real database, with version changes and live queries. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
 
 ## What existed when the list was made

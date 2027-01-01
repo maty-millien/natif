@@ -465,12 +465,11 @@ fn modules(app: &App, folder: &Path) -> Result<Vec<Module>> {
         files: written("Start.swift", &start)?,
         uses: uses.chain([support.clone()]).collect(),
     });
-    let native = include_str!("../../natif-ios/swift/Native.swift");
     modules.insert(
         0,
         Module {
             name: support,
-            files: written("Native.swift", native)?,
+            files: written("Native.swift", include_str!("../templates/Native.swift"))?,
             uses: vec![],
         },
     );
@@ -629,6 +628,13 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
         let link = json!([{ "CFBundleURLSchemes": [scheme] }]);
         info.insert("CFBundleURLTypes".into(), link);
     }
+    let languages = app.languages()?;
+    if let Some(region) = info.get_mut("CFBundleDevelopmentRegion")
+        && !languages.iter().any(|language| language == "en")
+    {
+        *region = languages[0].as_str().into();
+    }
+    info.insert("CFBundleLocalizations".into(), languages.into());
     for (permission, reason) in &app.permissions {
         let key = match permission {
             Permission::Camera => "NSCameraUsageDescription",

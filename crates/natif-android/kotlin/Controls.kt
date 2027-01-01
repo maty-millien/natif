@@ -10,6 +10,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -118,7 +120,7 @@ private fun Choices(node: Node, open: Boolean, close: () -> Unit) {
             DropdownMenuItem(
                 { Text(it.getString("title"), color = theme.onSurfaceVariant) },
                 { inside = inside.dropLast(1) },
-                leadingIcon = { Icon(icon("Back"), "Back") },
+                leadingIcon = { Icon(icon("Back"), Languages.word("Back")) },
             )
             HorizontalDivider()
         }
@@ -137,7 +139,8 @@ private fun Choices(node: Node, open: Boolean, close: () -> Unit) {
                     }
                 },
                 leadingIcon = if (item.isNull("icon")) null else ({ Icon(icon(item.get("icon")), null) }),
-                trailingIcon = mark?.let { { Icon(icon(it), if (it == "Check") "Checked" else null) } },
+                trailingIcon = mark?.let { { Icon(icon(it), null) } },
+                modifier = if (mark == "Check") Modifier.semantics { selected = true } else Modifier,
                 enabled = item.getBoolean("enabled"),
                 colors = colors,
             )

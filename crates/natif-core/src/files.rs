@@ -4,8 +4,10 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Deserializer};
 
 use crate::device::{Photo, Refusal, attempt, request};
+use crate::language::word;
 use crate::native::{Bytes, decode};
 use crate::task::reply;
+use crate::words;
 use crate::{Disk, Id, Op, Pick, Share, Upload, protocol};
 
 const OWN: &str = "app:";
@@ -73,8 +75,8 @@ pub enum FileError {
 impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Missing => write!(f, "This file does not exist."),
-            Self::WrongPath => write!(f, "This path is not allowed."),
+            Self::Missing => f.write_str(&word(&words::missing_file)),
+            Self::WrongPath => f.write_str(&word(&words::wrong_path)),
             Self::Other(message) => write!(f, "{message}"),
         }
     }

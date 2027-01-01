@@ -8,7 +8,7 @@ use crate::protocol::{
 };
 use crate::rich::Span;
 use crate::runtime::{State, detached, effect, send, state};
-use crate::view::{Element, Grid, Image, Plain, Row, Spaced, Stack, Value};
+use crate::view::{Anything, Divided, Element, Fits, Plain, Spaced, Stack, Value, Wraps};
 
 thread_local! {
     static THEME: Cell<Theme> = Cell::default();
@@ -25,13 +25,15 @@ pub fn reset(device: Device) {
 }
 
 fn shown() -> (State<Window>, State<bool>) {
-    SHOWN.get().expect("the app is not started")
+    SHOWN
+        .get()
+        .expect("this only works once the app is started: call it in app() or in a page")
 }
 
 pub fn device() -> Device {
     DEVICE
         .with_borrow(Clone::clone)
-        .expect("the app is not started")
+        .expect("this only works once the app is started: call it in app() or in a page")
 }
 
 pub fn per_system<T>(ios: T, android: T, web: T) -> T {
@@ -138,7 +140,10 @@ impl Color {
     }
 
     pub const fn alpha(self, percent: u8) -> Self {
-        assert!(percent <= 100, "alpha goes from 0 to 100");
+        assert!(
+            percent <= 100,
+            "alpha goes from 0, invisible, to 100, opaque"
+        );
         let alpha = (percent as u16 * 255 / 100) as u8;
         Self { alpha, ..self }
     }
@@ -301,7 +306,7 @@ fields! {
 }
 
 macro_rules! settings {
-    ([$($target:tt)+] $($name:ident($($arg:ident: $type:ty),*) => $($field:ident: $value:expr),+;)+) => {
+    ($kind:ident $($name:ident($($arg:ident: $type:ty),*) => $($field:ident: $value:expr),+;)+) => {
         impl Style {
             $(pub const fn $name(mut self, $($arg: $type),*) -> Self {
                 $(self.$field = Some($value);)+
@@ -309,13 +314,20 @@ macro_rules! settings {
             })+
         }
 
-        shortcuts! { [$($target)+] $($name($($arg: $type),*);)+ }
+        impl<K: 'static> Element<K> {
+            $(pub fn $name(self, $($arg: $type),*) -> Self
+            where
+                K: $kind,
+            {
+                self.style(style().$name($($arg),*))
+            })+
+        }
     };
 }
 
-macro_rules! shortcuts {
-    ([$($target:tt)+] $($name:ident($($arg:ident: $type:ty),*);)+) => {
-        impl $($target)+ {
+macro_rules! span_settings {
+    ($($name:ident($($arg:ident: $type:ty),*);)+) => {
+        impl Span {
             $(pub fn $name(self, $($arg: $type),*) -> Self {
                 self.style(style().$name($($arg),*))
             })+
@@ -323,8 +335,7 @@ macro_rules! shortcuts {
     };
 }
 
-shortcuts! {
-    [Span]
+span_settings! {
     color(color: Color);
     small();
     large();
@@ -355,12 +366,15 @@ const fn radius(size: Shadow) -> f32 {
 }
 
 const fn percent(share: u16) -> Length {
-    assert!(share <= 100, "w_percent goes from 0 to 100");
+    assert!(
+        share <= 100,
+        "w_percent goes from 0 to 100. Use width for a size in points"
+    );
     Length::Percent(share as f32)
 }
 
 settings! {
-    [<K: 'static> Element<K>]
+    Anything
     p(n: u16) => pad_top: steps(n), pad_end: steps(n), pad_bottom: steps(n), pad_start: steps(n);
     px(n: u16) => pad_start: steps(n), pad_end: steps(n);
     py(n: u16) => pad_top: steps(n), pad_bottom: steps(n);
@@ -440,28 +454,28 @@ settings! {
 }
 
 settings! {
-    [<K: Spaced> Element<K>]
+    Spaced
     gap(n: u16) => gap: steps(n);
     spacing(points: f32) => gap: points;
 }
 
 settings! {
-    [Element<Row>]
+    Wraps
     wrap() => wrap: true;
 }
 
 settings! {
-    [Element<Image>]
+    Fits
     fit(fit: Fit) => fit: fit;
 }
 
 settings! {
-    [Element<Grid>]
+    Divided
     columns(count: u32) => columns: count;
 }
 
 settings! {
-    [<K: Stack> Element<K>]
+    Stack
     align(align: Align) => align: align;
     justify(justify: Justify) => justify: justify;
 }

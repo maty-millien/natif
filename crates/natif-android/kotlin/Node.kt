@@ -297,7 +297,8 @@ class Sheet(val node: Node, shape: JSONObject) {
     val locked = shape.getBoolean("locked")
 }
 
-class Tab(val title: String, val icon: Any, root: Page) {
+class Tab(title: String, val icon: Any, root: Page) {
+    var title by mutableStateOf(title)
     var badge by mutableStateOf<String?>(null)
     val stack = mutableStateListOf(root)
 }

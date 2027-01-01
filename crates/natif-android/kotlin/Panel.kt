@@ -157,7 +157,7 @@ private fun PanelContent(panel: Sheet, sheet: SheetState, mayClose: () -> Boolea
             Box(Modifier.weight(1f)) {
                 val fit: ((Int) -> Unit)? = if ("Fit" in panel.sizes) ({ content = it.toFloat() }) else null
                 PageView(panel.node, WindowInsets.navigationBars.only(WindowInsetsSides.Bottom), fit) {
-                    if (!panel.locked) IconButton({ close() }) { Icon(icon("Close"), "Close") }
+                    if (!panel.locked) IconButton({ close() }) { Icon(icon("Close"), Languages.word("Close")) }
                 }
             }
         }

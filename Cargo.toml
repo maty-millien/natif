@@ -7,13 +7,15 @@ version = "0.1.4"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/maty-millien/natif"
+keywords = ["ios", "android", "mobile", "web", "gui"]
+categories = ["gui"]
 
 [workspace.dependencies]
-natif = { path = "crates/natif" }
-natif-android = { path = "crates/natif-android" }
-natif-cli = { path = "crates/natif-cli" }
-natif-core = { path = "crates/natif-core" }
-natif-dylib = { path = "crates/natif-dylib" }
-natif-ios = { path = "crates/natif-ios" }
-natif-macros = { path = "crates/natif-macros" }
-natif-web = { path = "crates/natif-web" }
+natif = { path = "crates/natif", version = "=0.1.4" }
+natif-android = { path = "crates/natif-android", version = "=0.1.4" }
+natif-cli = { path = "crates/natif-cli", version = "=0.1.4" }
+natif-core = { path = "crates/natif-core", version = "=0.1.4" }
+natif-dylib = { path = "crates/natif-dylib", version = "=0.1.4" }
+natif-ios = { path = "crates/natif-ios", version = "=0.1.4" }
+natif-macros = { path = "crates/natif-macros", version = "=0.1.4" }
+natif-web = { path = "crates/natif-web", version = "=0.1.4" }

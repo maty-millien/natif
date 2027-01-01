@@ -378,7 +378,7 @@ impl<T: Clone + 'static> State<T> {
 
     pub fn peek(self) -> T {
         let value = with(|r| r.values.get(&self.0).map(|slot| slot.value.clone()))
-            .expect("this state was read after its page was closed");
+            .expect("this state was read after its page or its view was closed. Create it in a place that stays open longer, or use saved(...)");
         value
             .downcast_ref::<T>()
             .expect("this state was created with another type")

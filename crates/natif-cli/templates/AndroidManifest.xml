@@ -9,6 +9,7 @@
         android:theme="@style/Natif"
         android:allowBackup="true"
         android:supportsRtl="true"
+        android:localeConfig="@xml/natif_languages"
         android:usesCleartextTraffic="${cleartext}">
         <activity
             android:name="dev.natif.MainActivity"

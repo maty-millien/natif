@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -11,6 +12,7 @@ concurrency: release
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -25,3 +27,38 @@ jobs:
           else
             gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes
           fi
+
+  crates:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-tags: true
+      - name: Install Rust
+        run: |
+          rustup update stable
+          rustup default stable
+      - name: Publish on crates.io what is not there yet
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "natif") | .version')
+          if [ "$(git rev-parse "v$version^{commit}")" != "$GITHUB_SHA" ]; then
+            echo "v$version is another commit. Change the version, push it, then start this again"
+            exit 1
+          fi
+          cargo publish --dry-run --workspace --locked
+          for crate in core macros android ios web dylib cli; do
+            set -- "$@" "natif-$crate"
+          done
+          for crate in "$@" natif; do
+            address="https://index.crates.io/na/ti/$crate"
+            if curl -fsS "$address" | grep -q "\"vers\":\"$version\""; then
+              echo "$crate $version is already published"
+            else
+              cargo publish --package "$crate" --locked
+            fi
+          done

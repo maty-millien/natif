@@ -3,6 +3,10 @@ name = "natif-dylib"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "The engine of natif as a shared library, used for live changes during development"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lib]
 crate-type = ["dylib"]

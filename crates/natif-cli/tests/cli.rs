@@ -158,10 +158,7 @@ fn tools() -> &'static Path {
 }
 
 fn default_icon() -> RgbaImage {
-    let file = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/blank/assets/icon.png"
-    );
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/templates/icon.png");
     image::open(file).unwrap().to_rgba8()
 }
 
@@ -226,8 +223,12 @@ android.libraries = ['a"$b']"#,
         r#"android:label="\@&lt;{{id}}&amp;&quot;&#39;\\n""#,
     );
     project.expect(&format!("{ANDROID}/res/values/icon.xml"), "#124FB8");
+    let languages = format!("{ANDROID}/res/xml/natif_languages.xml");
+    project.expect(&languages, r#"android:name="zh""#);
 
     let push = "name = 'N'\nid = 'com.a.notes'\npush = true";
+    fs::create_dir(project.0.join("texts")).unwrap();
+    fs::write(project.0.join("texts/pt-BR.toml"), "").unwrap();
     project.settings(push);
     project.launch(&["android"]).wait("google-services.json");
     fs::write(project.0.join("services.json"), "{}").unwrap();
@@ -238,6 +239,7 @@ android.libraries = ['a"$b']"#,
     project.expect(&gradle, "com.google.gms.google-services");
     project.expect(&format!("{ANDROID}/kotlin/Push.kt"), "PushService");
     project.expect(&format!("{ANDROID}/AndroidManifest.xml"), "MESSAGING_EVENT");
+    project.expect(&languages, r#"android:name="pt-BR""#);
 }
 
 #[test]
@@ -872,6 +874,22 @@ fn sqlite_is_only_published_with_an_app_that_uses_it() {
         let file = format!("target/dist/notes/web/assets/sqlite-{folder}/{file}");
         assert!(project.0.join(&file).is_file(), "{file} is missing");
     }
+}
+
+#[test]
+fn a_server_can_prepare_the_pages() {
+    let settings = "name = 'Notes'\nid = 'com.a.notes'\nicon = 'i.png'\nweb.server = true";
+    let project = Project::new("server", settings);
+    project.change_icon();
+    project.run(&["build", "web"]);
+    let server = "target/dist/notes/web-server";
+    project.expect(&format!("{server}/server.mjs"), "createServer");
+    project.expect(
+        &format!("{server}/natif.mjs"),
+        r#"import("./site/assets/app-"#,
+    );
+    project.expect(&format!("{server}/natif.mjs"), "for (const address of [])");
+    project.expect(&format!("{server}/site/index.html"), "<!--natif-page-->");
 }
 
 #[test]

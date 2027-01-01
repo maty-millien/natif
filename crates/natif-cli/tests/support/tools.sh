@@ -71,6 +71,13 @@ case "$(basename "$0") ${1:-}" in
   echo script >"$out/app.js"
   cat "$CARGO_MANIFEST_DIR/wasm" >"$out/app_bg.wasm" 2>/dev/null || echo wasm >"$out/app_bg.wasm"
   ;;
+"npm install")
+  mkdir -p node_modules/.bin
+  ln -sf "$TOOLS" node_modules/.bin/esbuild
+  ;;
+"esbuild server.mjs")
+  echo "$*" | tr ' ' '\n' | sed -n 's/--outfile=//p' | xargs cp server.mjs
+  ;;
 "rustc "*)
   echo /
   ;;
@@ -98,6 +105,7 @@ case "$(basename "$0") ${1:-}" in
 "adb -s")
   case "$*" in
   *getprop\ ro.product.model) echo "Pixel 9" ;;
+  *boot_completed) echo 1 ;;
   *"avd name") echo "Tablet" ;;
   *"cp /data"*) echo "$(echo "$*" | sed "s/.*echo \([0-9]*\) .*/\1/") done" ;;
   *"am start"*) echo "launched on $2" ;;

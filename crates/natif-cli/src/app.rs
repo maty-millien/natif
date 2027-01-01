@@ -9,6 +9,8 @@ use serde_json::{Map, Value};
 use crate::package::{self, Package, files, list, same_versions, text};
 use crate::{Result, hash, output};
 
+const LANGUAGES: [&str; 10] = ["en", "fr", "es", "de", "it", "pt", "nl", "ar", "ja", "zh"];
+
 pub type Files = BTreeMap<String, PathBuf>;
 
 #[derive(Default, Deserialize)]
@@ -144,6 +146,7 @@ pub struct GradlePlugin {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Web {
+    pub server: bool,
     pub files: Files,
     pub packages: Vec<String>,
 }
@@ -284,6 +287,16 @@ impl App {
 
     pub fn files(&self, folder: &str, extension: &str) -> Result<Vec<PathBuf>> {
         files(&self.folder.join(folder), extension)
+    }
+
+    pub fn languages(&self) -> Result<Vec<String>> {
+        let texts = self.files("texts", "toml")?;
+        let names = texts.iter().filter_map(|file| file.file_stem()?.to_str());
+        let names: Vec<String> = names.map(Into::into).collect();
+        Ok(match names.is_empty() {
+            true => LANGUAGES.map(Into::into).into(),
+            false => names,
+        })
     }
 
     pub fn dist(&self) -> PathBuf {

@@ -1,0 +1,14 @@
+title = "Basket"
+hello = "Hello {name}, {{welcome}} {name}"
+type = "{type} of {count}"
+
+[items]
+zero = "Nothing"
+one = "{count} item for {name}"
+other = "{count} items for {name}"
+
+[invited]
+by = "gender"
+female = "{name} invited you to her party"
+male = "{name} invited you to his party"
+other = "{name} invited you to their party"

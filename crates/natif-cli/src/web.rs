@@ -60,7 +60,74 @@ pub fn build(app: &App) -> Result<PathBuf> {
     fs::write(site.join("_headers"), HEADERS)?;
     links(app, &site.join(".well-known"))?;
     add_files(&app.web.files, &site, &site)?;
-    Ok(site)
+    match app.web.server {
+        true => prepare(app, &site),
+        false => Ok(site),
+    }
+}
+
+fn prepare(app: &App, site: &Path) -> Result<PathBuf> {
+    let server = app.dist().join("web-server");
+    empty_folder(&server)?;
+    let page = fs::read_to_string(site.join("index.html"))?;
+    let between = |from: &str, to: &str| {
+        let text = page.split_once(from)?.1;
+        Some(text.split_once(to)?.0)
+    };
+    let part = |from: &str, to: &str| between(from, to).ok_or("the page has no script");
+    let script = part(r#"await import("/"#, r#"")"#)?;
+    let wasm = part(r#"fetch("/"#, r#"")"#)?;
+    let code = part("<script type=\"module\">\n", "</script>")?
+        .replace(r#"import("/"#, r#"import("./site/"#)
+        .replace(
+            &format!(
+                "for (const address of {}",
+                part("for (const address of ", ")")?
+            ),
+            "for (const address of []",
+        );
+    fs::write(server.join("natif.mjs"), code)?;
+
+    let folder = app.root.join("target/web/npm/natif-server");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("package.json"), r#"{"private":true}"#)?;
+    fs::write(
+        folder.join("server.mjs"),
+        include_str!("../templates/server.mjs"),
+    )?;
+    npm(&folder, &["linkedom@0.18.15"])?;
+    run(esbuild(&folder)
+        .args(["server.mjs", "--bundle", "--platform=node", "--format=esm"])
+        .args(["--external:canvas", "--log-level=warning"])
+        .arg(format!("--define:SCRIPT={}", json!(format!("/{script}"))))
+        .arg(format!("--define:WASM={}", json!(format!("/{wasm}"))))
+        .arg(format!("--define:DOMAIN={}", json!(app.domains.first())))
+        .arg("--banner:js=import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);")
+        .arg(format!(
+            "--outfile={}",
+            server.join("server.mjs").display()
+        )))?;
+    fs::rename(site, server.join("site"))?;
+    Ok(server)
+}
+
+fn npm(folder: &Path, packages: &[&str]) -> Result {
+    run(Command::new("npm")
+        .current_dir(folder)
+        .args([
+            "install",
+            "--silent",
+            "--prefer-offline",
+            "--ignore-scripts",
+        ])
+        .arg("esbuild@0.28.2")
+        .args(packages))
+}
+
+fn esbuild(folder: &Path) -> Command {
+    let mut esbuild = Command::new(folder.join("node_modules/.bin/esbuild"));
+    esbuild.current_dir(folder);
+    esbuild
 }
 
 fn make(app: &App, site: &Path, release: bool) -> Result {
@@ -119,7 +186,7 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
             ("launch", launch(app, &assets)?),
             (
                 "app",
-                json!({ "version": app.version, "build": app.build })
+                json!({ "version": app.version, "build": app.build, "domain": app.domains.first() })
                     .to_string()
                     .replace("<", r"\u003c"),
             ),
@@ -221,17 +288,9 @@ fn bundle(
     let folder = target_dir.join("npm").join(&app.output);
     fs::create_dir_all(&folder)?;
     fs::write(folder.join("package.json"), r#"{"private":true}"#)?;
-    run(Command::new("npm")
-        .current_dir(&folder)
-        .args([
-            "install",
-            "--silent",
-            "--prefer-offline",
-            "--ignore-scripts",
-        ])
-        .arg("esbuild@0.28.2")
-        .args(&app.web.packages))?;
-    let mut esbuild = Command::new(folder.join("node_modules/.bin/esbuild"));
+    let packages: Vec<&str> = app.web.packages.iter().map(String::as_str).collect();
+    npm(&folder, &packages)?;
+    let mut esbuild = esbuild(&folder);
     esbuild
         .env("NODE_PATH", folder.join("node_modules"))
         .args([

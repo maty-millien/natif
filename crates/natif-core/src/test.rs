@@ -11,9 +11,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Alert, Clip, Device, DeviceKind, Disk, Group, Host, Id, Kind, MenuItem, Mode, Network,
-    Notification, Op, Orientation, Prop, Request, Response, Span, Store, Swipe, System, Tab, Toast,
-    View, Window,
+    Alert, Clip, Device, DeviceKind, Disk, Format, Group, Host, Id, Kind, Locale, MenuItem, Mode,
+    Network, Notification, Op, Orientation, Prop, Request, Response, Span, Store, Swipe, System,
+    Tab, Toast, View, Window,
 };
 
 #[derive(Default)]
@@ -114,16 +114,61 @@ impl Host for TestHost {
         self.1.clone()
     }
 
+    fn now(&self) -> u64 {
+        self.0.borrow().time
+    }
+
+    fn locale(&self) -> Locale {
+        Locale {
+            language: "en-US".into(),
+            region: "US".into(),
+            wanted: vec!["en-US".into()],
+        }
+    }
+
+    fn format(&self, language: &str, value: Format) -> String {
+        let decimals = |value: f64, count: usize| format!("{value:.count$}");
+        match value {
+            Format::Number {
+                value,
+                decimals: None,
+            } => value.to_string(),
+            Format::Number {
+                value,
+                decimals: Some(count),
+            } => decimals(value, count.into()),
+            Format::Percent(share) => format!("{}%", share * 100.0),
+            Format::Money { value, currency } => format!("{} {currency}", decimals(value, 2)),
+            Format::Date { value, .. } | Format::DateTime { value, .. } | Format::Time(value) => {
+                value
+            }
+            Format::Ago(seconds) => format!("{seconds} seconds ago"),
+            Format::Plural(count) => plural_form(language, count).into(),
+        }
+    }
+
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         let woken = self.0.borrow().woken.clone();
         Arc::new(move |id| woken.lock().unwrap().push(id))
     }
 }
 
+fn plural_form(language: &str, count: f64) -> &'static str {
+    match (language, count) {
+        ("ja" | "zh", _) => "other",
+        ("ar", 0.0) => "zero",
+        ("ar", 2.0) => "two",
+        ("ar", 3.0..=10.0) => "few",
+        ("ar", 11.0..=99.0) => "many",
+        ("fr" | "pt", 0.0..2.0) | (_, 1.0) => "one",
+        _ => "other",
+    }
+}
+
 impl Model {
     fn apply(&mut self, op: Op) {
         match op {
-            Op::Theme(_) => {}
+            Op::Theme(_) | Op::Words(_) | Op::Language(_) => {}
             Op::Mode(mode) => self.mode = mode,
             Op::Orientation(orientation) => self.orientation = orientation,
             Op::Channels(_) => {}
@@ -214,6 +259,7 @@ impl Model {
                 let seconds = if toast.button.is_some() { 8 } else { 4 };
                 self.toast = Some((self.time + seconds * 1000, toast));
             }
+            Op::Title(tab, title) => self.tabs[tab].title = title,
             Op::Badge(tab, badge) => drop(self.badges.insert(tab, badge)),
             Op::Fetch(id, request) => self.fetches.push((id, request)),
             Op::Abort(id) => self.fetches.retain(|(fetch, _)| *fetch != id),
@@ -466,7 +512,10 @@ impl<V: View> App<V> {
     pub fn pull(&self) {
         let screen = self.screen();
         let can_refresh = self.model.borrow().nodes[&screen].refreshable;
-        assert!(can_refresh, "this page cannot be refreshed");
+        assert!(
+            can_refresh,
+            "this page cannot be refreshed: add .refreshes(query) to its screen"
+        );
         crate::pulled(screen);
     }
 
@@ -529,13 +578,19 @@ impl<V: View> App<V> {
     #[track_caller]
     pub fn expect(&self, text: &str) {
         let texts = self.texts();
-        assert!(self.has(text), "{text:?} is not in {texts:?}");
+        assert!(
+            self.has(text),
+            "{text:?} is not on the page, which shows {texts:?}"
+        );
     }
 
     #[track_caller]
     pub fn expect_none(&self, text: &str) {
         let texts = self.texts();
-        assert!(!self.has(text), "{text:?} is in {texts:?}");
+        assert!(
+            !self.has(text),
+            "{text:?} is still on the page, which shows {texts:?}"
+        );
     }
 
     fn has(&self, text: &str) -> bool {
@@ -556,7 +611,12 @@ impl<V: View> App<V> {
         let with_text = nodes.find(|(_, node)| node.text == text || node.placeholder == text);
         let found = with_text.or(named).map(|(id, _)| id);
         drop(model);
-        found.unwrap_or_else(|| panic!("{text:?} is not in {:?}", self.texts()))
+        found.unwrap_or_else(|| {
+            panic!(
+                "{text:?} is not on the page, or cannot be used this way. The page shows {:?}",
+                self.texts()
+            )
+        })
     }
 
     #[track_caller]
@@ -565,7 +625,9 @@ impl<V: View> App<V> {
         let alert = self.model.borrow_mut().alerts.pop();
         if let Some(alert) = alert {
             let button = alert.buttons.iter().position(|button| button.title == text);
-            let button = button.unwrap_or_else(|| panic!("{text:?} is not in {alert:?}"));
+            let button = button.unwrap_or_else(|| {
+                panic!("a message is open, and has no button {text:?}: {alert:?}")
+            });
             return crate::answered(alert.id, button);
         }
         let shown = self.shown();
@@ -654,6 +716,20 @@ impl<V: View> App<V> {
         crate::resized(window);
     }
 
+    pub fn set_languages(&self, languages: &[&str]) {
+        let wanted: Vec<String> = languages
+            .iter()
+            .map(|language| language.to_string())
+            .collect();
+        let first = wanted.first().cloned().unwrap_or_default();
+        let region = first.split_once('-').map_or("", |(_, region)| region);
+        crate::located(Locale {
+            region: region.into(),
+            language: first.clone(),
+            wanted,
+        });
+    }
+
     pub fn set_dark(&self, dark: bool) {
         self.model.borrow_mut().system_is_dark = dark;
     }
@@ -696,7 +772,10 @@ impl<V: View> App<V> {
     pub fn reply(&self, reply: Result<&str, &str>) {
         self.wait(0);
         let mut model = self.model.borrow_mut();
-        assert!(!model.asked.is_empty(), "the app asked for nothing");
+        assert!(
+            !model.asked.is_empty(),
+            "the app waits for no answer: tap what asks for it first"
+        );
         let id = model.asked.remove(0);
         drop(model);
         crate::replied(id, reply.map(String::from).map_err(String::from));
@@ -707,7 +786,12 @@ impl<V: View> App<V> {
         self.wait(0);
         let mut model = self.model.borrow_mut();
         let index = model.calls.iter().position(|(_, called, _)| called == name);
-        let index = index.unwrap_or_else(|| panic!("no call to {name:?} in {:?}", model.calls));
+        let index = index.unwrap_or_else(|| {
+            panic!(
+                "the app did not call {name:?}. Calls waiting: {:?}",
+                model.calls
+            )
+        });
         let (id, _, input) = model.calls.remove(index);
         drop(model);
         crate::replied(id, written(answer));
@@ -782,7 +866,7 @@ impl<V: View> App<V> {
             .position(|(_, request)| request.url.contains(url))
         {
             Some(index) => fetches.remove(index),
-            None => panic!("no request to {url:?} in {fetches:?}"),
+            None => panic!("no request to {url:?} is waiting. Requests waiting: {fetches:?}"),
         }
     }
 

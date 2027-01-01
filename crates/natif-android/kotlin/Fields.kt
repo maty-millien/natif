@@ -44,7 +44,7 @@ internal fun SearchField(page: Node, placeholder: String) {
         placeholder = { Text(placeholder) },
         leadingIcon = { Icon(icon("Search"), null) },
         trailingIcon = {
-            if (page.field.text.isNotEmpty()) IconButton(page.field::clearText) { Icon(icon("Close"), "Clear") }
+            if (page.field.text.isNotEmpty()) IconButton(page.field::clearText) { Icon(icon("Close"), Languages.word("Clear")) }
         },
         lineLimits = TextFieldLineLimits.SingleLine,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

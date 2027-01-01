@@ -17,8 +17,7 @@ fn center() -> Retained<UNUserNotificationCenter> {
 
 pub fn send(id: Id, notification: Notification) {
     device::allow_notifications(id, move |answer| {
-        let notification = notification.clone();
-        later(move || match answer.and_then(|_| request(&notification)) {
+        match answer.and_then(|_| request(&notification)) {
             Ok(request) => {
                 let added = RcBlock::new(move |error: *mut NSError| {
                     let error = unsafe { error.as_ref() };
@@ -34,7 +33,7 @@ pub fn send(id: Id, notification: Notification) {
                 center().addNotificationRequest_withCompletionHandler(&request, Some(&added));
             }
             Err(error) => reply(id, Err(error)),
-        });
+        }
     });
 }
 

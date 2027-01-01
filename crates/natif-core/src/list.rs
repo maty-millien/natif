@@ -19,18 +19,26 @@ use crate::task::after;
 use crate::view::{AnyView, Value, View};
 use crate::{Group, Icon, Id, Kind, Op, Prop, ScrollTo, protocol};
 
-type Rows<T> = Rc<Vec<(u64, T)>>;
+type Rows<T> = Rc<Vec<(u64, Option<T>)>>;
 type Title<T> = Rc<dyn Fn(&T) -> String>;
 
 #[derive(Clone)]
 pub struct List<T> {
-    items: Rc<dyn Fn() -> Rows<T>>,
+    items: Rc<dyn Fn() -> Vec<(u64, T)>>,
     row: Rc<dyn Fn(T) -> AnyView>,
     empty: Rc<dyn Fn() -> AnyView>,
-    end: Rc<dyn Fn()>,
+    ends: Vec<Rc<dyn Fn()>>,
+    waits_for: Rc<dyn Fn() -> Option<AnyView>>,
+    more: Option<More>,
     group: Option<Title<T>>,
     swipes: Option<Rc<dyn Fn(T) -> Vec<Swipe>>>,
     scroller: Option<Scroller>,
+}
+
+#[derive(Clone)]
+struct More {
+    key: Rc<dyn Fn() -> Option<u64>>,
+    row: Rc<dyn Fn() -> AnyView>,
 }
 
 pub struct Swipe {
@@ -133,13 +141,15 @@ pub fn list<T: 'static, K: Hash, V: View>(
             .read()
             .into_iter()
             .map(|item| (hash(key(&item)), item));
-        Rc::new(keyed.filter(|(key, _)| seen.insert(*key)).collect())
+        keyed.filter(|(key, _)| seen.insert(*key)).collect()
     };
     List {
         items: Rc::new(items),
         row: Rc::new(move |item| row(item).any()),
         empty: Rc::new(empty_view),
-        end: Rc::new(|| {}),
+        ends: vec![],
+        waits_for: Rc::new(|| None),
+        more: None,
         group: None,
         swipes: None,
         scroller: None,
@@ -159,7 +169,22 @@ impl<T> List<T> {
     }
 
     pub fn on_end(mut self, action: impl Fn() + 'static) -> Self {
-        self.end = Rc::new(action);
+        self.ends.push(Rc::new(action));
+        self
+    }
+
+    pub(crate) fn waits_for(mut self, view: impl Fn() -> Option<AnyView> + 'static) -> Self {
+        self.waits_for = Rc::new(view);
+        self
+    }
+
+    pub(crate) fn with_more(
+        mut self,
+        key: impl Fn() -> Option<u64> + 'static,
+        row: impl Fn() -> AnyView + 'static,
+    ) -> Self {
+        let (key, row) = (Rc::new(key), Rc::new(row));
+        self.more = Some(More { key, row });
         self
     }
 
@@ -204,15 +229,18 @@ impl<T: Clone + PartialEq + 'static> View for List<T> {
         on_cleanup(move || edit(screen, |node| node.lists -= 1));
         let rows = state(Rows::default());
         let is_empty = state(true);
-        let items = self.items.clone();
+        let (items, more) = (self.items.clone(), self.more.clone());
         effect(move || {
-            let items = items();
-            is_empty.set(items.is_empty());
-            rows.set(items);
+            let items = items().into_iter().map(|(key, item)| (key, Some(item)));
+            let more = more.as_ref().and_then(|more| (more.key)());
+            let all: Vec<_> = items.chain(more.map(|key| (key, None))).collect();
+            is_empty.set(all.is_empty());
+            rows.set(Rc::new(all));
         });
-        let content = move || match is_empty.get() {
-            true => (self.empty)(),
-            false => NativeList(rows, self.clone()).any(),
+        let content = move || match (self.waits_for)() {
+            Some(view) => view,
+            None if is_empty.get() => (self.empty)(),
+            None => NativeList(rows, self.clone()).any(),
         };
         content.build(parent);
     }
@@ -222,9 +250,12 @@ const NEAR_END: usize = 5;
 
 struct NativeList<T>(State<Rows<T>>, List<T>);
 
-fn grouped<T>(rows: &[(u64, T)], title: &dyn Fn(&T) -> String) -> Vec<Group> {
+fn grouped<T>(rows: &[(u64, Option<T>)], title: &dyn Fn(&T) -> String) -> Vec<Group> {
     let mut groups: Vec<Group> = vec![];
     for (start, (_, item)) in rows.iter().enumerate() {
+        let Some(item) = item else {
+            continue;
+        };
         let title = title(item);
         if groups.last().is_none_or(|group| group.title != title) {
             groups.push(Group { title, start });
@@ -238,7 +269,8 @@ impl<T: Clone + PartialEq + 'static> View for NativeList<T> {
         let Self(rows, list) = self;
         let List {
             row: view,
-            end,
+            ends,
+            more,
             group,
             swipes,
             scroller,
@@ -253,7 +285,7 @@ impl<T: Clone + PartialEq + 'static> View for NativeList<T> {
         ));
         on_cleanup(move || send(Op::Set(screen, Prop::Scrolls(true))));
 
-        let built = Rc::new(RefCell::new(HashMap::<Id, (u64, State<T>)>::new()));
+        let built = Rc::new(RefCell::new(HashMap::<Id, (u64, State<Option<T>>)>::new()));
         let shown = built.clone();
         let sent = RefCell::new(vec![]);
         let scope = current_scope();
@@ -261,8 +293,10 @@ impl<T: Clone + PartialEq + 'static> View for NativeList<T> {
         let called = ended.clone();
         let reach_end = Rc::new(move || {
             if !called.replace(true) {
-                let end = end.clone();
-                within(scope, || after(0, move || end()));
+                let ends = ends.clone();
+                within(scope, || {
+                    after(0, move || ends.iter().for_each(|end| end()))
+                });
             }
         });
         let reached = reach_end.clone();
@@ -307,13 +341,13 @@ impl<T: Clone + PartialEq + 'static> View for NativeList<T> {
                     let item = state(item);
                     let row = create(Some(Kind::Col), Some(list));
                     built.borrow_mut().insert(row, (key, item));
-                    let (built, view) = (built.clone(), view.clone());
+                    let (built, view, more) = (built.clone(), view.clone(), more.clone());
                     on_cleanup(move || {
                         built.borrow_mut().remove(&row);
                     });
                     if let Some(swipes) = swipes.clone() {
                         let swipes = move || {
-                            let swipes = swipes(item.get());
+                            let swipes = item.get().map(&*swipes).unwrap_or_default();
                             let actions = swipes.iter().map(|swipe| Some(swipe.action.clone()));
                             act_on(row, actions.collect());
                             swipes
@@ -322,7 +356,11 @@ impl<T: Clone + PartialEq + 'static> View for NativeList<T> {
                             Prop::Swipes(swipes.into_iter().map(Into::into).collect())
                         });
                     }
-                    (move || view(item.get())).build(row);
+                    let view = move || match item.get() {
+                        Some(item) => Some(view(item)),
+                        None => more.as_ref().map(|more| (more.row)()),
+                    };
+                    view.build(row);
                     row
                 })
             })
