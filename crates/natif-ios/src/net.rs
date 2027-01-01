@@ -293,7 +293,9 @@ fn shipped(name: &str) -> Option<Retained<UIImage>> {
             UIImage::imageWithData_scale(&NSData::from_vec(data), f64::from(*density))
         })
     };
-    let image = open("")?;
+    let Some(image) = open("") else {
+        return UIImage::imageNamed(&NSString::from_str(&format!("image-{name}")));
+    };
     if let Some(dark) = open("-dark") {
         let scale = unsafe { dark.scale() };
         let change = RcBlock::new(

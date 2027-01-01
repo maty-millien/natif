@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.*
@@ -258,10 +259,11 @@ private fun ImageView(source: String, style: Style, modifier: Modifier) {
     if (source.startsWith("asset:")) {
         val name = source.removePrefix("asset:")
         val image = remember(name) {
-            images[name]?.let { BitmapFactory.decodeResource(context.resources, it) }?.asImageBitmap()
+            drawings[name]?.invoke(context)
+                ?: images[name]?.let { BitmapFactory.decodeResource(context.resources, it) }?.let { BitmapPainter(it.asImageBitmap()) }
         }
         if (image != null) {
-            val room = if (inside) modifier.ratio(image.width.toFloat() / image.height) else modifier
+            val room = if (inside) modifier.ratio(image.intrinsicSize.width / image.intrinsicSize.height) else modifier
             return Image(image, null, room, contentScale = scale)
         }
         LaunchedEffect(name) {

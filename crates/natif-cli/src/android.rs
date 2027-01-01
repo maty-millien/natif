@@ -56,6 +56,7 @@ const FILES: &[(&str, &str)] = files! {
     "res/values-night/theme.xml": "../templates/theme-night.xml",
 };
 
+const DRAWING: &str = include_str!("../../natif-android/kotlin/Drawing.kt");
 const LIVE: &str = include_str!("../../natif-android/kotlin/Live.kt");
 
 pub struct Tools {
@@ -407,6 +408,11 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         format!("id({id}) version {version}\n    ")
     });
     let (fonts, icons, images) = resources(app, &project.join("res"))?;
+    let drawings = drawings(app, &project)?;
+    let drawer = match drawings.is_empty() {
+        true => "",
+        false => "implementation(\"com.caverock:androidsvg-aar:1.4\")\n",
+    };
     let values = [
         ("name", android_text(&app.name)),
         ("icon", icon.into()),
@@ -419,7 +425,8 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         ("ndk", quoted(&ndk)),
         ("signing", signing.into()),
         ("permissions", permissions(app)),
-        ("libraries", libraries.collect()),
+        ("libraries", libraries.collect::<String>() + drawer),
+        ("drawings", drawings),
         ("plugins", plugins.collect()),
         ("packages", packages),
         ("manifests", manifests),
@@ -478,6 +485,38 @@ fn copy_packages(app: &App, project: &Path) -> Result<(String, String)> {
         }
     }
     Ok((packages, manifests))
+}
+
+fn drawings(app: &App, project: &Path) -> Result<String> {
+    let drawings = assets::drawings(app)?;
+    if !drawings.is_empty() {
+        fs::write(project.join("kotlin/Drawing.kt"), DRAWING)?;
+    }
+    let mut names = vec![];
+    for drawing in &drawings {
+        let name = &drawing.picture.name;
+        let known = names.iter().position(|(known, _)| known == name);
+        let index = known.unwrap_or(names.len());
+        let night = if drawing.picture.is_dark {
+            "-night"
+        } else {
+            ""
+        };
+        let folder = project.join(format!("res/raw{night}"));
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join(format!("drawing_{index}.svg")), &drawing.svg)?;
+        if known.is_none() {
+            let size = format!("{}f, {}f", drawing.width, drawing.height);
+            names.push((name.clone(), size));
+        }
+    }
+    let names = names.iter().enumerate();
+    Ok(names
+        .map(|(index, (name, size))| {
+            let id = format!("{}.R.raw.drawing_{index}", app.id);
+            format!("{} to {{ Drawing(it, {id}, {size}) }}, ", quoted(name))
+        })
+        .collect())
 }
 
 fn resources(app: &App, folder: &Path) -> Result<(String, String, String)> {

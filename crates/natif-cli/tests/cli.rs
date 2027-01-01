@@ -347,6 +347,47 @@ fn the_app_can_stay_in_one_direction() {
 }
 
 #[test]
+fn a_colored_svg_is_shipped_as_a_drawing() {
+    let project = Project::new("drawings", SETTINGS);
+    project.change_icon();
+    let svg = |color: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="{color}"/></svg>"#
+        )
+    };
+    project.write("assets/images/logo.svg", &svg("#ff8800"));
+    project.write("assets/images/logo-dark.svg", &svg("#0088ff"));
+    let mut launch = project.launch(&["android"]);
+    launch.wait(WATCHING);
+    project.run(&["build", "ios", "--unsigned"]);
+    project.run(&["build", "web"]);
+    let set = "target/dist/notes/ios/Assets.xcassets/image-logo.imageset";
+    for (file, text) in [
+        (format!("{ANDROID}/res/raw/drawing_0.svg"), "#ff8800"),
+        (format!("{ANDROID}/res/raw-night/drawing_0.svg"), "#0088ff"),
+        (
+            format!("{ANDROID}/kotlin/Assets.kt"),
+            r#""logo" to { Drawing(it, com.a.notes.R.raw.drawing_0, 40f, 20f) }"#,
+        ),
+        (format!("{ANDROID}/build.gradle.kts"), "androidsvg"),
+        (format!("{set}/light.svg"), "#ff8800"),
+        (format!("{set}/dark.svg"), "#0088ff"),
+        (
+            format!("{set}/Contents.json"),
+            r#""template-rendering-intent":"original""#,
+        ),
+        (
+            "target/dist/notes/web/index.html".into(),
+            r#"{"logo":{"dark":{"1x":"/assets/images/logo-"#,
+        ),
+    ] {
+        project.expect(&file, text);
+    }
+    project.write("assets/images/logo@2x.png", "");
+    launch.wait("are the same image");
+}
+
+#[test]
 fn an_svg_becomes_an_android_drawable() {
     let project = Project::new("drawable", SETTINGS);
     let icon = |size: &str| {

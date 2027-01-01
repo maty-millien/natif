@@ -683,8 +683,9 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
 }
 
 fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<Map<String, Value>> {
-    let icons = assets::icons(app)?;
-    if app.icon.is_none() && app.launch.is_none() && icons.is_empty() {
+    let (icons, drawings) = (assets::icons(app)?, assets::drawings(app)?);
+    let has_settings = app.icon.is_some() || app.launch.is_some();
+    if !has_settings && icons.is_empty() && drawings.is_empty() {
         return Ok(Map::new());
     }
     let catalog = folder.join("Assets.xcassets");
@@ -697,6 +698,33 @@ fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<M
     }
     if let Some(launch) = &app.launch {
         icons::ios_launch(launch, &catalog)?;
+    }
+    for name in drawings.iter().filter(|drawing| !drawing.picture.is_dark) {
+        let name = &name.picture.name;
+        let set = catalog.join(format!("image-{name}.imageset"));
+        fs::create_dir_all(&set)?;
+        let mut files = vec![];
+        for drawing in drawings
+            .iter()
+            .filter(|drawing| drawing.picture.name == *name)
+        {
+            let mut file = json!({ "filename": "light.svg", "idiom": "universal" });
+            if drawing.picture.is_dark {
+                file["filename"] = "dark.svg".into();
+                file["appearances"] = json!([{ "appearance": "luminosity", "value": "dark" }]);
+            }
+            fs::write(set.join(text(&file["filename"])), &drawing.svg)?;
+            files.push(file);
+        }
+        let contents = json!({
+            "images": files,
+            "info": { "author": "natif", "version": 1 },
+            "properties": {
+                "preserves-vector-representation": true,
+                "template-rendering-intent": "original",
+            },
+        });
+        fs::write(set.join("Contents.json"), contents.to_string())?;
     }
     for icon in icons {
         let set = catalog.join(format!("{}.imageset", icon.name));

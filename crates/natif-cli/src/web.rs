@@ -305,6 +305,13 @@ fn images(app: &App, folder: &Path) -> Result<String> {
         images[image.name][kind][format!("{}x", image.density)] =
             format!("/assets/images/{name}").into();
     }
+    for drawing in assets::drawings(app)? {
+        let picture = drawing.picture;
+        let name = format!("{}-{}.svg", picture.name, hash(drawing.svg.as_bytes()));
+        fs::write(folder.join(&name), drawing.svg)?;
+        let kind = if picture.is_dark { "dark" } else { "light" };
+        images[picture.name][kind]["1x"] = format!("/assets/images/{name}").into();
+    }
     Ok(images.to_string())
 }
 

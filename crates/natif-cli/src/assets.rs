@@ -56,6 +56,53 @@ pub fn images(app: &App) -> Result<Vec<(Picture, PathBuf)>> {
     }
 }
 
+pub struct Drawing {
+    pub picture: Picture,
+    pub width: f32,
+    pub height: f32,
+    pub svg: String,
+}
+
+pub fn drawings(app: &App) -> Result<Vec<Drawing>> {
+    let images = images(app)?;
+    let mut drawings: Vec<Drawing> = vec![];
+    for file in app.files("assets/images", "svg")? {
+        let wrong = |problem: &dyn Display| format!("a valid image: {} {problem}", file.display());
+        let picture = picture(&file)?;
+        if picture.density != 1 {
+            return Err(wrong(&"is sharp at any size: remove @2x or @3x from its name").into());
+        }
+        if let Some((_, other)) = images.iter().find(|(other, _)| other.name == picture.name) {
+            let (other, file) = (other.display(), file.display());
+            return Err(format!("{other} and {file} are the same image").into());
+        }
+        let code = fs::read_to_string(&file)?;
+        if code.contains("<text") {
+            return Err(wrong(&"contains a text. Turn it into shapes").into());
+        }
+        let tree = Tree::from_str(&code, &Options::default(), &Resolvers::default());
+        let tree = tree.map_err(|error| wrong(&error))?;
+        let (width, height) = (tree.size().width(), tree.size().height());
+        let svg = tree.to_string(&WriteOptions::default());
+        let svg = svg.replacen("<svg", &format!("<svg viewBox=\"0 0 {width} {height}\""), 1);
+        drawings.push(Drawing {
+            picture,
+            width,
+            height,
+            svg,
+        });
+    }
+    let has_light = |name: &str| {
+        let mut pictures = drawings.iter().map(|drawing| &drawing.picture);
+        pictures.any(|picture| picture.name == name && !picture.is_dark)
+    };
+    let mut names = drawings.iter().map(|drawing| &drawing.picture.name);
+    match names.find(|name| !has_light(name)) {
+        Some(name) => Err(format!("{name}-dark.svg has no light version, named {name}.svg").into()),
+        None => Ok(drawings),
+    }
+}
+
 fn picture(file: &Path) -> Result<Picture> {
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     let (name, density) = match stem.rsplit_once('@') {
