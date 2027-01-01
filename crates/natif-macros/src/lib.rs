@@ -1,3 +1,5 @@
+mod env;
+
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
@@ -19,6 +21,14 @@ impl Parse for Address {
         let protected = comma.map(|_| input.parse()).transpose()?;
         Ok(Self { path, protected })
     }
+}
+
+#[proc_macro]
+pub fn env_value(name: TokenStream) -> TokenStream {
+    let name = parse_macro_input!(name as LitStr);
+    env::value(&name)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
 }
 
 #[proc_macro_attribute]

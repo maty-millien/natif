@@ -2,7 +2,7 @@
 use natif_dylib as _;
 
 pub use natif_core::{api::*, test};
-pub use natif_macros::page;
+pub use natif_macros::{env_value, page};
 pub use serde_json::json;
 
 #[cfg(target_os = "android")]

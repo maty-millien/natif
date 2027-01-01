@@ -666,6 +666,24 @@ An extension is an ordinary Rust package, added to `[dependencies]`. It has the 
 </details>
 
 <details>
+<summary><b>Values that change between servers</b></summary>
+
+Write them in a file named `.env`, next to `Cargo.toml`.
+
+```sh
+API_URL=https://test.mycompany.com
+```
+
+`env_value!("API_URL")` gives this text in the code. It is read when the app is built, and a missing value stops the build. With `--variant staging`, the values of `.env.staging` replace those of `.env`.
+
+**Never write a secret there.** These values end up inside the app, and anyone can read them. Keep secrets on your server.
+
+- A new app does not send these files to git. In another app, add `.env` and `.env.*` to `.gitignore`.
+- Write each name in `.env` too. `cargo test` only reads this file.
+
+</details>
+
+<details>
 <summary><b>Files</b></summary>
 
 An app has its own folder of files. Paths are relative, such as `"notes/first.txt"`, and missing folders are created.

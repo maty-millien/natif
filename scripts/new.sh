@@ -43,7 +43,7 @@ create_app() {
 
   mkdir -p "$name/src" "$name/assets"
   cat "$icon" >"$name/assets/icon.png"
-  echo "target/" >"$name/.gitignore"
+  printf 'target/\n.env\n.env.*\n' >"$name/.gitignore"
 
   cat >"$name/Cargo.toml" <<EOF
 [package]
