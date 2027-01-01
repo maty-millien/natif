@@ -6,8 +6,8 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 6 |
-| [After version 1](#after-version-1) | 143 |
+| [Version 1](#version-1) | 5 |
+| [After version 1](#after-version-1) | 144 |
 | [Extensions](#extensions) | 68 |
 | [Done](#done) | 113 |
 
@@ -19,8 +19,7 @@ Most apps need these, or they are part of the engine or the tools. The first one
 
 - [ ] **Push notifications**: The code is written, but real messages through Apple and Google are still to be tested with their accounts. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **Documentation site**: The book is written in docs/book, and is still to be put online with GitHub Pages. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Stable version**: The change log and a proposal for the rules are written. The owner still has to approve them and release 1.0. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **Stable version**: The rules are proposed in docs/guide/versions.md. The owner still has to approve them and release 1.0. *Moving from another framework. Exists in: Expo, Flutter.*
 - [ ] **Published on crates.io**: Everything is ready and rehearsed. The owner still has to add a token and start the release. *Moving from another framework. Exists in: pub.dev, npm.*
 - [ ] **Send to the stores**: The code is written, but sending to App Store Connect and Google Play is still to be tested with real accounts. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
 
@@ -62,7 +61,7 @@ These belong in natif, but an app can ship without them.
 - [ ] **Keep the same app**: Same store page, same signature and same links, with a guide. *Moving from another framework. Exists in: Expo.*
 - [ ] **Move page by page**: Run natif inside an existing Expo or Flutter app. *Moving from another framework. Exists in: `expo-brownfield`, Flutter.*
 - [ ] **Add natif to an existing app**: One page at a time in a Swift or Kotlin app. *Native code and extensions. Exists in: `expo-brownfield`, Flutter.*
-- [ ] **Files for AI agents**: An `llms.txt`, skills and a server that gives them the current docs. *Moving from another framework. Exists in: Expo.*
+- [ ] **Files for AI agents**: Skills, and a server that gives them the current docs. An AGENTS.md already comes with each new app. *Moving from another framework. Exists in: Expo.*
 - [ ] **Rust in one page**: Only the parts needed to write an app. *Moving from another framework. Exists in: None.*
 - [ ] **Tabs at the top**: Swipe between views inside a page. *Navigation. Exists in: React Navigation, Flutter.*
 - [ ] **Alert with a field, and custom buttons**: `confirm` has one action and a fixed "Cancel". *Interface components. Exists in: React Native, Capacitor.*
@@ -171,6 +170,7 @@ These belong in natif, but an app can ship without them.
 - [ ] **Other app icons**: Let the user choose. *Outside the app. Exists in: Community packages.*
 - [ ] **Siri, shortcuts and system search**: Start an action of the app. *Outside the app. Exists in: `AppIntents` in Expo.*
 - [ ] **Speed tests**: Fail when startup or scrolling becomes slower. *Tests. Exists in: Flutter.*
+- [ ] **Documentation site**: A site made with natif itself, in its own repository. Until then, the pages are read on GitHub. *Moving from another framework. Exists in: Expo, Flutter.*
 
 ## Extensions
 

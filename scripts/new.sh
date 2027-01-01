@@ -5,6 +5,7 @@ export LC_ALL=C
 repository=https://github.com/maty-millien/natif
 owner=maty-millien
 default_icon=crates/natif-cli/templates/icon.png
+default_agents=examples/blank/AGENTS.md
 files=https://raw.githubusercontent.com/maty-millien/natif/main
 registry=https://crates.io/api/v1/crates/natif
 
@@ -29,11 +30,13 @@ create_app() {
   [ ! -e "$name" ] || fail "$name already exists"
 
   icon=$(mktemp)
+  agents=$(mktemp)
   case $0 in
     */new.sh | new.sh)
       root=$(cd "$(dirname "$0")/.." && pwd)
       natif="{ path = \"$root/crates/natif\" }"
       cp "$root/$default_icon" "$icon"
+      cp "$root/$default_agents" "$agents"
       ;;
     *)
       version=$(published_version)
@@ -46,6 +49,7 @@ create_app() {
         natif="{ git = \"$repository\", tag = \"$tag\" }"
       fi
       curl -fsSL "$files/$default_icon" -o "$icon" || fail "Could not download the icon"
+      curl -fsSL "$files/$default_agents" -o "$agents" || fail "Could not download AGENTS.md"
       ;;
   esac
 
@@ -56,6 +60,7 @@ create_app() {
 
   mkdir -p "$name/src" "$name/assets"
   cat "$icon" >"$name/assets/icon.png"
+  cat "$agents" >"$name/AGENTS.md"
   printf 'target/\n.env\n.env.*\n' >"$name/.gitignore"
 
   cat >"$name/Cargo.toml" <<EOF

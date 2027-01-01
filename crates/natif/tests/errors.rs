@@ -1,7 +1,7 @@
+mod support;
+
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
@@ -132,15 +132,9 @@ fn texts(message: &Value) -> String {
 
 #[test]
 fn a_mistake_is_explained() {
-    let natif = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("errors");
+    let (folder, mut cargo) = support::package("errors");
     let programs = folder.join("src/bin");
     fs::create_dir_all(&programs).unwrap();
-    let settings = format!(
-        "[package]\nname = \"errors\"\nedition = \"2024\"\n\n[dependencies]\nnatif = {{ path = {natif:?} }}\n\n[workspace]\n"
-    );
-    fs::write(folder.join("Cargo.toml"), settings).unwrap();
-    fs::copy(natif.join("../../Cargo.lock"), folder.join("Cargo.lock")).unwrap();
     for (name, code, _) in PROGRAMS {
         let end = if code.contains("main!") {
             ""
@@ -151,13 +145,8 @@ fn a_mistake_is_explained() {
         fs::write(programs.join(name).with_extension("rs"), code).unwrap();
     }
 
-    let output = Command::new(env!("CARGO"))
+    let output = cargo
         .args(["check", "--bins", "--keep-going", "--message-format=json"])
-        .env("CARGO_TARGET_DIR", folder.join("target"))
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
-        .current_dir(&folder)
         .output()
         .unwrap();
     let mut messages = HashMap::<String, String>::new();
