@@ -132,6 +132,7 @@ impl App {
     }
 
     fn show_modals(&'static self) {
+        later(|| self.focus_waiting());
         let top = self.top();
         if self.modal.borrow().is_some() || top.isBeingPresented() || top.isBeingDismissed() {
             return;

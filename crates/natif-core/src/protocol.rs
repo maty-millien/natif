@@ -42,6 +42,7 @@ pub enum Op {
     Photo(Id, PhotoSource),
     Locate(Id),
     Link(Id, String),
+    Focus(Option<Id>),
     Wait(Id, u32),
     Work(Id, Work),
     Call(Id, String, String),
@@ -88,9 +89,17 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Prop {
     Text(String),
+    Spans(Vec<Span>),
     Value(String),
     Placeholder(String),
     Input(Input),
+    Capitals(Capitals),
+    Correction(bool),
+    ReturnKey(ReturnKey),
+    MaxLength(u32),
+    Counter(bool),
+    Help(String),
+    Error(Option<String>),
     On(bool),
     Enabled(bool),
     Source(String),
@@ -98,6 +107,8 @@ pub enum Prop {
     Label(String),
     Search(Option<String>),
     Scrolls(bool),
+    Refreshable(bool),
+    Refreshing(bool),
     Tappable(bool),
     Options(Vec<String>),
     Choice(Option<usize>),
@@ -117,6 +128,34 @@ pub enum Input {
     Password,
     Number,
     Url,
+    Phone,
+    Whole,
+    Code,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Capitals {
+    Never,
+    Sentences,
+    Words,
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum ReturnKey {
+    Done,
+    Next,
+    Go,
+    Search,
+    Send,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Span {
+    pub text: String,
+    pub icon: Option<Icon>,
+    pub style: Style,
+    pub tappable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

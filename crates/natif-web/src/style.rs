@@ -1,6 +1,21 @@
 use natif_core::{Align, Direction, Fit, Font, Justify, Length, Rgb, Shadow, Style, Theme, Weight};
 
 const ABOVE_THE_PAGE: i32 = 1_000_000;
+const AROUND_A_FIELD: [&str; 13] = [
+    "flex:",
+    "width:",
+    "min-width:",
+    "max-width:",
+    "top:",
+    "bottom:",
+    "inset-",
+    "--between-",
+    "z-index:",
+    "opacity:",
+    "scale:",
+    "rotate:",
+    "translate:",
+];
 
 pub fn theme(theme: &Theme) -> String {
     let family = theme.family.map(family).unwrap_or_default();
@@ -119,6 +134,21 @@ pub fn css(style: &Style, is_button: bool) -> String {
     );
     css += &style.family.map(family).unwrap_or_default();
     css
+}
+
+pub fn field(style: &Style) -> (String, String) {
+    let css = css(style, false);
+    let (mut around, mut inside): (String, String) = css
+        .split_inclusive(';')
+        .partition(|line| AROUND_A_FIELD.iter().any(|name| line.starts_with(name)));
+    if let Some(start) = inside.find("transition:") {
+        let end = inside.find("font-family:").unwrap_or(inside.len());
+        around += &inside[start..end];
+    }
+    if style.height.is_some() {
+        inside += "flex:none;";
+    }
+    (around, inside)
 }
 
 pub fn position(style: &Style) -> Option<(&'static str, &'static str)> {

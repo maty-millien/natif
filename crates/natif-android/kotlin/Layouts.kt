@@ -35,11 +35,16 @@ private fun Density.width(style: Style, room: Int) =
 private fun MeasureScope.within(limits: Constraints, width: Int, height: Int, view: Placeable) =
     layout(limits.constrainWidth(width), limits.constrainHeight(height)) { view.placeRelative(0, 0) }
 
-internal fun Modifier.bounded(style: Style) = layout { view, limits ->
-    val placed = view.measure(
-        bound(style, limits.minWidth..limits.maxWidth, limits.minHeight..limits.maxHeight),
-    )
-    within(limits, boundWidth(style, placed.width), boundHeight(style, placed.height), placed)
+internal fun Modifier.boundedWidth(style: Style) = layout { view, limits ->
+    val (min, max) = boundWidth(style, limits.minWidth) to boundWidth(style, limits.maxWidth)
+    val placed = view.measure(limits.copy(minWidth = min, maxWidth = max))
+    within(limits, boundWidth(style, placed.width), placed.height, placed)
+}
+
+internal fun Modifier.boundedHeight(style: Style) = layout { view, limits ->
+    val (min, max) = boundHeight(style, limits.minHeight) to boundHeight(style, limits.maxHeight)
+    val placed = view.measure(limits.copy(minHeight = min, maxHeight = max))
+    within(limits, placed.width, boundHeight(style, placed.height), placed)
 }
 
 internal fun Modifier.spilling() = layout { view, limits ->
@@ -120,7 +125,8 @@ internal fun BoxScope.FreeView(node: Node, fills: Boolean) {
             return size?.let { it..it } ?: if (covers || from != null && to != null) most..most else 0..most
         }
         val widths = span(width(style, area.width), area.width, start, end)
-        val heights = span(style.height?.roundToPx(), area.height, top, bottom)
+        val tall = style.height?.takeUnless { node.kind in described }
+        val heights = span(tall?.roundToPx(), area.height, top, bottom)
         val placed = view.measure(bound(style, widths, heights))
         val size = IntSize(placed.width, placed.height)
         val spot = (style.place ?: Alignment.TopStart).align(size, area, LayoutDirection.Ltr)
@@ -302,3 +308,4 @@ internal fun FlowingList(list: Node, modifier: Modifier) {
 }
 
 private val rigid = setOf("Button", "Icon", "Spinner", "Toggle")
+private val described = setOf("Field", "Select", "Date")

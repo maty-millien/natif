@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use js_sys::{Array, Reflect};
 use natif_core::{
-    Alert, Host, Icon, Id, Input, Kind, Level, Op, Prop, Request, Response, Role, SHIPPED, Store,
-    View, Work,
+    Alert, Capitals, Host, Icon, Id, Input, Kind, Level, Op, Prop, Request, Response, Role,
+    SHIPPED, Span, Store, View, Work,
 };
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -22,6 +22,8 @@ const PANEL: &str = "panel";
 
 thread_local! {
     static OPENING: Cell<bool> = const { Cell::new(false) };
+    static WANTED: Cell<Option<Id>> = const { Cell::new(None) };
+    static FOCUSED: Cell<Option<Id>> = const { Cell::new(None) };
     static LEAVING: Cell<Option<bool>> = const { Cell::new(None) };
     static HAPPENED: Closure<dyn Fn(Id, bool, String)> = Closure::new(|id, ok, text| {
         spawn_local(async move { natif_core::happened(id, if ok { Ok(text) } else { Err(text) }) })
@@ -46,6 +48,12 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     listen(&window, "click", click);
     listen(&window, "keydown", keydown);
     listen(&window, "input", input);
+    listen(&window, "compositionend", input);
+    listen(&window, "focusin", |_: Event| follow_focus());
+    listen(&window, "focusout", |_: Event| follow_focus());
+    listen(&window, "pull", |event: Event| {
+        natif_core::pulled(id(&target(&event)))
+    });
     listen(&window, "close", closed);
     listen(&window, "send", sent);
 
@@ -82,6 +90,7 @@ extern "C" {
     fn enter(node: &Element, css: String);
     fn check_font(family: &str);
     fn show_image(node: &Element);
+    fn limit(field: &Element, composing: bool) -> bool;
 }
 
 #[wasm_bindgen]
@@ -178,6 +187,13 @@ impl Host for Web {
                 Op::Photo(id, source) => reply(id, photo(format!("{source:?}"))),
                 Op::Locate(id) => reply(id, locate()),
                 Op::Link(id, address) => reply(id, open_link(address)),
+                Op::Focus(id) => {
+                    WANTED.set(id);
+                    if id.is_none() && focused_field().is_some() {
+                        let field = document().active_element().unwrap();
+                        field.unchecked_into::<HtmlElement>().blur().unwrap();
+                    }
+                }
                 Op::Wait(id, milliseconds) => {
                     reply(id, async move { Ok(wait(milliseconds).await) })
                 }
@@ -197,6 +213,8 @@ impl Host for Web {
         } else if closed {
             record(false);
         }
+        focus_wanted();
+        follow_focus();
         if let Some(title) = document()
             .query_selector(".active > :last-child h1")
             .unwrap()
@@ -242,8 +260,8 @@ fn create(id: Id, kind: Kind) {
         Kind::Grid => ("div", "grid", ""),
         Kind::Text => ("p", "", ""),
         Kind::Button => ("button", "", "<i></i><span></span>"),
-        Kind::Field | Kind::Toggle | Kind::Date | Kind::Slider => ("input", "", ""),
-        Kind::Select => ("select", "", "<option hidden></option>"),
+        Kind::Field | Kind::Date | Kind::Select => ("div", "field", include_str!("field.html")),
+        Kind::Toggle | Kind::Slider => ("input", "", ""),
         Kind::Native => ("div", "", ""),
         Kind::Image => ("img", "", ""),
         Kind::Icon => ("i", "", ""),
@@ -260,7 +278,17 @@ fn create(id: Id, kind: Kind) {
             set(&node, "type", "checkbox");
             set(&node, "role", "switch");
         }
-        Kind::Date => set(&node, "type", "date"),
+        Kind::Field | Kind::Date | Kind::Select => {
+            let mut control = control(&node);
+            if kind == Kind::Select {
+                control = replace(&control, "select");
+                control.set_inner_html("<option hidden></option>");
+            } else if kind == Kind::Date {
+                set(&control, "type", "date");
+            }
+            part(&node, ".message").set_id(&message_id(&node));
+            set(&control, "aria-describedby", &message_id(&node));
+        }
         Kind::Slider => set(&node, "type", "range"),
         Kind::Image => {
             set(&node, "alt", "");
@@ -275,10 +303,62 @@ fn create(id: Id, kind: Kind) {
 }
 
 fn update(node: &Element, prop: Prop) {
+    let control = &control(node);
     match prop {
         Prop::Text(text) => part(node, "h1, span").set_text_content(Some(&text)),
         Prop::Value(value) if node.class_name() == "native" => set(node, "value", &value),
-        Prop::Value(value) => fill(&part(node, "[type=search]"), value),
+        Prop::Value(value) => {
+            fill(&part(control, "[type=search]"), value);
+            count(node);
+        }
+        Prop::Spans(spans) => write_spans(node, spans),
+        Prop::Capitals(capitals) => set(
+            control,
+            "autocapitalize",
+            match capitals {
+                Capitals::Never => "none",
+                Capitals::Sentences => "sentences",
+                Capitals::Words => "words",
+                Capitals::All => "characters",
+            },
+        ),
+        Prop::Correction(corrects) => {
+            set(control, "autocorrect", if corrects { "on" } else { "off" });
+            set(control, "spellcheck", &corrects.to_string());
+        }
+        Prop::ReturnKey(key) => {
+            set(control, "enterkeyhint", &format!("{key:?}").to_lowercase());
+        }
+        Prop::MaxLength(max) => {
+            set(control, "data-max", &max.to_string());
+            count(node);
+        }
+        Prop::Counter(counter) => {
+            node.toggle_attribute_with_force("data-counter", counter)
+                .unwrap();
+            count(node);
+        }
+        Prop::Help(help) => {
+            set(node, "data-help", &help);
+            if !node.has_attribute("data-wrong") {
+                part(node, ".message").set_text_content(Some(&help));
+            }
+        }
+        Prop::Error(error) => {
+            node.toggle_attribute_with_force("data-wrong", error.is_some())
+                .unwrap();
+            set(control, "aria-invalid", &error.is_some().to_string());
+            let message = error.or_else(|| node.get_attribute("data-help"));
+            part(node, ".message").set_text_content(message.as_deref());
+        }
+        Prop::Refreshable(refreshable) => {
+            node.toggle_attribute_with_force("data-refreshable", refreshable)
+                .unwrap();
+        }
+        Prop::Refreshing(refreshing) => {
+            node.toggle_attribute_with_force("data-refreshing", refreshing)
+                .unwrap();
+        }
         Prop::Number(value) => fill(node, value.to_string()),
         Prop::Range { min, max, step } => {
             set(node, "min", &min.to_string());
@@ -286,23 +366,28 @@ fn update(node: &Element, prop: Prop) {
             let step = (step > 0.0).then(|| step.to_string());
             set(node, "step", step.as_deref().unwrap_or("any"));
         }
+        Prop::Enter(style) if node.class_name() == "field" => {
+            let (around, inside) = style::field(&style);
+            enter(node, around);
+            enter(control, inside);
+        }
         Prop::Enter(style) => enter(node, style::css(&style, false)),
         Prop::Placeholder(text) => {
-            set(node, "placeholder", &text);
-            if node.tag_name() == "SELECT" {
-                part(node, "option").set_text_content(Some(&text));
+            set(control, "placeholder", &text);
+            if control.tag_name() == "SELECT" {
+                part(control, "option").set_text_content(Some(&text));
             }
-            if !node.has_attribute("aria-label") {
-                set(node, "aria-label", &text);
+            if !control.has_attribute("aria-label") {
+                set(control, "aria-label", &text);
             }
         }
         Prop::Options(labels) => {
             for label in labels {
-                append(node, "option").set_text_content(Some(&label));
+                append(control, "option").set_text_content(Some(&label));
             }
         }
         Prop::Choice(choice) => write(
-            node,
+            control,
             "selectedIndex",
             choice.map_or(0, |index| index as u32 + 1),
         ),
@@ -311,12 +396,15 @@ fn update(node: &Element, prop: Prop) {
             if window().unwrap().custom_elements().get(&tag).is_undefined() {
                 console::error_1(&format!("No web component is named <{tag}>").into());
             }
-            replace(node, &tag).set_class_name("native");
+            let native = replace(node, &tag);
+            native.set_id(&node.id());
+            native.set_class_name("native");
         }
         Prop::Input(input) => {
             let (kind, keyboard) = match input {
                 Input::Multiline => {
-                    replace(node, "textarea");
+                    let area = replace(control, "textarea");
+                    set(&area, "aria-describedby", &message_id(node));
                     return;
                 }
                 Input::Email => ("email", "email"),
@@ -324,12 +412,20 @@ fn update(node: &Element, prop: Prop) {
                 Input::Number => ("text", "decimal"),
                 Input::Url => ("url", "url"),
                 Input::Text => ("text", "text"),
+                Input::Phone => ("tel", "tel"),
+                Input::Whole | Input::Code => ("text", "numeric"),
             };
-            set(node, "type", kind);
-            set(node, "inputmode", keyboard);
+            set(control, "type", kind);
+            set(control, "inputmode", keyboard);
+            match input {
+                Input::Phone => set(control, "autocomplete", "tel"),
+                Input::Code => set(control, "autocomplete", "one-time-code"),
+                Input::Whole => set(control, "data-whole", ""),
+                _ => {}
+            }
         }
         Prop::On(on) => write(node, "checked", on),
-        Prop::Enabled(enabled) => write(node, "disabled", !enabled),
+        Prop::Enabled(enabled) => write(control, "disabled", !enabled),
         Prop::Source(source) => match source.strip_prefix(SHIPPED) {
             Some(name) => {
                 node.remove_attribute("src").unwrap();
@@ -349,7 +445,7 @@ fn update(node: &Element, prop: Prop) {
                 set(node, "role", "img");
                 set(node, "aria-label", &label);
             }
-            _ => set(node, "aria-label", &label),
+            _ => set(control, "aria-label", &label),
         },
         Prop::Search(placeholder) => {
             let search = part(node, "[type=search]");
@@ -377,8 +473,14 @@ fn update(node: &Element, prop: Prop) {
             node.remove_attribute("tabindex").unwrap();
         }
         Prop::Style(style) => {
-            let css = style::css(&style, node.tag_name() == "BUTTON");
-            set(&part(node, "main"), "style", &css);
+            if node.class_name() == "field" {
+                let (around, inside) = style::field(&style);
+                set(node, "style", &around);
+                set(control, "style", &inside);
+            } else {
+                let css = style::css(&style, node.tag_name() == "BUTTON");
+                set(&part(node, "main"), "style", &css);
+            }
             style.family.map(check_font);
             node.toggle_attribute_with_force("data-pinned", style.pinned)
                 .unwrap();
@@ -396,6 +498,57 @@ fn update(node: &Element, prop: Prop) {
     }
 }
 
+fn control(node: &Element) -> Element {
+    let inside = node.first_element_child();
+    inside
+        .filter(|_| node.class_name() == "field")
+        .unwrap_or_else(|| node.clone())
+}
+
+fn message_id(field: &Element) -> String {
+    format!("message-{}", field.id())
+}
+
+fn count(field: &Element) {
+    if !field.has_attribute("data-counter") {
+        return;
+    }
+    let control = control(field);
+    let count = read(&control, "value").as_string().unwrap().chars().count();
+    let text = match control.get_attribute("data-max") {
+        Some(max) => format!("{count}/{max}"),
+        None => count.to_string(),
+    };
+    part(field, ".counter").set_text_content(Some(&text));
+}
+
+fn write_spans(paragraph: &Element, spans: Vec<Span>) {
+    let old = paragraph.children();
+    for index in (spans.len() as u32..old.length()).rev() {
+        old.item(index).unwrap().remove();
+    }
+    for (index, span) in spans.into_iter().enumerate() {
+        let node = old
+            .item(index as u32)
+            .unwrap_or_else(|| append(paragraph, "span"));
+        node.set_text_content(Some(&span.text));
+        if let Some(icon) = span.icon {
+            append(&node, "i").set_inner_html(&icons::svg(icon));
+        }
+        set(&node, "style", &style::css(&span.style, false));
+        span.style.family.map(check_font);
+        if span.tappable {
+            set(&node, "data-span", &index.to_string());
+            set(&node, "role", "button");
+            set(&node, "tabindex", "0");
+        } else {
+            for name in ["data-span", "role", "tabindex"] {
+                node.remove_attribute(name).unwrap();
+            }
+        }
+    }
+}
+
 fn fill(field: &Element, value: String) {
     if read(field, "value") != value {
         write(field, "value", value);
@@ -404,7 +557,6 @@ fn fill(field: &Element, value: String) {
 
 fn replace(node: &Element, tag: &str) -> Element {
     let new = document().create_element(tag).unwrap();
-    new.set_id(&node.id());
     node.replace_with_with_node_1(&new).unwrap();
     new
 }
@@ -467,6 +619,7 @@ fn watch(list: &Element) {
                 let index = Array::from(&list.children()).index_of(&row, 0);
                 let content = find(natif_core::row(id(&list), index as usize));
                 row.append_child(&content).unwrap();
+                focus_wanted();
             }
         }
     };
@@ -536,6 +689,35 @@ fn navigated(replace: bool) {
         .unchecked_into::<HtmlElement>()
         .focus_with_options(&focus)
         .unwrap();
+    focus_wanted();
+}
+
+fn focus_wanted() {
+    if OPENING.get() {
+        return;
+    }
+    let wanted = WANTED.get().map(|id| id.to_string());
+    if let Some(field) = wanted.and_then(|id| document().get_element_by_id(&id)) {
+        WANTED.set(None);
+        let control: HtmlElement = control(&field).unchecked_into();
+        control.focus().unwrap();
+    }
+}
+
+fn focused_field() -> Option<Id> {
+    let field = document().active_element()?.closest(".field").unwrap()?;
+    Some(id(&field))
+}
+
+fn follow_focus() {
+    spawn_local(async {
+        let new = focused_field();
+        let old = FOCUSED.replace(new);
+        if old != new {
+            old.inspect(|old| natif_core::focused(*old, false));
+            new.inspect(|new| natif_core::focused(*new, true));
+        }
+    });
 }
 
 fn record(replace: bool) {
@@ -604,7 +786,13 @@ fn click(event: MouseEvent) {
             None => natif_core::popped(),
         }
     } else if let Some(node) = target.closest("button[id], [role=button]").unwrap() {
-        natif_core::tap(id(&node));
+        match node.get_attribute("data-span") {
+            Some(index) => {
+                let paragraph = node.parent_element().unwrap();
+                natif_core::chosen(id(&paragraph), index.parse().unwrap());
+            }
+            None => natif_core::tap(id(&node)),
+        }
     }
 }
 
@@ -613,8 +801,8 @@ fn keydown(event: KeyboardEvent) {
         return;
     };
     let enter = event.key() == "Enter" && !event.is_composing();
-    if enter && target.matches("input[id]").unwrap() {
-        natif_core::submitted(id(&target));
+    if enter && target.matches(".field > input").unwrap() {
+        natif_core::submitted(id(&target.parent_element().unwrap()));
     } else if (enter || event.key() == " ") && target.matches("[role=button]").unwrap() {
         event.prevent_default();
         target.unchecked_into::<HtmlElement>().click();
@@ -625,7 +813,8 @@ fn input(event: Event) {
     let Some(target) = own_target(&event) else {
         return;
     };
-    let id = id(&target.closest("[id]").unwrap().unwrap());
+    let node = target.closest("[id]").unwrap().unwrap();
+    let id = id(&node);
     if target.matches("[role=switch]").unwrap() {
         natif_core::toggled(id, read(&target, "checked").is_truthy());
     } else if target.matches("[type=range]").unwrap() {
@@ -633,7 +822,8 @@ fn input(event: Event) {
     } else if target.tag_name() == "SELECT" {
         let index = read(&target, "selectedIndex").as_f64().unwrap() as usize;
         natif_core::chosen(id, index - 1);
-    } else {
+    } else if limit(&target, read(&event, "isComposing").is_truthy()) {
+        count(&node);
         natif_core::input(id, read(&target, "value").as_string().unwrap());
     }
 }
@@ -774,7 +964,7 @@ fn write(node: &Element, name: &str, value: impl Into<JsValue>) {
     Reflect::set(node, &name.into(), &value.into()).unwrap();
 }
 
-fn read(node: &Element, name: &str) -> JsValue {
+fn read(node: &JsValue, name: &str) -> JsValue {
     Reflect::get(node, &name.into()).unwrap()
 }
 

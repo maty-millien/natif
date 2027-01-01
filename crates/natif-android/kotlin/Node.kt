@@ -176,6 +176,7 @@ class Node(val id: Int, val kind: String) {
     val heights = HashMap<Long, Int>()
     var content: LayoutCoordinates? = null
     var shown = false
+    var focused by mutableStateOf(false)
     var motion by mutableFloatStateOf(1f)
     private var old = Style()
 
@@ -184,6 +185,7 @@ class Node(val id: Int, val kind: String) {
     val icon get() = props["Icon"]
     val label get() = props["Label"] as String?
     val enabled get() = props["Enabled"] != false
+    val error get() = props["Error"] as? String
     val tappable get() = props["Tappable"] == true
     val style get() = props["Style"] as Style?
     val look: Style get() {

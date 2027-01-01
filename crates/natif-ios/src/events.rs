@@ -2,13 +2,13 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{
-    NSArray, NSDateComponents, NSDictionary, NSIndexPath, NSInteger, NSNotification, NSString,
-    NSValue,
+    NSArray, NSDateComponents, NSDictionary, NSIndexPath, NSInteger, NSNotification, NSRange,
+    NSString, NSValue,
 };
 use objc2_photos_ui::*;
 use objc2_ui_kit::*;
 
-use crate::app::{app, later, with_node};
+use crate::app::{app, later, node, with_node};
 use crate::list::RowCell;
 use crate::{date, device};
 
@@ -36,7 +36,27 @@ define_class!(
 
         #[unsafe(method(typed:))]
         fn typed(&self, field: &UITextField) {
+            with_node(field.tag() as usize, |node| {
+                if node.entry.counts.get() {
+                    node.text_changed();
+                }
+            });
             input(field, field.text());
+        }
+
+        #[unsafe(method(focused:))]
+        fn focused(&self, field: &UITextField) {
+            focused(field, true);
+        }
+
+        #[unsafe(method(blurred:))]
+        fn blurred(&self, field: &UITextField) {
+            focused(field, false);
+        }
+
+        #[unsafe(method(pulled:))]
+        fn pulled(&self, control: &UIRefreshControl) {
+            natif_core::pulled(control.tag() as usize);
         }
 
         #[unsafe(method(submitted:))]
@@ -152,7 +172,39 @@ define_class!(
         }
     }
 
+    unsafe impl UITextFieldDelegate for Events {
+        #[unsafe(method(textField:shouldChangeCharactersInRange:replacementString:))]
+        fn accepts(&self, field: &UITextField, range: NSRange, new: &NSString) -> bool {
+            accepts(field, range, new)
+        }
+
+        #[unsafe(method(textFieldShouldReturn:))]
+        fn returned(&self, field: &UITextField) -> bool {
+            let id = field.tag() as usize;
+            let stays = node(id).is_some_and(|node| node.entry.stays_open.get());
+            if stays {
+                natif_core::submitted(id);
+            }
+            !stays
+        }
+    }
+
     unsafe impl UITextViewDelegate for Events {
+        #[unsafe(method(textView:shouldChangeTextInRange:replacementText:))]
+        fn area_accepts(&self, area: &UITextView, range: NSRange, new: &NSString) -> bool {
+            accepts(area, range, new)
+        }
+
+        #[unsafe(method(textViewDidBeginEditing:))]
+        fn area_focused(&self, area: &UITextView) {
+            focused(area, true);
+        }
+
+        #[unsafe(method(textViewDidEndEditing:))]
+        fn area_blurred(&self, area: &UITextView) {
+            focused(area, false);
+        }
+
         #[unsafe(method(textViewDidChange:))]
         fn text_view_typed(&self, area: &UITextView) {
             with_node(area.tag() as usize, |node| node.text_changed());
@@ -187,4 +239,13 @@ impl Events {
 
 fn input(view: &UIView, text: Option<Retained<NSString>>) {
     natif_core::input(view.tag() as usize, text.unwrap_or_default().to_string());
+}
+
+fn focused(view: &UIView, focused: bool) {
+    let id = view.tag() as usize;
+    later(move || natif_core::focused(id, focused));
+}
+
+fn accepts(view: &UIView, range: NSRange, new: &NSString) -> bool {
+    node(view.tag() as usize).is_none_or(|node| node.accepts(range, new))
 }

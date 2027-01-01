@@ -18,6 +18,7 @@ use natif_core::{
 use crate::app::{app, later, theme, with_node};
 use crate::log;
 use crate::node::Node;
+use crate::rich::RichText;
 
 const FIELD_RADIUS: f32 = 10.0;
 const SMALL_ICON: f64 = 24.0;
@@ -36,7 +37,7 @@ pub fn color(rgb: Rgb) -> Retained<UIColor> {
     unsafe { UIColor::colorWithDynamicProvider(&provider) }
 }
 
-fn font(style: Style) -> Retained<UIFont> {
+pub fn font(style: Style) -> Retained<UIFont> {
     unsafe {
         let (size, text_style) = match style.font.unwrap_or(Font::Body) {
             Font::Small => (13.0, UIFontTextStyleFootnote),
@@ -209,6 +210,9 @@ pub fn apply(node: &Node, style: Style) {
     let Some(inner) = &*inner else {
         return;
     };
+    if let Some(text) = inner.downcast_ref::<RichText>() {
+        return text.show(&node.spans.borrow(), style);
+    }
     if node.kind == Kind::Image {
         inner.setContentMode(match style.fit {
             None | Some(Fit::Fill) => UIViewContentMode::ScaleAspectFill,
@@ -298,7 +302,7 @@ fn apply_button(node: &Node, button: &UIButton, style: Style) {
     button.setConfiguration(Some(&configuration));
 }
 
-fn alignment(align: Option<Align>, view: &UIView) -> NSTextAlignment {
+pub fn alignment(align: Option<Align>, view: &UIView) -> NSTextAlignment {
     let rtl = is_rtl(view);
     match align {
         Some(Align::Center) => NSTextAlignment::Center,
@@ -344,7 +348,10 @@ pub fn decorate(node: &Node, style: Style) {
     if let (Kind::Image, Some(image)) = (node.kind, &*node.inner.borrow()) {
         image.layer().setCornerRadius(radius);
     }
-    let border = style.border.or(is_box.then(|| (1.0, theme().border)));
+    let mut border = style.border.or(is_box.then(|| (1.0, theme().border)));
+    if node.has_error() {
+        border = border.map(|(width, _)| (width.max(1.0), theme().danger));
+    }
     layer.setBorderWidth(border.map_or(0.0, |(width, _)| width.into()));
     layer.setBorderColor(border.map(|(_, color)| resolve(color)).as_deref());
     let (offset, blur, opacity) = match style.shadow {

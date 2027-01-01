@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
-use crate::node::{create, edit, free, read};
+use crate::node::{create, free};
 use crate::runtime::{batch, detached, effect, new_id, scoped, send, state};
 use crate::view::{AnyView, Value, View, screen, text};
 use crate::{Alert, AlertButton, Icon, Id, Kind, Op, Prop, Role, Tab};
@@ -81,13 +81,7 @@ impl View for Protected {
         let page = login.page.view.clone();
         let signed_in = state(false);
         effect(move || signed_in.set((login.signed_in)()));
-        let shown = move || {
-            if read(screen, |node| node.input.clone()).is_some() {
-                edit(screen, |node| node.input = None);
-                send(Op::Set(screen, Prop::Search(None)));
-            }
-            Isolated(if signed_in.get() { &self.0 } else { &page }.clone())
-        };
+        let shown = move || Isolated(if signed_in.get() { &self.0 } else { &page }.clone());
         shown.build(screen);
     }
 }

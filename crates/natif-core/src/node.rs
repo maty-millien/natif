@@ -2,17 +2,22 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::runtime::{batch, close, current_scope, effect, new_id, on_cleanup, send, within};
+use crate::runtime::{
+    State, batch, close, current_scope, effect, new_id, on_cleanup, send, within,
+};
 use crate::{Id, Kind, Op, Prop, view::Value};
 
 #[derive(Default)]
 pub struct Node {
-    kind: Option<Kind>,
+    pub kind: Option<Kind>,
     parent: Option<Id>,
     children: Vec<Id>,
     scope: Id,
     pub tap: Option<Rc<dyn Fn()>>,
     pub input: Option<Rc<dyn Fn(String)>>,
+    pub value: Option<State<String>>,
+    pub focus: Vec<Rc<dyn Fn(bool)>>,
+    pub pull: Option<Rc<dyn Fn()>>,
     pub toggle: Option<Rc<dyn Fn(bool)>>,
     pub choose: Option<Rc<dyn Fn(usize)>>,
     pub slide: Option<Rc<dyn Fn(f64)>>,
@@ -38,6 +43,32 @@ pub fn read<R>(id: Id, f: impl FnOnce(&Node) -> Option<R>) -> Option<R> {
 
 pub fn edit(id: Id, f: impl FnOnce(&mut Node)) {
     NODES.with_borrow_mut(|nodes| nodes.get_mut(&id).map(f));
+}
+
+type Change = Rc<dyn Fn(String)>;
+
+pub fn wrap_input(id: Id, wrap: impl FnOnce(Change) -> Change) {
+    edit(id, |node| node.input = node.input.take().map(wrap));
+}
+
+pub fn undo(id: Id, prop: Prop) {
+    on_cleanup(move || {
+        if read(id, |node| node.kind).is_some() {
+            send(Op::Set(id, prop));
+        }
+    });
+}
+
+pub fn path(id: Id) -> Vec<usize> {
+    let Some(parent) = read(id, |node| node.parent) else {
+        return vec![];
+    };
+    let index = read(parent, |node| {
+        node.children.iter().position(|child| *child == id)
+    });
+    let mut path = path(parent);
+    path.push(index.unwrap_or_default());
+    path
 }
 
 pub fn create(kind: Option<Kind>, parent: Option<Id>) -> Id {

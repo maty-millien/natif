@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Alert, Host, Id, Kind, Op, Prop, Request, Response, Store, Tab, View};
+use crate::{Alert, Host, Id, Kind, Op, Prop, Request, Response, Span, Store, Tab, View};
 
 #[derive(Default)]
 struct Node {
@@ -15,6 +15,11 @@ struct Node {
     text: String,
     placeholder: String,
     value: String,
+    help: String,
+    error: Option<String>,
+    spans: Vec<Span>,
+    refreshable: bool,
+    refreshing: bool,
     enabled: bool,
     on: bool,
     tappable: bool,
@@ -31,6 +36,8 @@ struct Model {
     current: usize,
     stacks: Vec<Vec<Id>>,
     panel: Option<Id>,
+    focused: Option<Id>,
+    wanted: Option<Option<Id>>,
     alerts: Vec<Alert>,
     fetches: Vec<(Id, Request)>,
     asked: Vec<Id>,
@@ -86,6 +93,14 @@ impl Model {
                 if let Some(node) = self.nodes.get_mut(&id) {
                     match prop {
                         Prop::Text(text) | Prop::Label(text) => node.text = text,
+                        Prop::Spans(spans) => {
+                            node.text = spans.iter().map(|span| span.text.as_str()).collect();
+                            node.spans = spans;
+                        }
+                        Prop::Help(help) => node.help = help,
+                        Prop::Error(error) => node.error = error,
+                        Prop::Refreshable(refreshable) => node.refreshable = refreshable,
+                        Prop::Refreshing(refreshing) => node.refreshing = refreshing,
                         Prop::Placeholder(text) => node.placeholder = text,
                         Prop::Search(text) => node.placeholder = text.unwrap_or_default(),
                         Prop::Native(name) => node.placeholder = name,
@@ -137,6 +152,7 @@ impl Model {
             }
             Op::Work(id, work) => self.due.push((self.time, id, work.run())),
             Op::Call(id, name, input) => self.calls.push((id, name, input)),
+            Op::Focus(field) => self.wanted = Some(field),
             Op::Listen(id, name, _) => self.listeners.push((id, name)),
             Op::Unlisten(id) => self.listeners.retain(|(listener, _)| *listener != id),
         }
@@ -151,6 +167,7 @@ impl Model {
             .nodes
             .remove(&id)
             .expect("this node was already removed");
+        self.focused = self.focused.filter(|focused| *focused != id);
         if let Some(parent) = self.nodes.get_mut(&node.parent) {
             parent.children.retain(|child| *child != id);
         }
@@ -201,6 +218,11 @@ impl<V: View> App<V> {
                 woken.into_iter().for_each(crate::woken);
                 continue;
             }
+            let wanted = self.model.borrow_mut().wanted.take();
+            if let Some(field) = wanted {
+                self.move_focus(field);
+                continue;
+            }
             let mut model = self.model.borrow_mut();
             let due = model.due.iter().enumerate();
             let next = due.min_by_key(|(_, due)| due.0).map(|(index, _)| index);
@@ -215,13 +237,61 @@ impl<V: View> App<V> {
         }
     }
 
-    fn shown(&self) -> Vec<Id> {
+    fn move_focus(&self, field: Option<Id>) {
+        let mut model = self.model.borrow_mut();
+        if field == model.focused || field.is_some_and(|id| !model.nodes.contains_key(&id)) {
+            return;
+        }
+        let left = std::mem::replace(&mut model.focused, field);
+        drop(model);
+        left.into_iter().for_each(|id| crate::focused(id, false));
+        field.into_iter().for_each(|id| crate::focused(id, true));
+    }
+
+    #[track_caller]
+    pub fn focus(&self, placeholder: &str) {
+        let field = self.find(placeholder, |node| node.kind == Some(Kind::Field));
+        self.move_focus(Some(field));
+    }
+
+    pub fn blur(&self) {
+        self.wait(0);
+        self.move_focus(None);
+    }
+
+    #[track_caller]
+    pub fn expect_focus(&self, placeholder: &str) {
+        let field = self.find(placeholder, |node| node.kind == Some(Kind::Field));
+        let focused = self.model.borrow().focused;
+        assert_eq!(
+            focused,
+            Some(field),
+            "{placeholder:?} does not have the focus"
+        );
+    }
+
+    #[track_caller]
+    pub fn pull(&self) {
+        let screen = self.screen();
+        let can_refresh = self.model.borrow().nodes[&screen].refreshable;
+        assert!(can_refresh, "this page cannot be refreshed");
+        crate::pulled(screen);
+    }
+
+    pub fn is_refreshing(&self) -> bool {
+        let screen = self.screen();
+        self.model.borrow().nodes[&screen].refreshing
+    }
+
+    fn screen(&self) -> Id {
         self.wait(0);
         let model = self.model.borrow();
         let page = model.stacks[model.current].last().copied();
-        let screen = model.panel.or(page);
-        drop(model);
-        self.walk(screen.unwrap_or_default())
+        model.panel.or(page).unwrap_or_default()
+    }
+
+    fn shown(&self) -> Vec<Id> {
+        self.walk(self.screen())
     }
 
     fn walk(&self, id: Id) -> Vec<Id> {
@@ -248,7 +318,10 @@ impl<V: View> App<V> {
         let alert = alert.flat_map(|alert| [alert.title.clone(), alert.message.clone()]);
         let nodes = shown.iter().map(|id| &model.nodes[id]);
         nodes
-            .flat_map(|node| [&node.text, &node.placeholder, &node.value])
+            .flat_map(|node| {
+                let message = node.error.as_ref().unwrap_or(&node.help);
+                [&node.text, &node.placeholder, &node.value, message]
+            })
             .cloned()
             .chain(alert)
             .filter(|text| !text.is_empty())
@@ -291,6 +364,19 @@ impl<V: View> App<V> {
             let button = alert.buttons.iter().position(|button| button.title == text);
             let button = button.unwrap_or_else(|| panic!("{text:?} is not in {alert:?}"));
             return crate::answered(alert.id, button);
+        }
+        let shown = self.shown();
+        let model = self.model.borrow();
+        let span = shown.iter().find_map(|id| {
+            let mut spans = model.nodes[id].spans.iter();
+            Some((
+                *id,
+                spans.position(|span| span.tappable && span.text == text)?,
+            ))
+        });
+        drop(model);
+        if let Some((id, span)) = span {
+            return crate::chosen(id, span);
         }
         let mut id = self.find(text, |node| node.kind != Some(Kind::Screen));
         while let Some(node) = self.model.borrow().nodes.get(&id)

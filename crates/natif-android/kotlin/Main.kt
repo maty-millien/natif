@@ -18,8 +18,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.layout
@@ -173,7 +177,7 @@ private fun Stack(stack: SnapshotStateList<Page>) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun Panel() {
     val sheet = rememberModalBottomSheetState()
@@ -193,6 +197,8 @@ private fun Panel() {
         contentWindowInsets = { WindowInsets(0) },
     ) {
         key(panel.id) {
+            val typing = WindowInsets.isImeVisible
+            LaunchedEffect(typing) { if (typing) sheet.expand() }
             PageView(panel, WindowInsets.navigationBars.only(WindowInsetsSides.Bottom), covered) {
                 IconButton({ scope.launch { sheet.hide() }.invokeOnCompletion { Natif.closePanel(panel) } }) {
                     Icon(icon("Close"), "Close")
@@ -236,7 +242,13 @@ private fun PageView(page: Node, bars: WindowInsets, covered: () -> Int = { 0 },
                 top = if (content.firstOrNull()?.fills == true) 0.dp else padding.calculateTopPadding(),
                 bottom = if (content.lastOrNull()?.fills == true) 0.dp else padding.calculateBottomPadding(),
             )
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
+        val refreshes = page.props["Refreshable"] == true
+        val refreshing = page.props["Refreshing"] == true
+        val pull = rememberPullToRefreshState()
+        Box(
+            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()
+                .pullToRefresh(refreshing, pull, refreshes) { Natif.pull(page) },
+        ) {
             ColView(content, style, frame, gutter)
             val visible = Modifier.matchParentSize().layout { view, limits ->
                 val height = (limits.maxHeight - covered()).coerceAtLeast(0)
@@ -244,6 +256,7 @@ private fun PageView(page: Node, bars: WindowInsets, covered: () -> Int = { 0 },
                 layout(limits.maxWidth, limits.maxHeight) { placed.place(0, 0) }
             }
             Box(visible) { pinned.forEach { key(it.id) { FreeView(it, fills = false) } } }
+            if (refreshes) PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter))
         }
     }
 }

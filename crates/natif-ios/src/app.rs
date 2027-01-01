@@ -34,6 +34,7 @@ pub struct App {
     pub photo: Cell<Option<Id>>,
     pub locators: RefCell<HashMap<Id, Retained<NSObject>>>,
     pub dated: Cell<Id>,
+    focus: Cell<Option<Id>>,
     selected: Cell<usize>,
     stacks: RefCell<Vec<Stack>>,
     nodes: RefCell<HashMap<Id, Rc<Node>>>,
@@ -181,6 +182,7 @@ impl App {
             photo: Cell::default(),
             locators: RefCell::default(),
             dated: Cell::default(),
+            focus: Cell::default(),
             selected: Cell::default(),
             stacks: RefCell::default(),
             nodes: RefCell::default(),
@@ -241,6 +243,13 @@ impl App {
             Op::Photo(id, source) => device::photo(id, source),
             Op::Locate(id) => device::locate(id),
             Op::Link(id, address) => device::open_link(id, &address),
+            Op::Focus(id) => {
+                self.focus.set(id);
+                later(move || match id {
+                    Some(_) => self.focus_waiting(),
+                    None => self.close_keyboard(),
+                });
+            }
             Op::Wait(id, milliseconds) => wait(id, milliseconds),
             Op::Call(id, name, input) => native::call(id, &name, &input),
             Op::Listen(id, name, input) => native::listen(id, &name, &input),
@@ -322,6 +331,7 @@ impl App {
     pub fn tab_selected(&self) {
         self.selected.set(self.tabs.selectedIndex());
         natif_core::selected(self.selected.get());
+        later(|| app().focus_waiting());
     }
 
     pub fn page_shown(&self, navigation: &UINavigationController) {
@@ -336,6 +346,7 @@ impl App {
         for _ in 0..popped {
             natif_core::popped();
         }
+        later(|| app().focus_waiting());
     }
 
     pub fn avoid_keyboard(&self, keyboard: CGRect) {
@@ -362,6 +373,16 @@ impl App {
     }
 
     pub fn reveal_focus(&self) {
+        let focused = self.nodes.borrow().values().find_map(|node| {
+            let inner = node.inner.borrow().clone();
+            inner.filter(|inner| inner.isFirstResponder())
+        });
+        if let Some(field) = focused {
+            self.reveal(&field);
+        }
+    }
+
+    fn reveal(&self, field: &UIView) {
         let Some(page) = self.page() else {
             return;
         };
@@ -369,16 +390,50 @@ impl App {
             view.layoutIfNeeded();
         }
         let scroll = page.contentScrollViewForEdge(NSDirectionalRectEdge::Bottom);
-        let focused = self.nodes.borrow().values().find_map(|node| {
-            let inner = node.inner.borrow().clone();
-            inner.filter(|inner| inner.isFirstResponder())
-        });
-        if let (Some(scroll), Some(field)) = (scroll, focused)
+        if let Some(scroll) = scroll
             && field.isDescendantOfView(&scroll)
         {
-            let frame = field.convertRect_toView(UIView::bounds(&field), Some(&scroll));
+            let frame = field.convertRect_toView(UIView::bounds(field), Some(&scroll));
             scroll.scrollRectToVisible_animated(frame, true);
         }
+    }
+
+    fn close_keyboard(&self) {
+        let window = self.window.borrow().clone();
+        if let Some(window) = window {
+            window.endEditing(true);
+        }
+    }
+
+    pub fn focus_waiting(&self) {
+        let Some(id) = self.focus.get() else {
+            return;
+        };
+        let Some(node) = node(id) else {
+            return self.focus.set(None);
+        };
+        let Some(page) = self.page() else {
+            return;
+        };
+        let top = self.top();
+        let is_moving = top.isBeingPresented()
+            || top.isBeingDismissed()
+            || self.modal.borrow().is_some()
+            || page.transitionCoordinator().is_some();
+        let Some(view) = page.viewIfLoaded().filter(|view| view.window().is_some()) else {
+            return;
+        };
+        view.layoutIfNeeded();
+        if is_moving || !node.view.isDescendantOfView(&view) {
+            return;
+        }
+        self.focus.set(None);
+        let inner = node.inner.borrow().clone();
+        match inner.filter(|_| node.is_text_input()) {
+            Some(inner) => drop(inner.becomeFirstResponder()),
+            None => self.close_keyboard(),
+        }
+        self.reveal(&node.view);
     }
 
     fn page(&self) -> Option<Retained<UIViewController>> {

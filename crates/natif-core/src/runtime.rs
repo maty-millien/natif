@@ -22,6 +22,7 @@ struct Runtime {
     tasks: HashMap<Id, Task>,
     queue: BTreeSet<Id>,
     closing: Vec<Id>,
+    late: Vec<Cleanup>,
     ops: Vec<Op>,
     host: Option<Rc<dyn Host>>,
 }
@@ -103,7 +104,11 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
             leave(scope);
             dispose(scope);
         } else {
-            break;
+            let late = with(|r| take(&mut r.late));
+            if late.is_empty() {
+                break;
+            }
+            late.into_iter().for_each(|action| action());
         }
     }
     BATCHING.set(false);
@@ -112,6 +117,10 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
         host.apply(ops);
     }
     result
+}
+
+pub fn later(action: impl FnOnce() + 'static) {
+    batch(|| with(|r| r.late.push(Box::new(action))));
 }
 
 fn enter<R>(scope: Id, observer: Option<Id>, f: impl FnOnce() -> R) -> R {

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::device::request;
 use crate::message::guard;
-use crate::runtime::spawn;
+use crate::runtime::{State, current_scope, effect, spawn, state, within};
+use crate::view::Value;
 use crate::{Id, Op};
 
 pub async fn reply(op: impl FnOnce(Id) -> Op) -> Result<String, String> {
@@ -36,6 +37,18 @@ pub fn after(milliseconds: u32, action: impl FnOnce() + 'static) {
         sleep(milliseconds).await;
         action();
     });
+}
+
+pub fn debounced<T: Clone + PartialEq + 'static>(
+    value: impl Value<T>,
+    milliseconds: u32,
+) -> State<T> {
+    let settled = state(within(current_scope(), || value.read()));
+    effect(move || {
+        let value = value.read();
+        after(milliseconds, move || settled.set(value));
+    });
+    settled
 }
 
 pub fn every(milliseconds: u32, action: impl Fn() + 'static) {

@@ -150,6 +150,8 @@ export! {
         natif_core::input(id as usize, read(env, &text)?)
     }
     Java_dev_natif_Natif_submitted(_env, id: i32) { natif_core::submitted(id as usize) }
+    Java_dev_natif_Natif_focused(_env, id: i32, on: bool) { natif_core::focused(id as usize, on) }
+    Java_dev_natif_Natif_pulled(_env, id: i32) { natif_core::pulled(id as usize) }
     Java_dev_natif_Natif_toggled(_env, id: i32, on: bool) { natif_core::toggled(id as usize, on) }
     Java_dev_natif_Natif_chosen(_env, id: i32, index: i32) {
         natif_core::chosen(id as usize, index as usize)

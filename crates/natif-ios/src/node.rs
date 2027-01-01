@@ -12,11 +12,13 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSClassFromString, NSInteger, NSString, ns_string};
 use objc2_ui_kit::*;
 
-use natif_core::{Edges, Icon, Id, Input, Kind, Prop, Style};
+use natif_core::{Edges, Icon, Id, Input, Kind, Prop, Span, Style};
 
 use crate::app::{app, later, theme};
+use crate::field::Entry;
 use crate::layout::Page;
 use crate::list::Table;
+use crate::rich::RichText;
 use crate::style::GradientView;
 use crate::{date, log, net, style};
 
@@ -36,6 +38,8 @@ pub struct Node {
     pub placed: Cell<bool>,
     pub from: Cell<Option<Style>>,
     pub gradient: OnceCell<Retained<GradientView>>,
+    pub entry: Entry,
+    pub spans: RefCell<Vec<Span>>,
     range: Cell<(f64, f64, f64)>,
     number: Cell<f64>,
     placeholder: RefCell<String>,
@@ -99,6 +103,8 @@ impl Node {
             placed: Cell::default(),
             from: Cell::default(),
             gradient: OnceCell::new(),
+            entry: Entry::default(),
+            spans: RefCell::default(),
             range: Cell::new((0.0, 1.0, 0.0)),
             number: Cell::default(),
             placeholder: RefCell::default(),
@@ -117,6 +123,13 @@ impl Node {
     pub fn set(self: &Rc<Self>, prop: Prop) {
         match prop {
             Prop::Text(text) => self.set_text(&NSString::from_str(&text)),
+            Prop::Spans(spans) => {
+                self.spans.replace(spans);
+                if self.inner_as::<RichText>().is_none() {
+                    self.set_inner(&RichText::new());
+                }
+                style::apply(self, self.style.get());
+            }
             Prop::Value(value) => self.set_value(value),
             Prop::Placeholder(text) => {
                 let native = NSString::from_str(&text);
@@ -131,6 +144,22 @@ impl Node {
                 }
             }
             Prop::Input(input) => self.set_input(input),
+            Prop::Capitals(capitals) => self.set_capitals(capitals),
+            Prop::Correction(corrects) => self.set_correction(corrects),
+            Prop::ReturnKey(key) => self.set_return_key(key),
+            Prop::MaxLength(max) => {
+                self.entry.max.set(Some(max));
+                self.update_note();
+            }
+            Prop::Counter(counts) => {
+                self.entry.counts.set(counts);
+                self.update_note();
+            }
+            Prop::Help(help) => {
+                self.entry.help.replace(help);
+                self.update_note();
+            }
+            Prop::Error(error) => self.set_error(error),
             Prop::On(on) => {
                 if let Some(switch) = self.inner_as::<UISwitch>() {
                     switch.setOn_animated(on, true);
@@ -172,6 +201,17 @@ impl Node {
                     }
                     self.set_inner(&scroll);
                 }
+            }
+            Prop::Refreshable(refreshable) => {
+                if let Some(page) = self.view.downcast_ref::<Page>().filter(|_| refreshable) {
+                    page.set_refreshable();
+                }
+            }
+            Prop::Refreshing(refreshing) => {
+                if let Some(page) = self.view.downcast_ref::<Page>() {
+                    page.set_refreshing(refreshing);
+                }
+                return;
             }
             Prop::Options(options) => {
                 self.options.replace(options);
@@ -361,8 +401,11 @@ impl Node {
     }
 
     pub fn is_pinned(&self) -> bool {
-        let on_page = |parent: Rc<Node>| parent.kind == Kind::Screen;
-        self.style.get().pinned && self.parent.borrow().upgrade().is_some_and(on_page)
+        self.style.get().pinned && self.is_on_page()
+    }
+
+    pub fn is_on_page(&self) -> bool {
+        (self.parent.borrow().upgrade()).is_some_and(|parent| parent.kind == Kind::Screen)
     }
 
     fn set_input(&self, input: Input) {
@@ -383,9 +426,13 @@ impl Node {
                     Input::Password => (UIKeyboardType::Default, UITextContentTypePassword),
                     Input::Number => (UIKeyboardType::DecimalPad, ns_string!("")),
                     Input::Url => (UIKeyboardType::URL, UITextContentTypeURL),
+                    Input::Phone => (UIKeyboardType::PhonePad, UITextContentTypeTelephoneNumber),
+                    Input::Whole => (UIKeyboardType::NumberPad, ns_string!("")),
+                    Input::Code => (UIKeyboardType::NumberPad, UITextContentTypeOneTimeCode),
                     Input::Text | Input::Multiline => return,
                 }
             };
+            self.entry.digits.set(input == Input::Whole);
             set_trait(&field, sel!(setKeyboardType:), keyboard);
             set_trait(&field, sel!(setTextContentType:), content);
             set_trait(&field, sel!(setSecureTextEntry:), input == Input::Password);
@@ -412,6 +459,7 @@ impl Node {
             let size = label.sizeThatFits(CGSize::ZERO);
             label.setFrame(CGRect::new(AREA_TEXT_ORIGIN, size));
         }
+        self.update_note();
         self.refresh();
     }
 
@@ -539,6 +587,9 @@ impl Node {
     }
 
     pub fn describe(&self) {
+        if let Some(text) = self.inner_as::<RichText>() {
+            text.describe();
+        }
         if self.tappable.get()
             && let Some(words) = self.words()
         {
@@ -555,6 +606,7 @@ impl Node {
                 self.kind,
                 Kind::Field | Kind::Toggle | Kind::Slider | Kind::Native
             )
+            || (self.inner_as::<RichText>()).is_some_and(|text| text.has_links())
         {
             return None;
         }
@@ -573,8 +625,8 @@ impl Node {
     }
 }
 
-fn set_trait<T>(field: &UITextField, setter: Sel, value: T) {
-    type Send<T> = unsafe extern "C-unwind" fn(&UITextField, Sel, T);
+pub fn set_trait<T>(field: &UIView, setter: Sel, value: T) {
+    type Send<T> = unsafe extern "C-unwind" fn(&UIView, Sel, T);
     let send = objc_msgSend as unsafe extern "C-unwind" fn();
     unsafe { transmute::<unsafe extern "C-unwind" fn(), Send<T>>(send)(field, setter, value) }
 }
@@ -613,7 +665,10 @@ fn inner(kind: Kind) -> Option<Retained<UIView>> {
         Kind::Field => {
             let field = UITextField::new(mtm);
             field.setClearButtonMode(UITextFieldViewMode::WhileEditing);
+            field.setDelegate(Some(ProtocolObject::from_ref(events)));
             listen(&field, sel!(typed:), UIControlEvents::EditingChanged);
+            listen(&field, sel!(focused:), UIControlEvents::EditingDidBegin);
+            listen(&field, sel!(blurred:), UIControlEvents::EditingDidEnd);
             listen(
                 &field,
                 sel!(submitted:),

@@ -1,9 +1,9 @@
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 use objc2_ui_kit::*;
@@ -23,9 +23,15 @@ const NATIVE_HEIGHT: f32 = 200.0;
 const ICON_SIZE: f32 = 24.0;
 const BOX_MIN: f32 = 44.0;
 const GROW_SCALE: f32 = 1000.0;
+const NOTE_GAP: f32 = 4.0;
+
+enum Item {
+    View(Rc<Node>),
+    Note(Rc<Node>),
+}
 
 struct Layout {
-    tree: TaffyTree<Rc<Node>>,
+    tree: TaffyTree<Item>,
     root: NodeId,
 }
 
@@ -60,14 +66,23 @@ impl Layout {
         Self::compute(tree, root)
     }
 
-    fn compute(mut tree: TaffyTree<Rc<Node>>, root: NodeId) -> Self {
-        tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |input, _, node, style| {
-            let node = node.unwrap();
+    fn compute(mut tree: TaffyTree<Item>, root: NodeId) -> Self {
+        tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |input, _, item, style| {
             taffy::compute_leaf_layout(
                 input,
                 style,
                 |_, _| 0.0,
-                |known, space| measure(node, known, space),
+                |known, space| match item.as_deref() {
+                    Some(Item::View(node)) => measure(node, known, space),
+                    Some(Item::Note(node)) => Size {
+                        width: 0.0,
+                        height: known
+                            .width
+                            .or(space.width.into_option())
+                            .map_or(0.0, |width| node.note_height(width.into()).ceil() as f32),
+                    },
+                    None => Size::ZERO,
+                },
             )
         })
         .unwrap();
@@ -84,10 +99,15 @@ impl Layout {
             x + f64::from(layout.location.x),
             y + f64::from(layout.location.y),
         );
-        let Some(node) = self.tree.get_node_context(id) else {
-            return self.place_children(id, x, y);
-        };
         let size = CGSize::new(layout.size.width.into(), layout.size.height.into());
+        let node = match self.tree.get_node_context(id) {
+            Some(Item::View(node)) => node,
+            Some(Item::Note(node)) => {
+                let origin = CGPoint::new(layout.location.x.into(), layout.location.y.into());
+                return node.place_note(CGRect::new(origin, size));
+            }
+            None => return self.place_children(id, x, y),
+        };
         let center = CGPoint::new(x + size.width / 2.0, y + size.height / 2.0);
         let overflow = layout.scrollable_overflow_rect;
         let shift = if node.is_scroller() {
@@ -96,6 +116,9 @@ impl Layout {
             0.0
         };
         let set_frames = || {
+            if fills_page(node) {
+                return;
+            }
             node.view.setBounds(CGRect::new(CGPoint::ZERO, size));
             node.view.setCenter(center);
             let Some(inner) = &*node.inner.borrow() else {
@@ -146,6 +169,10 @@ fn flowing(node: &Node) -> Option<Retained<Table>> {
     node.inner_as::<Table>().filter(|table| table.flows())
 }
 
+fn fills_page(node: &Node) -> bool {
+    node.kind == Kind::List && node.is_on_page() && flowing(node).is_none()
+}
+
 fn has_list(node: &Node, kind: &impl Fn(&Table) -> bool) -> bool {
     node.inner_as::<Table>().is_some_and(|table| kind(&table))
         || (node.children.borrow().iter()).any(|child| has_list(child, kind))
@@ -180,7 +207,10 @@ fn stack<'a>(parent: &UIView, children: impl Iterator<Item = &'a Rc<Node>>) {
     }
 }
 
-fn branch(tree: &mut TaffyTree<Rc<Node>>, node: &Rc<Node>, parent: Option<&Node>) -> NodeId {
+fn branch(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: Option<&Node>) -> NodeId {
+    if node.has_note() {
+        return noted(tree, node, parent);
+    }
     let children = node.children.borrow();
     let children: Vec<_> = content(&children)
         .enumerate()
@@ -192,16 +222,58 @@ fn branch(tree: &mut TaffyTree<Rc<Node>>, node: &Rc<Node>, parent: Option<&Node>
     let id = tree
         .new_with_children(rules(node, parent), &children)
         .unwrap();
-    tree.set_node_context(id, Some(node.clone())).unwrap();
+    tree.set_node_context(id, Some(Item::View(node.clone())))
+        .unwrap();
     id
 }
 
-fn anchor(
-    tree: &mut TaffyTree<Rc<Node>>,
-    node: &Rc<Node>,
-    parent: &Node,
-    around: Rect<f32>,
-) -> NodeId {
+fn noted(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: Option<&Node>) -> NodeId {
+    let rules = rules(node, parent);
+    let inner = Style {
+        padding: rules.padding,
+        size: Size {
+            width: auto(),
+            ..rules.size
+        },
+        min_size: Size {
+            width: auto(),
+            ..rules.min_size
+        },
+        max_size: Size {
+            width: auto(),
+            ..rules.max_size
+        },
+        flex_grow: 1.0,
+        flex_shrink: 0.0,
+        ..Style::default()
+    };
+    let outer = Style {
+        padding: Rect::zero(),
+        gap: length(NOTE_GAP),
+        size: Size {
+            height: auto(),
+            ..rules.size
+        },
+        min_size: Size {
+            height: auto(),
+            ..rules.min_size
+        },
+        max_size: Size {
+            height: auto(),
+            ..rules.max_size
+        },
+        ..rules
+    };
+    let inner = tree
+        .new_leaf_with_context(inner, Item::View(node.clone()))
+        .unwrap();
+    let note = tree
+        .new_leaf_with_context(Style::default(), Item::Note(node.clone()))
+        .unwrap();
+    tree.new_with_children(outer, &[inner, note]).unwrap()
+}
+
+fn anchor(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: &Node, around: Rect<f32>) -> NodeId {
     let child = branch(tree, node, Some(parent));
     let style = node.style.get();
     let fills = [style.top, style.end, style.bottom, style.start] == [None; 4]
@@ -481,6 +553,7 @@ define_class!(
 pub struct PageState {
     scroll: Retained<PageScroll>,
     scrolls: Cell<bool>,
+    refresh: OnceCell<Retained<UIRefreshControl>>,
     shown: Cell<Option<Shown>>,
 }
 
@@ -526,6 +599,7 @@ impl Page {
         let this = Self::alloc(app().mtm).set_ivars(PageState {
             scroll,
             scrolls: Cell::new(true),
+            refresh: OnceCell::new(),
             shown: Cell::default(),
         });
         let page: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -540,6 +614,45 @@ impl Page {
     pub fn refresh(&self) {
         self.ivars().shown.take();
         self.setNeedsLayout();
+    }
+
+    pub fn set_refreshable(&self) {
+        self.ivars().refresh.get_or_init(|| {
+            let control = UIRefreshControl::new(app().mtm);
+            control.setTag(self.tag());
+            unsafe {
+                control.addTarget_action_forControlEvents(
+                    Some(&app().events),
+                    sel!(pulled:),
+                    UIControlEvents::ValueChanged,
+                )
+            };
+            control
+        });
+    }
+
+    pub fn set_refreshing(&self, refreshing: bool) {
+        if let Some(control) = self.ivars().refresh.get()
+            && control.isRefreshing() != refreshing
+        {
+            match refreshing {
+                true => control.beginRefreshing(),
+                false => control.endRefreshing(),
+            }
+        }
+    }
+
+    fn set_main_scroll(&self, screen: &Node, scroll: &UIScrollView) {
+        if let Some(controller) = &screen.controller {
+            let edges = NSDirectionalRectEdge::Top | NSDirectionalRectEdge::Bottom;
+            controller.setContentScrollView_forEdge(Some(scroll), edges);
+        }
+        if let Some(control) = self.ivars().refresh.get()
+            && scroll.refreshControl().as_ref() != Some(control)
+        {
+            self.ivars().scroll.setRefreshControl(None);
+            scroll.setRefreshControl(Some(control));
+        }
     }
 
     fn place(&self, node: &Rc<Node>) {
@@ -592,42 +705,38 @@ impl Page {
                 place_pinned();
             });
             scroll.setNeedsLayout();
-            set_main_scroll(node, scroll);
+            self.set_main_scroll(node, scroll);
         } else {
             style::animate_changes(node, || {
                 layout.place_children(layout.root, safe.left, safe.top);
-                self.stretch_list(node);
+                self.stretch_list(node, &layout, safe.top);
                 place_pinned();
             });
         }
     }
 
-    fn stretch_list(&self, node: &Node) {
+    fn stretch_list(&self, node: &Node, layout: &Layout, safe_top: f64) {
         let children = node.children.borrow();
         let content: Vec<_> = content(&children).collect();
-        let Some(index) = content.iter().position(|child| child.kind == Kind::List) else {
+        let Some(index) = content.iter().position(|child| fills_page(child)) else {
             return;
         };
         let list = content[index];
-        let (bounds, frame) = (UIView::bounds(self).size, list.view.frame());
-        let top = if index == 0 { 0.0 } else { frame.origin.y };
+        let bounds = UIView::bounds(self).size;
+        let id = layout.tree.child_at_index(layout.root, index).unwrap();
+        let place = layout.tree.layout(id).unwrap();
+        let start = safe_top + f64::from(place.location.y);
+        let top = if index == 0 { 0.0 } else { start };
         let bottom = match index + 1 == content.len() {
             true => bounds.height,
-            false => frame.origin.y + frame.size.height,
+            false => start + f64::from(place.size.height),
         };
         let size = CGSize::new(bounds.width, bottom - top);
         list.view
             .setFrame(CGRect::new(CGPoint::new(0.0, top), size));
         if let Some(table) = list.inner_as::<UIScrollView>() {
             table.setFrame(CGRect::new(CGPoint::ZERO, size));
-            set_main_scroll(node, &table);
+            self.set_main_scroll(node, &table);
         }
-    }
-}
-
-fn set_main_scroll(screen: &Node, scroll: &UIScrollView) {
-    if let Some(controller) = &screen.controller {
-        let edges = NSDirectionalRectEdge::Top | NSDirectionalRectEdge::Bottom;
-        controller.setContentScrollView_forEdge(Some(scroll), edges);
     }
 }

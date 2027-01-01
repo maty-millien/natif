@@ -5,6 +5,7 @@ use crate::protocol::{
     self, Align, Direction, Edges, Fit, Font, Gradient, Justify, Length, Place, Rgb, Shadow, Theme,
     Weight,
 };
+use crate::rich::Span;
 use crate::runtime::{State, detached, state};
 use crate::view::{Element, Grid, Image, Row, Spaced, Stack, Value};
 
@@ -179,7 +180,7 @@ macro_rules! fields {
         }
 
         impl Style {
-            fn over(self, base: Self) -> Self {
+            pub(crate) fn over(self, base: Self) -> Self {
                 Self { $($field: self.$field.or(base.$field)),+ }
             }
         }
@@ -239,12 +240,32 @@ macro_rules! settings {
             })+
         }
 
+        shortcuts! { [$($target)+] $($name($($arg: $type),*);)+ }
+    };
+}
+
+macro_rules! shortcuts {
+    ([$($target:tt)+] $($name:ident($($arg:ident: $type:ty),*);)+) => {
         impl $($target)+ {
             $(pub fn $name(self, $($arg: $type),*) -> Self {
                 self.style(style().$name($($arg),*))
             })+
         }
     };
+}
+
+shortcuts! {
+    [Span]
+    color(color: Color);
+    small();
+    large();
+    title();
+    display();
+    medium();
+    semibold();
+    bold();
+    family(family: &'static str);
+    text_size(points: f32);
 }
 
 const fn steps(count: u16) -> f32 {

@@ -1,11 +1,13 @@
 mod data;
 mod device;
+mod form;
 mod list;
 mod message;
 mod native;
 mod nav;
 mod node;
 mod protocol;
+mod rich;
 mod runtime;
 mod style;
 mod task;
@@ -27,6 +29,9 @@ pub mod api {
     pub use crate::device::{
         Location, Photo, Refusal, ask, choose_photo, location, open_link, take_photo,
     };
+    pub use crate::form::{
+        Focus, Form, Rule, close_keyboard, focus, form, is_email, min_length, required, rule,
+    };
     pub use crate::list::list;
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
@@ -35,12 +40,13 @@ pub mod api {
         panel, replace, section, sections,
     };
     pub use crate::protocol::{
-        Align, Direction, Fit, Icon, Input, Justify, Permission, Place, Request, Role,
-        Shadow as Size, Shadow::*, Theme,
+        Align, Capitals, Direction, Fit, Icon, Input, Justify, Permission, Place, Request,
+        ReturnKey, Role, Shadow as Size, Shadow::*, Theme,
     };
+    pub use crate::rich::{Span, rich_text, span, span_icon};
     pub use crate::runtime::{State, effect, spawn, state};
     pub use crate::style::{Color, Style, colors::*, style};
-    pub use crate::task::{after, background, every, sleep};
+    pub use crate::task::{after, background, debounced, every, sleep};
     pub use crate::view::{
         AnyView, Element, Native, View, button, col, date, field, grid, icon, image, layers,
         native, native_data, row, screen, select, slider, spinner, text, toggle,
@@ -80,6 +86,12 @@ entries! {
     input(id: Id, text: String) {
         node::handle(id, |node| node.input.clone(), |change| change(text))
     }
+    focused(id: Id, focused: bool) {
+        node::handle(id, |node| Some(node.focus.clone()), |actions| {
+            actions.iter().for_each(|action| action(focused))
+        })
+    }
+    pulled(id: Id) { node::handle(id, |node| node.pull.clone(), |pull| pull()) }
     toggled(id: Id, on: bool) {
         node::handle(id, |node| node.toggle.clone(), |change| change(on))
     }

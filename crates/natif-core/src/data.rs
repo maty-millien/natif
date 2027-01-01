@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
+use std::mem::take;
 use std::rc::Rc;
 
 use fnv::FnvHasher;
@@ -38,6 +39,7 @@ struct Entry {
     address: String,
     users: usize,
     scope: Id,
+    waiting: Vec<Box<dyn FnOnce()>>,
 }
 
 thread_local! {
@@ -291,6 +293,8 @@ fn start<T: Data>(key: u64, file: String, request: Request) {
         fetch(request.clone(), move |result| {
             if latest.get() == turn && shared.load.is_alive() {
                 receive(&name, shared, result);
+                let waiting = with(|memory| Some(take(&mut memory.queries.get_mut(&key)?.waiting)));
+                waiting.into_iter().flatten().for_each(|done| done());
             }
         });
     });
@@ -301,6 +305,7 @@ fn start<T: Data>(key: u64, file: String, request: Request) {
         address,
         users: 0,
         scope: current_scope(),
+        waiting: vec![],
     };
     with(|memory| memory.queries.insert(key, entry));
     reload();
@@ -362,6 +367,23 @@ fn leave(key: u64) {
     });
     if let Some(entry) = unused {
         dispose(entry.scope);
+        entry.waiting.into_iter().for_each(|done| done());
+    }
+}
+
+impl<T> Query<T> {
+    pub(crate) fn refresh(self, done: Box<dyn FnOnce()>) {
+        let unused = with(|memory| match memory.queries.get_mut(&self.key) {
+            Some(entry) => {
+                entry.waiting.push(done);
+                None
+            }
+            None => Some(done),
+        });
+        match unused {
+            Some(done) => done(),
+            None => Retry(self.key).run(),
+        }
     }
 }
 

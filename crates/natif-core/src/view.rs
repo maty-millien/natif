@@ -1,16 +1,17 @@
+use std::cell::Cell;
 use std::marker::PhantomData;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::data::{States, set_states};
+use crate::data::{Query, States, set_states};
 use crate::device::Photo;
 use crate::native::{decode, encode};
 use crate::nav::{Page, Section, go, section, set_login};
-use crate::node::{attach, bind, create, edit, read, screen_of};
-use crate::protocol::{Icon, Id, Input, Kind, Op, Prop, SHIPPED, Theme};
-use crate::runtime::{State, current_scope, effect, on_close, send, within};
+use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
+use crate::protocol::{Capitals, Icon, Id, Input, Kind, Op, Prop, ReturnKey, SHIPPED, Theme};
+use crate::runtime::{State, current_scope, effect, in_scope, on_close, send, spawn, within};
 use crate::style::colors::{Accent, Danger};
 use crate::style::{Color, Condition, Style, resolve, set_theme, style};
 
@@ -144,6 +145,7 @@ pub struct Element<K> {
     kind: Kind,
     setup: Vec<Box<dyn FnOnce(Id)>>,
     pub(crate) layers: Vec<(Condition, Style)>,
+    pub(crate) errors: Vec<Rc<dyn Fn(Id) -> Option<String>>>,
     marker: PhantomData<K>,
 }
 
@@ -157,6 +159,7 @@ pub struct Button;
 pub struct Toggle;
 pub struct Field;
 pub struct Picker;
+pub struct Date;
 pub struct Native;
 
 pub trait Spaced: 'static {}
@@ -173,23 +176,30 @@ impl Control for Button {}
 impl Control for Toggle {}
 impl Control for Field {}
 impl Control for Picker {}
+impl Control for Date {}
 impl Control for Slider {}
 
 pub trait Entry: Control {}
 impl Entry for Field {}
 impl Entry for Picker {}
+impl Entry for Date {}
+
+pub trait Written: Entry {}
+impl Written for Field {}
+impl Written for Date {}
 
 impl<K: 'static> Element<K> {
-    fn new(kind: Kind) -> Self {
+    pub(crate) fn new(kind: Kind) -> Self {
         Self {
             kind,
             setup: vec![],
             layers: vec![],
+            errors: vec![],
             marker: PhantomData,
         }
     }
 
-    fn with(mut self, setup: impl FnOnce(Id) + 'static) -> Self {
+    pub(crate) fn with(mut self, setup: impl FnOnce(Id) + 'static) -> Self {
         self.setup.push(Box::new(setup));
         self
     }
@@ -202,12 +212,16 @@ impl<K: 'static> Element<K> {
         self.with(|id| edit(id, |node| node.tap = Some(Rc::new(action))))
     }
 
+    fn sets(self, prop: Prop) -> Self {
+        self.with(|id| send(Op::Set(id, prop)))
+    }
+
     fn receives(self, change: impl Fn(String) + 'static) -> Self {
         self.with(|id| edit(id, |node| node.input = Some(Rc::new(change))))
     }
 
     pub fn enter(self, style: Style) -> Self {
-        self.with(move |id| send(Op::Set(id, Prop::Enter(style.into()))))
+        self.sets(Prop::Enter(style.into()))
     }
 
     pub fn label(self, label: impl Value<String>) -> Self {
@@ -215,8 +229,7 @@ impl<K: 'static> Element<K> {
     }
 
     pub fn on_tap(self, action: impl Fn() + 'static) -> Self {
-        self.runs(action)
-            .with(|id| send(Op::Set(id, Prop::Tappable(true))))
+        self.runs(action).sets(Prop::Tappable(true))
     }
 
     pub fn opens(self, page: Page) -> Self {
@@ -230,6 +243,10 @@ impl<K: 'static> View for Element<K> {
         self.setup.into_iter().for_each(|setup| setup(id));
         if !self.layers.is_empty() {
             bind(id, move || resolve(&self.layers), Prop::Style);
+        }
+        if !self.errors.is_empty() {
+            let error = move || self.errors.iter().find_map(|error| error(id));
+            bind(id, error, Prop::Error);
         }
         attach(id);
     }
@@ -245,7 +262,7 @@ pub fn row(content: impl View) -> Element<Row> {
 
 impl Element<Row> {
     pub fn scrolls(self) -> Self {
-        self.with(|id| send(Op::Set(id, Prop::Scrolls(true))))
+        self.sets(Prop::Scrolls(true))
     }
 }
 
@@ -307,6 +324,15 @@ impl<K: Entry> Element<K> {
     pub fn placeholder(self, placeholder: impl Value<String>) -> Self {
         self.set(placeholder, Prop::Placeholder)
     }
+
+    pub fn help(self, help: impl Value<String>) -> Self {
+        self.set(help, Prop::Help)
+    }
+
+    pub fn error(mut self, error: impl Value<Option<String>>) -> Self {
+        self.errors.insert(0, Rc::new(move |_| error.read()));
+        self
+    }
 }
 
 impl Element<Button> {
@@ -324,10 +350,15 @@ impl Element<Button> {
     }
 }
 
-pub fn field(value: State<String>) -> Element<Field> {
-    Element::new(Kind::Field)
+fn written<K: Written>(kind: Kind, value: State<String>) -> Element<K> {
+    Element::new(kind)
         .receives(move |text| value.set(text))
+        .with(move |id| edit(id, |node| node.value = Some(value)))
         .set(value, Prop::Value)
+}
+
+pub fn field(value: State<String>) -> Element<Field> {
+    written(Kind::Field, value)
 }
 
 impl Element<Field> {
@@ -339,6 +370,30 @@ impl Element<Field> {
 
     pub fn on_submit(self, action: impl Fn() + 'static) -> Self {
         self.runs(action)
+    }
+
+    pub fn capitals(self, capitals: Capitals) -> Self {
+        self.sets(Prop::Capitals(capitals))
+    }
+
+    pub fn correction(self, correction: bool) -> Self {
+        self.sets(Prop::Correction(correction))
+    }
+
+    pub fn return_key(self, key: ReturnKey) -> Self {
+        self.sets(Prop::ReturnKey(key))
+    }
+
+    pub fn counter(self) -> Self {
+        self.sets(Prop::Counter(true))
+    }
+
+    pub fn max_length(self, count: u32) -> Self {
+        self.sets(Prop::MaxLength(count)).with(move |id| {
+            wrap_input(id, |change| {
+                Rc::new(move |text| change(text.chars().take(count as usize).collect()))
+            })
+        })
     }
 }
 
@@ -365,10 +420,8 @@ impl Element<Slider> {
     }
 }
 
-pub fn date(value: State<String>) -> Element<Picker> {
-    Element::new(Kind::Date)
-        .receives(move |day| value.set(day))
-        .set(value, Prop::Value)
+pub fn date(value: State<String>) -> Element<Date> {
+    written(Kind::Date, value)
 }
 
 pub fn select<T: Clone + PartialEq + 'static>(
@@ -421,9 +474,12 @@ impl Element<Native> {
     }
 }
 
+type Refresh = Rc<dyn Fn(Box<dyn FnOnce()>)>;
+
 pub struct Screen<C> {
     setup: Vec<Box<dyn FnOnce(Id)>>,
     actions: Vec<Element<Button>>,
+    refreshes: Vec<Refresh>,
     content: C,
 }
 
@@ -431,6 +487,7 @@ pub fn screen(title: impl Value<String>) -> Screen<()> {
     Screen {
         setup: vec![Box::new(|id| bind(id, title, Prop::Text))],
         actions: vec![],
+        refreshes: vec![],
         content: (),
     }
 }
@@ -442,6 +499,27 @@ impl<C> Screen<C> {
                 node.input = Some(Rc::new(move |value| text.set(value)))
             });
             bind(id, placeholder, |text| Prop::Search(Some(text)));
+            undo(id, Prop::Search(None));
+        }));
+        self
+    }
+
+    pub fn refreshes<T: 'static>(mut self, query: Query<T>) -> Self {
+        self.refreshes
+            .push(Rc::new(move |done| query.refresh(done)));
+        self
+    }
+
+    pub fn on_refresh<F: Future<Output = ()> + 'static>(
+        mut self,
+        action: impl Fn() -> F + 'static,
+    ) -> Self {
+        self.refreshes.push(Rc::new(move |done| {
+            let work = action();
+            spawn(async move {
+                work.await;
+                done();
+            });
         }));
         self
     }
@@ -464,6 +542,7 @@ impl<C> Screen<C> {
         Screen {
             setup: self.setup,
             actions: self.actions,
+            refreshes: self.refreshes,
             content,
         }
     }
@@ -473,7 +552,35 @@ impl<C: View> View for Screen<C> {
     fn build(self, parent: Id) {
         let screen = screen_of(parent);
         self.setup.into_iter().for_each(|setup| setup(screen));
+        if !self.refreshes.is_empty() {
+            follow_pulls(screen, self.refreshes);
+        }
         self.actions.build(parent);
         self.content.build(parent);
     }
+}
+
+fn follow_pulls(screen: Id, refreshes: Vec<Refresh>) {
+    let running = Rc::new(Cell::new(0));
+    let pull = move || {
+        if running.get() > 0 {
+            return;
+        }
+        running.set(refreshes.len());
+        send(Op::Set(screen, Prop::Refreshing(true)));
+        for refresh in &refreshes {
+            let running = running.clone();
+            let done = in_scope(move |()| {
+                running.set(running.get() - 1);
+                if running.get() == 0 {
+                    send(Op::Set(screen, Prop::Refreshing(false)));
+                }
+            });
+            refresh(Box::new(move || done(())));
+        }
+    };
+    edit(screen, |node| node.pull = Some(Rc::new(pull)));
+    send(Op::Set(screen, Prop::Refreshable(true)));
+    undo(screen, Prop::Refreshing(false));
+    undo(screen, Prop::Refreshable(false));
 }

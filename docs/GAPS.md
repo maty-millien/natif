@@ -42,16 +42,16 @@ The order is a judgment, with no usage figures behind it. An item comes first wh
 - [x] **28. Minimum sizes and maximum height**: Only the maximum width exists. *Style and layout. Exists in: React Native, Flutter.*
 - [x] **29. Free position**: Top, left, order in depth, and views that stay in place. *Style and layout. Exists in: React Native, Flutter.*
 - [x] **30. Exact values**: Sizes and corners are limited to steps today. *Style and layout. Exists in: React Native, Tailwind.*
-- [ ] **31. Mixed text**: Several styles, links and icons in one paragraph. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **32. Focus from code**: Move to the next field, open and close the keyboard. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **33. Focus events**: Know when a field gains or loses focus, for error messages. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **34. Error, help and counter under a field**: Also a maximum length. *Text and typing. Exists in: Flutter, Expo UI.*
-- [ ] **35. Keyboard options**: Capitals, correction, and the word on the return key. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **36. More keyboards**: Phone number, whole number and one-time code. *Text and typing. Exists in: React Native, Flutter.*
-- [ ] **37. Form checks**: Rules per field, messages under the field, and one state for the whole form. *Text and typing. Exists in: Flutter Form, React Hook Form.*
-- [ ] **38. Pull to refresh**: Reload the data by pulling down. *Lists and scrolling. Exists in: React Native, Flutter.*
-- [ ] **39. Load more at the end**: An event near the last row. *Lists and scrolling. Exists in: React Native, Flutter.*
-- [ ] **40. Slow down repeated calls**: Wait for the end of typing before a search. *App logic. Exists in: Community packages.*
+- [x] **31. Mixed text**: Several styles, links and icons in one paragraph. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **32. Focus from code**: Move to the next field, open and close the keyboard. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **33. Focus events**: Know when a field gains or loses focus, for error messages. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **34. Error, help and counter under a field**: Also a maximum length. *Text and typing. Exists in: Flutter, Expo UI.*
+- [x] **35. Keyboard options**: Capitals, correction, and the word on the return key. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **36. More keyboards**: Phone number, whole number and one-time code. *Text and typing. Exists in: React Native, Flutter.*
+- [x] **37. Form checks**: Rules per field, messages under the field, and one state for the whole form. *Text and typing. Exists in: Flutter Form, React Hook Form.*
+- [x] **38. Pull to refresh**: Reload the data by pulling down. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [x] **39. Load more at the end**: An event near the last row. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [x] **40. Slow down repeated calls**: Wait for the end of typing before a search. *App logic. Exists in: Community packages.*
 - [ ] **41. PATCH and other methods**: Only four methods exist. *Data and network. Exists in: All.*
 - [ ] **42. Response headers**: Only the status and the body are kept. *Data and network. Exists in: All.*
 - [ ] **43. Files and raw data**: Receive bytes, and send any file. Text only today. *Data and network. Exists in: `expo/fetch`, Flutter.*

@@ -15,6 +15,8 @@ object Natif {
     var theme by mutableStateOf(JSONObject())
     var panel by mutableStateOf<Node?>(null)
     var error by mutableStateOf<String?>(null)
+    var wanted by mutableStateOf<Node?>(null)
+    var blur = {}
     private val nodes = HashMap<Int, Node>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -26,6 +28,8 @@ object Natif {
     @JvmStatic external fun tap(id: Int)
     @JvmStatic external fun input(id: Int, text: ByteArray)
     @JvmStatic external fun submitted(id: Int)
+    @JvmStatic private external fun focused(id: Int, on: Boolean)
+    @JvmStatic private external fun pulled(id: Int)
     @JvmStatic external fun toggled(id: Int, on: Boolean)
     @JvmStatic external fun chosen(id: Int, index: Int)
     @JvmStatic external fun slid(id: Int, value: Double)
@@ -70,6 +74,19 @@ object Natif {
 
     fun answer(alert: JSONObject, button: Int) {
         if (alerts.remove(alert)) answered(alert.getInt("id"), button)
+    }
+
+    fun focus(node: Node, on: Boolean) {
+        if (node.focused == on) return
+        node.focused = on
+        if (!node.alive) return
+        node.typed()
+        if (node.kind == "Field") focused(node.id, on)
+    }
+
+    fun pull(page: Node) {
+        page.props["Refreshing"] = true
+        main.postDelayed({ if (page.alive) pulled(page.id) }, 50)
     }
 
     fun build(list: Node, key: Long, index: Int): Node? {
@@ -140,6 +157,10 @@ object Natif {
             "Photo" -> Device.photo(items[0] as Int, items[1] as String)
             "Locate" -> Device.locate(data as Int)
             "Link" -> Device.link(items[0] as Int, items[1] as String)
+            "Focus" -> {
+                wanted = node
+                if (data == JSONObject.NULL) main.post { blur() }
+            }
             "Wait" -> main.postDelayed({ replied(items[0] as Int, true, ByteArray(0)) }, (items[1] as Number).toLong())
             "Work" -> thread {
                 val result = work(items[1].toString().encodeToByteArray())

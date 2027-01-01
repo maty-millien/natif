@@ -6,6 +6,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,10 +22,12 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,13 +35,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONObject
 
 private fun Modifier.tap(node: Node) = clickable(role = Role.Button) { Natif.tap(node.id) }
+
+internal fun Modifier.labeled(node: Node) =
+    then(node.label?.let { Modifier.semantics { contentDescription = it } } ?: Modifier)
 
 @Composable
 private fun Modifier.box(node: Node, style: Style, tappable: Boolean): Modifier {
@@ -66,11 +77,12 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tapp
     val width = style.width ?: square.takeIf { style.percent == null }
     val height = style.height ?: square
     val moved = if (style.offset == DpOffset.Zero) outer else outer.offset(style.offset.x, style.offset.y)
-    val sized = moved.zIndex(style.depth).rotate(style.rotate).scale(style.scale).alpha(style.opacity).bounded(style)
+    val placed = moved.zIndex(style.depth).rotate(style.rotate).scale(style.scale).alpha(style.opacity).boundedWidth(style)
         .then(if (width != null) Modifier.width(width) else Modifier)
+    val sized = placed.boundedHeight(style)
         .then(if (height != null) Modifier.height(height) else Modifier)
         .then(if (node.kind == "Icon" && tappable) Modifier.minimumInteractiveComponentSize() else Modifier)
-        .then(node.label?.let { Modifier.semantics { contentDescription = it } } ?: Modifier)
+        .labeled(node)
     val spills = style.maxHeight != Dp.Infinity && !node.fills && node.kind in setOf("Col", "Row", "Grid", "Text")
     val box = sized.box(node, style, tappable).then(if (spills) Modifier.spilling() else Modifier)
     when (node.kind) {
@@ -82,16 +94,9 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tapp
         )
         "Grid" -> GridView(node.children, style, box)
         "Layers" -> LayersView(node.children, box)
-        "Text" -> Text(
-            node.text,
-            if (style.font == "Title" || style.font == "Display") box.semantics { heading() } else box,
-            color = style.color?.now() ?: Color.Unspecified,
-            style = font(style),
-            maxLines = style.maxLines,
-            overflow = TextOverflow.Ellipsis,
-        )
+        "Text" -> TextView(node, style, box)
         "Button" -> ButtonView(node, style, sized)
-        "Field" -> FieldView(node, style, sized)
+        "Field" -> FieldView(node, style, placed)
         "Toggle" -> Switch(
             node.props["On"] == true,
             {
@@ -102,14 +107,60 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tapp
             enabled = node.enabled,
         )
         "Slider" -> SliderView(node, style, sized)
-        "Select" -> SelectView(node, style, sized)
-        "Date" -> DateView(node, style, sized)
+        "Select" -> SelectView(node, style, placed)
+        "Date" -> DateView(node, style, placed)
         "Native" -> NativeView(node, if (style.height == null) box.height(200.dp) else box)
         "Image" -> ImageView(node.props["Source"] as String, style, box)
         "Icon" -> Icon(icon(node.icon!!), null, box, style.color?.now() ?: LocalContentColor.current)
         "Spinner" -> CircularProgressIndicator(sized, style.color?.now() ?: MaterialTheme.colorScheme.primary)
         "List" -> ListView(node, sized)
     }
+}
+
+@Composable
+private fun TextView(node: Node, style: Style, modifier: Modifier) {
+    val spans = (node.props["Spans"] as JSONArray?)?.items<JSONObject>().orEmpty()
+    val color = style.color?.now() ?: LocalContentColor.current
+    val looks = spans.map { span ->
+        val look = Style(span.getJSONObject("style"))
+        val sized = look.font != null || look.textSize != null
+        SpanStyle(
+            look.color?.now() ?: Color.Unspecified,
+            if (sized) font(look).fontSize else TextUnit.Unspecified,
+            weight(look),
+            fontFamily = family(look.family),
+        )
+    }
+    val icons = spans.indices.filter { !spans[it].isNull("icon") }.associate { index ->
+        "$index" to InlineTextContent(Placeholder(1.2.em, 1.2.em, PlaceholderVerticalAlign.TextCenter)) {
+            Icon(icon(spans[index].get("icon")), null, Modifier.fillMaxSize(), looks[index].color.takeOrElse { color })
+        }
+    }
+    val content = buildAnnotatedString {
+        append(node.text)
+        spans.forEachIndexed { index, span ->
+            val write: AnnotatedString.Builder.() -> Unit = {
+                if ("$index" in icons) appendInlineContent("$index")
+                append(span.getString("text"))
+            }
+            if (span.getBoolean("tappable")) {
+                val link = LinkAnnotation.Clickable("$index", TextLinkStyles(looks[index])) { Natif.chosen(node.id, index) }
+                withLink(link) { write() }
+            } else {
+                withStyle(looks[index]) { write() }
+            }
+        }
+    }
+    val font = font(style)
+    Text(
+        content,
+        if (style.font == "Title" || style.font == "Display") modifier.semantics { heading() } else modifier,
+        color = color,
+        style = if (looks.any { it.fontSize.isSpecified }) font.copy(lineHeight = TextUnit.Unspecified) else font,
+        maxLines = style.maxLines,
+        overflow = TextOverflow.Ellipsis,
+        inlineContent = icons,
+    )
 }
 
 @Composable
@@ -150,6 +201,14 @@ private fun Modifier.ratio(ratio: Float) = layout { image, limits ->
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
+private fun weight(style: Style) = when (style.weight) {
+    "Regular" -> FontWeight.Normal
+    "Medium" -> FontWeight.Medium
+    "Semibold" -> FontWeight.SemiBold
+    "Bold" -> FontWeight.Bold
+    else -> null
+}
+
 @Composable
 internal fun font(style: Style) = when (style.font) {
     "Small" -> MaterialTheme.typography.bodyMedium
@@ -161,13 +220,7 @@ internal fun font(style: Style) = when (style.font) {
     fontFamily = family(style.family),
     fontSize = style.textSize?.sp ?: TextUnit.Unspecified,
     lineHeight = style.textSize?.let { (it * 1.3f).sp } ?: TextUnit.Unspecified,
-    fontWeight = when (style.weight) {
-        "Regular" -> FontWeight.Normal
-        "Medium" -> FontWeight.Medium
-        "Semibold" -> FontWeight.SemiBold
-        "Bold" -> FontWeight.Bold
-        else -> null
-    },
+    fontWeight = weight(style),
     textAlign = when (style.textAlign) {
         "Center" -> TextAlign.Center
         "End" -> TextAlign.End

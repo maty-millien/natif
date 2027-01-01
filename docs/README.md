@@ -104,11 +104,12 @@ A screen function runs once. After that, only what reads a changed value is upda
 
 | View | Settings |
 |---|---|
-| `screen(title)` | `.search(placeholder, state)`, `.action(icon, label, action)`, `.content(view)` |
+| `screen(title)` | `.search(placeholder, state)`, `.action(icon, label, action)`, `.refreshes(query)`, `.content(view)` |
 | `text(value)`, `icon(Icon::Heart)`, `spinner()` | |
 | `image(source)` | `.fit(Fit::Inside)`. The source is a web address, a photo, or the name of an image of the app |
 | `button(title, action)` | `.icon`, `.plain`, `.danger` |
-| `field(state)` | `.kind(Input::Password)`, `.placeholder`, `.on_submit` |
+| `rich_text(vec![...])` | Several styles in one paragraph, see below |
+| `field(state)` | `.kind(Input::Password)`, `.placeholder`, `.on_submit`. The others are in "Fields and forms" |
 | `toggle(state)` | |
 | `select(state, [(value, "Label"), ...])` | `.placeholder` |
 | `slider(state, 0.0..=10.0)` | `.step(0.5)`. The state is a number (`f64`) |
@@ -116,7 +117,7 @@ A screen function runs once. After that, only what reads a changed value is upda
 | `grid(columns, views)` | Equal columns. `.gap`, and `.md(style().columns(4))` for wide windows |
 | `row(views)`, `col(views)` | `.gap`, `.align`, `.justify`. A row can scroll sideways with `.scrolls()`, or continue on the next line with `.wrap()` |
 | `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)`, or a distance from an edge such as `.top(8.0)` |
-| `list(items, key, row)` | `.empty(view)` |
+| `list(items, key, row)` | `.empty(view)`, and `.on_end(action)` to load more rows |
 
 - An image fills its space and is cropped. `Fit::Inside` shows all of it, and `Fit::Natural` keeps its own size.
 - A page with one list keeps the rest of its content in place, and the list scrolls. With several lists, even empty ones, or with a list in a `grid`, the whole page scrolls. Only the rows near the screen are created. In a `row`, a list takes the free width. A list cannot be inside a row of another list.
@@ -126,6 +127,61 @@ A screen function runs once. After that, only what reads a changed value is upda
 - Every view accepts `.label` for screen readers, `.on_tap` and `.opens(page)`.
 - Content can be a view, a tuple of up to 12 views, a `Vec`, an `Option`, or a `move ||` that returns one of them. If the branches return different views, end each one with `.any()`.
 - `alert(title, message)` and `confirm(title, message, button, Role::Danger, action)` show a message.
+- `on_end` runs when one of the last 5 rows is created, then only after the rows have changed.
+
+```rust
+rich_text(vec![
+    span("I accept the "),
+    span("terms").semibold().opens(terms()),
+    span_icon(Icon::Check).color(Muted),
+])
+```
+
+A part (`span`) accepts `color`, the text settings, `style`, `on_tap` and `opens`. One that can be tapped has the main color, unless you give another. Use `move ||` in front of the `vec!` if it follows a value.
+
+</details>
+
+<details>
+<summary><b>Fields and forms</b></summary>
+
+```rust
+let (name, email) = (state(String::new()), state(String::new()));
+let next = focus();
+let form = form();
+
+screen("Sign up").content((
+    field(name)
+        .placeholder("Name")
+        .capitals(Capitals::Words)
+        .return_key(ReturnKey::Next)
+        .on_submit(move || next.open())
+        .rules(form, [required("Enter your name")]),
+    field(email)
+        .kind(Input::Email)
+        .placeholder("Email")
+        .focus(next)
+        .rules(form, [required("Enter your email"), is_email("This email is not valid")]),
+    button("Create", move || form.submit(move || log_info("Ready to send"))),
+))
+```
+
+| Need | Code |
+|---|---|
+| Choose the keyboard | `.kind` with `Input::Text`, `Multiline`, `Email`, `Password`, `Number`, `Url`, `Phone`, `Whole` (digits only) or `Code` (code received by SMS) |
+| Change the keyboard | `.capitals(Capitals::Words)`, `.correction(false)`, `.return_key(ReturnKey::Next)` |
+| Limit and count the characters | `.max_length(80)`, `.counter()` |
+| Show a text under the field | `.help(text)`, or `.error(state)` with an `Option<String>`. Also for `select` and `date` |
+| Open and close the keyboard | `next.open()`, `close_keyboard()` |
+| Know when a field is in use | `.on_focus(action)`, `.on_blur(action)` |
+| Check what is typed | `.rules(form, [...])` on a `field` or a `date`, with `required`, `is_email`, `min_length(8, message)` or `rule(\|text\| ..., message)` |
+| Wait for a pause in typing | `debounced(search, 300)` gives a state that changes 300 milliseconds after the last change |
+
+- `form.submit(action)` runs the action if everything is valid. Otherwise, it shows the messages and moves to the first wrong field.
+- A message appears when the user leaves the field, or after a `submit`. `form.reset()` hides the messages.
+- `form.is_valid()` can be used in `move ||`, for example to turn a button on.
+- An empty text only breaks `required`.
+- On iPhone, the keyboards of `Number`, `Phone`, `Whole` and `Code` have no return key, so `.on_submit` does not run there. Add a button.
+- A message given with `.error` comes before those of the rules. Use it for an answer from your server.
 
 </details>
 
@@ -262,6 +318,7 @@ fn recipe(id: u64) -> Call<Recipe> {
 | Keep a copy for offline use | `query(call).keep_offline()` |
 | Replace the loading or error screen | `.loading(view)`, `.error(view)`, or `.states(States::new()...)` for the whole app |
 | Handle each case yourself | `.state()` gives `Loading`, `Failed(error)` or `Ready(data)` |
+| Reload by pulling the page down | `screen(...).refreshes(query)`, once per query, or `.on_refresh(\|\| async { ... })` for other work |
 | Send | `send(move \|\| call).refreshes(call).then(...).failed(...)`, then `.start()` |
 | Add a login token | `before_request(\|request\| ...)` |
 
@@ -535,7 +592,7 @@ location = "Show the shops near you"
 <details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo, a position or a link to open. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position or a link to open. See `examples/recipes/src/tests.rs`.
 
 </details>
 
