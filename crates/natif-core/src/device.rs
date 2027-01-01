@@ -77,10 +77,15 @@ pub fn replied(id: Id, reply: Reply) {
 }
 
 pub fn ask(permission: Permission, done: impl FnOnce(Result<(), Refusal>) + 'static) {
-    request(
-        |id| Op::Ask(id, permission),
-        |reply| done(reply.map(drop).map_err(Refusal::from)),
-    );
+    attempt(|id| Op::Ask(id, permission), done);
+}
+
+pub fn open_link(address: impl Into<String>, done: impl FnOnce(Result<(), Refusal>) + 'static) {
+    attempt(|id| Op::Link(id, address.into()), done);
+}
+
+fn attempt(op: impl FnOnce(Id) -> Op, done: impl FnOnce(Result<(), Refusal>) + 'static) {
+    request(op, |reply| done(reply.map(drop).map_err(Refusal::from)));
 }
 
 pub fn take_photo(done: impl FnOnce(Result<Photo, Refusal>) + 'static) {

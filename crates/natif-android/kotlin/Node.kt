@@ -14,8 +14,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
@@ -58,12 +60,25 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
         PaddingValues(edge("start"), edge("top"), edge("end"), edge("bottom"))
     }
     val gap = (number("gap") ?: 0f).dp
-    var width = number("width")?.dp
+    private val length = json.optJSONObject("width")
+    var width = length?.let { number("Points", it) }?.dp
+        private set
+    var percent = length?.let { number("Percent", it) }
         private set
     var height = number("height")?.dp
         private set
-    val maxWidth = number("max_width")?.dp
-    val grow = json.optBoolean("grow")
+    val minWidth = (number("min_width") ?: 0f).dp
+    val maxWidth = (number("max_width")?.dp ?: Dp.Infinity).coerceAtLeast(minWidth)
+    val minHeight = (number("min_height") ?: 0f).dp
+    val maxHeight = (number("max_height")?.dp ?: Dp.Infinity).coerceAtLeast(minHeight)
+    val grow = number("grow")?.takeIf { it > 0f }
+    val wrap = json.optBoolean("wrap")
+    val top = number("top")?.dp
+    val end = number("end")?.dp
+    val bottom = number("bottom")?.dp
+    val start = number("start")?.dp
+    val depth = number("depth") ?: 0f
+    val pinned = json.optBoolean("pinned")
     val align = json.text("align")
     val justify = json.text("justify")
     var background = color("background")
@@ -122,6 +137,7 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
         offset = lerp(old.offset, offset, part)
         radius = lerp(old.radius, radius, part)
         width = both(old.width, width) { a, b -> lerp(a, b, part) }
+        percent = both(old.percent, percent) { a, b -> lerp(a, b, part) }
         height = both(old.height, height) { a, b -> lerp(a, b, part) }
         color = both(old.color, color) { a, b -> mix(a, b, part) }
         border = both(old.border, border) { a, b -> lerp(a.first, b.first, part) to mix(a.second, b.second, part) }
@@ -138,7 +154,7 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     fun shapeOr(default: Shape) = if (radius > 0.dp) RoundedCornerShape(radius) else default
     @Composable fun stroke() = border?.let { (width, color) -> BorderStroke(width, color.now()) }
 
-    private fun number(name: String) = json.optDouble(name).takeUnless { it.isNaN() }?.toFloat()
+    private fun number(name: String, from: JSONObject = json) = from.optDouble(name).takeUnless { it.isNaN() }?.toFloat()
     private fun color(name: String) = json.optJSONObject(name)?.let(::Rgb)
 }
 
@@ -180,6 +196,11 @@ class Node(val id: Int, val kind: String) {
     val fills get() = hasList && !flows
 
     fun set(prop: String, value: Any) {
+        if (prop == "Search" && value == JSONObject.NULL) {
+            props.remove("Search")
+            props.remove("Value")
+            return field.clearText()
+        }
         val style = if (prop == "Style" || prop == "Enter") Style(value as JSONObject) else null
         if (prop == "Enter") {
             motion = 0f

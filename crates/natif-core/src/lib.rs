@@ -24,13 +24,15 @@ pub mod api {
         Call, Error, Load, Query, Retry, Sender, States, before_request, delete,
         delete_offline_copies, get, post, put, query, saved, secret, send,
     };
-    pub use crate::device::{Location, Photo, Refusal, ask, choose_photo, location, take_photo};
+    pub use crate::device::{
+        Location, Photo, Refusal, ask, choose_photo, location, open_link, take_photo,
+    };
     pub use crate::list::list;
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
     pub use crate::nav::{
-        Page, Route, Section, alert, back, close_panel, confirm, encode, go, open, panel, section,
-        sections,
+        Page, Route, Section, alert, back, back_to_start, close_panel, confirm, encode, go, open,
+        panel, replace, section, sections,
     };
     pub use crate::protocol::{
         Align, Direction, Fit, Icon, Input, Justify, Permission, Place, Request, Role,
@@ -52,6 +54,7 @@ pub fn start<V: View>(host: impl Host, app: fn() -> V) {
     node::reset();
     style::reset();
     data::reset();
+    nav::reset();
     device::reset();
     native::reset();
     guard(|| {

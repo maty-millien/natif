@@ -5,15 +5,16 @@ use std::rc::Rc;
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
-use crate::node::{create, free};
-use crate::runtime::{batch, detached, new_id, scoped, send};
-use crate::view::{AnyView, View, screen, text};
+use crate::node::{create, edit, free, read};
+use crate::runtime::{batch, detached, effect, new_id, scoped, send, state};
+use crate::view::{AnyView, Value, View, screen, text};
 use crate::{Alert, AlertButton, Icon, Id, Kind, Op, Prop, Role, Tab};
 
 #[derive(Clone)]
 pub struct Page {
     path: String,
     view: Rc<dyn Fn() -> AnyView>,
+    protected: bool,
 }
 
 impl Page {
@@ -31,7 +32,19 @@ impl Page {
             path += &format!("{mark}{name}={}", encode(value));
         }
         let view = Rc::new(move || view().any());
-        Self { path, view }
+        Self {
+            path,
+            view,
+            protected: false,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn protected(self) -> Self {
+        Self {
+            protected: true,
+            ..self
+        }
     }
 
     pub(crate) fn once(path: &str, view: impl View) -> Self {
@@ -40,9 +53,50 @@ impl Page {
     }
 
     fn build(self) -> OpenPage {
-        let screen = build_screen(|| (self.view)());
+        let screen = match self.protected {
+            true => build_screen(|| Protected(self.view)),
+            false => build_screen(|| (self.view)()),
+        };
         let path = self.path;
         OpenPage { path, screen }
+    }
+}
+
+struct Login {
+    signed_in: Box<dyn Fn() -> bool>,
+    page: Page,
+}
+
+pub fn set_login(signed_in: impl Value<bool>, page: Page) {
+    let signed_in = Box::new(move || signed_in.read());
+    LOGIN.set(Some(Rc::new(Login { signed_in, page })));
+}
+
+struct Protected(Rc<dyn Fn() -> AnyView>);
+
+impl View for Protected {
+    fn build(self, screen: Id) {
+        let login = LOGIN.with_borrow(Clone::clone);
+        let login = login.expect("a protected page needs .login(...) on what the app returns");
+        let page = login.page.view.clone();
+        let signed_in = state(false);
+        effect(move || signed_in.set((login.signed_in)()));
+        let shown = move || {
+            if read(screen, |node| node.input.clone()).is_some() {
+                edit(screen, |node| node.input = None);
+                send(Op::Set(screen, Prop::Search(None)));
+            }
+            Isolated(if signed_in.get() { &self.0 } else { &page }.clone())
+        };
+        shown.build(screen);
+    }
+}
+
+struct Isolated(Rc<dyn Fn() -> AnyView>);
+
+impl View for Isolated {
+    fn build(self, parent: Id) {
+        scoped(|| (self.0)().build(parent));
     }
 }
 
@@ -118,6 +172,12 @@ impl Nav {
 
 thread_local! {
     static NAV: RefCell<Nav> = RefCell::default();
+    static LOGIN: RefCell<Option<Rc<Login>>> = const { RefCell::new(None) };
+}
+
+pub fn reset() {
+    NAV.take();
+    LOGIN.take();
 }
 
 fn with<R>(f: impl FnOnce(&mut Nav) -> R) -> R {
@@ -125,7 +185,6 @@ fn with<R>(f: impl FnOnce(&mut Nav) -> R) -> R {
 }
 
 pub fn launch(sections: Vec<Section>) {
-    NAV.take();
     let mut tabs = vec![];
     for Section { title, icon, page } in sections {
         let page = page.build();
@@ -166,16 +225,29 @@ pub fn panel_closed() {
 }
 
 pub fn go(page: Page) {
+    show(page, false);
+}
+
+pub fn replace(page: Page) {
+    show(page, true);
+}
+
+fn show(page: Page, replaces: bool) {
     batch(|| {
         close_panel();
         if with(|nav| nav.stack().last().is_some_and(|top| top.path == page.path)) {
             return;
         }
         let page = page.build();
-        send(Op::Push {
-            screen: page.screen,
-            path: page.path.clone(),
-        });
+        let (screen, path) = (page.screen, page.path.clone());
+        if replaces {
+            send(Op::Replace { screen, path });
+            if let Some(old) = with(|nav| nav.stack().pop()) {
+                free(old.screen);
+            }
+        } else {
+            send(Op::Push { screen, path });
+        }
         with(|nav| nav.stack().push(page));
     });
 }
@@ -187,6 +259,13 @@ pub fn back() {
             send(Op::Pop);
             popped();
         }
+    });
+}
+
+pub fn back_to_start() {
+    batch(|| {
+        close_panel();
+        keep(1);
     });
 }
 

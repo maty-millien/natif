@@ -93,6 +93,19 @@
           );
         }),
 
+        async open_link(address) {
+          const { protocol } = new URL(address);
+          if (protocol === "javascript:") throw "unavailable";
+          if (!/^https?:$/.test(protocol)) {
+            location.href = address;
+            return "";
+          }
+          const opened = window.open(address, "_blank");
+          if (!opened) throw "unavailable";
+          opened.opener = null;
+          return "";
+        },
+
         async form(names, addresses, body) {
           const boundary = "natif-" + Date.now();
           const part = (name, type, content) =>
@@ -182,18 +195,22 @@
       nav a[aria-current=page] { color: var(--accent); }
 
       #pages { flex: 1; position: relative; min-height: 0; }
+      nav:not(:has(a + a)) + #pages { margin-bottom: env(safe-area-inset-bottom); }
       .stack { visibility: hidden; }
       .stack.active > :last-child { visibility: visible; animation: appear .15s; }
       .stack > :first-child .back { display: none; }
-      section { position: absolute; inset: 0; display: flex; flex-direction: column; overflow-y: auto; padding-inline: max(env(safe-area-inset-left), 50% - 400px); }
-      header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: max(12px, env(safe-area-inset-top)) 16px 12px; background: var(--background); }
+      section { --side: max(env(safe-area-inset-left), 50cqw - 400px); container-type: inline-size; position: absolute; inset: 0; display: flex; flex-direction: column; }
+      header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: max(12px, env(safe-area-inset-top)) calc(16px + var(--side)) 12px; background: var(--background); }
       h1 { flex: 1; min-width: 0; font-size: 1.5rem; line-height: 1.2; outline: 0; overflow-wrap: anywhere; }
       .actions { display: flex; }
       main, .col, .row { display: flex; }
       main, .col { flex-direction: column; }
       .row { align-items: center; }
-      main { flex: 1 0 auto; gap: 12px; padding: 16px; }
-      .fixed main { flex-shrink: 1; min-height: 0; }
+      main, .col, .row, .grid, .layers { isolation: isolate; }
+      .page { flex: 1 1 auto; position: relative; display: flex; flex-direction: column; min-height: 0; margin-inline: var(--side); }
+      main { flex: 1 1 auto; gap: 12px; min-height: 0; margin-inline: calc(-1 * var(--side)); padding: 16px calc(16px + var(--side)); overflow-y: auto; }
+      .scrolls main > * { flex-shrink: 0; }
+      .row[style*="flex-wrap"] > * { flex-basis: auto !important; max-width: 100%; }
 
       p { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; -webkit-box-orient: vertical; }
       img { max-width: 100%; object-fit: cover; background: var(--border); }
@@ -216,20 +233,22 @@
       [type=checkbox]:checked { background: var(--accent); }
       [type=checkbox]:checked::before { translate: 18px; }
       [type=range] { padding: 0; border: 0; background: none; accent-color: var(--accent); }
-      .spinner { align-self: center; width: 28px; height: 28px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+      .spinner { place-self: center; width: 28px; height: 28px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 
       .grid { display: grid; grid-template-columns: minmax(0, 1fr); place-items: stretch; }
       .grid > button { width: auto; }
       .scrolls.row { overflow-x: auto; }
       .scrolls.row > * { flex: none !important; }
-      .layers { display: flex; flex-direction: column; position: relative; isolation: isolate; }
-      .layers:has(> :is(button, [style*=";width:"]):first-child) { width: fit-content; }
-      .layers > :not(:first-child) { position: absolute; inset: 0; width: 100%; height: 100%; }
-      .layers > [data-place]:not(:first-child) { width: fit-content; height: fit-content; margin: auto; }
-      .layers > [data-place^=Top] { margin-top: 0 !important; }
-      .layers > [data-place^=Bottom] { margin-bottom: 0 !important; }
-      .layers > [data-place$=Start] { margin-inline-start: 0 !important; }
-      .layers > [data-place$=End] { margin-inline-end: 0 !important; }
+      .layers { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: stretch; position: relative; }
+      .layers:has(> :is(button, [style*=";width:"]:not([style*="%;"])):first-child) { width: fit-content; }
+      .layers > :not(:first-child), main > [data-pinned] { position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0; width: 100%; height: 100%; }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-x] { width: fit-content; height: fit-content; margin: auto; }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-x=start] { margin-inline-start: 0; }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-x=end] { margin-inline-end: 0; }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-x=stretch] { width: var(--between-x); }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-y=start] { margin-block-start: 0; }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-y=end] { margin-block-end: 0; }
+      :is(.layers > :not(:first-child), main > [data-pinned])[data-y=stretch] { height: var(--between-y); }
       .native { display: block; height: 200px; }
 
       ul { margin: 0 -16px; padding: 0; list-style: none; }
@@ -246,7 +265,7 @@
       .panel { width: 100%; max-width: none; max-height: 90dvh; margin: auto 0 0; padding: 0; border-width: 0; border-radius: 16px 16px 0 0; background: var(--background); animation: rise .25s ease-out; }
       .panel[open] { display: flex; }
       .panel:has(.fixed) { height: 90dvh; }
-      .panel section { position: static; flex: 1; min-width: 0; padding: 0 0 env(safe-area-inset-bottom); }
+      .panel section { --side: 0px; position: static; flex: 1; min-width: 0; padding: 0 0 env(safe-area-inset-bottom); }
       .panel header { padding-top: 12px; }
       .panel .back { order: 1; margin: 0 -12px 0 0; }
       .panel [type=search] { order: 2; }

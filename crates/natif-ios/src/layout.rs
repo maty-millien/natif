@@ -9,7 +9,7 @@ use objc2_foundation::NSString;
 use objc2_ui_kit::*;
 use taffy::prelude::*;
 
-use natif_core::{Align, Edges, Fit, Justify, Kind, Place};
+use natif_core::{Align, Edges, Fit, Justify, Kind, Length, Place};
 
 use crate::app::{app, node};
 use crate::list::Table;
@@ -21,6 +21,8 @@ const ROW_Y: f64 = 12.0;
 const ROW_MIN: f64 = 44.0;
 const NATIVE_HEIGHT: f32 = 200.0;
 const ICON_SIZE: f32 = 24.0;
+const BOX_MIN: f32 = 44.0;
+const GROW_SCALE: f32 = 1000.0;
 
 struct Layout {
     tree: TaffyTree<Rc<Node>>,
@@ -31,15 +33,34 @@ impl Layout {
     fn new(node: &Rc<Node>, size: Size<Dimension>, min_height: f32) -> Self {
         let mut tree = TaffyTree::new();
         let root = branch(&mut tree, node, None);
+        let own_min = node.style.get().min_height.unwrap_or(0.0);
         let style = Style {
             size,
             min_size: Size {
                 width: auto(),
-                height: length(min_height),
+                height: length(min_height.max(own_min)),
             },
             ..tree.style(root).unwrap().clone()
         };
         tree.set_style(root, style).unwrap();
+        Self::compute(tree, root)
+    }
+
+    fn pinned(screen: &Node, size: Size<Dimension>) -> Self {
+        let mut tree = TaffyTree::new();
+        let children = screen.children.borrow();
+        let children: Vec<_> = (children.iter().filter(|child| child.is_pinned()))
+            .map(|child| anchor(&mut tree, child, screen, Rect::zero()))
+            .collect();
+        let style = Style {
+            size,
+            ..Style::default()
+        };
+        let root = tree.new_with_children(style, &children).unwrap();
+        Self::compute(tree, root)
+    }
+
+    fn compute(mut tree: TaffyTree<Rc<Node>>, root: NodeId) -> Self {
         tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |input, _, node, style| {
             let node = node.unwrap();
             taffy::compute_leaf_layout(
@@ -59,12 +80,15 @@ impl Layout {
 
     fn place(&self, id: NodeId, x: f64, y: f64) {
         let layout = self.tree.layout(id).unwrap();
-        let node = self.tree.get_node_context(id).unwrap();
-        let size = CGSize::new(layout.size.width.into(), layout.size.height.into());
-        let center = CGPoint::new(
-            x + layout.location.x as f64 + size.width / 2.0,
-            y + layout.location.y as f64 + size.height / 2.0,
+        let (x, y) = (
+            x + f64::from(layout.location.x),
+            y + f64::from(layout.location.y),
         );
+        let Some(node) = self.tree.get_node_context(id) else {
+            return self.place_children(id, x, y);
+        };
+        let size = CGSize::new(layout.size.width.into(), layout.size.height.into());
+        let center = CGPoint::new(x + size.width / 2.0, y + size.height / 2.0);
         let overflow = layout.scrollable_overflow_rect;
         let shift = if node.is_scroller() {
             -overflow.left()
@@ -103,6 +127,11 @@ impl Layout {
         style::show(node, set_frames);
         node.describe();
         node.show_rows();
+        let inner = node.inner.borrow().clone().filter(|_| node.is_scroller());
+        stack(
+            inner.as_ref().unwrap_or(&node.view),
+            node.children.borrow().iter(),
+        );
         self.place_children(id, shift.into(), 0.0);
     }
 
@@ -132,13 +161,33 @@ fn each_table(node: &Node, action: &impl Fn(&Node, &Table)) {
 }
 
 fn content(children: &[Rc<Node>]) -> impl Iterator<Item = &Rc<Node>> {
-    (children.iter()).filter(|child| child.kind != Kind::Action)
+    (children.iter()).filter(|child| child.kind != Kind::Action && !child.is_pinned())
+}
+
+fn stack<'a>(parent: &UIView, children: impl Iterator<Item = &'a Rc<Node>>) {
+    let mut children: Vec<_> = children.collect();
+    children.sort_by_key(|child| (child.is_pinned(), child.style.get().depth.unwrap_or(0)));
+    let shown = (parent.subviews().into_iter()).map(|view| view.tag() as usize);
+    if (shown.filter(|id| *id != 0)).eq(children.iter().map(|child| child.id)) {
+        return;
+    }
+    for child in children {
+        if child.view.superview().as_deref() == Some(parent) {
+            parent.bringSubviewToFront(&child.view);
+        } else {
+            parent.addSubview(&child.view);
+        }
+    }
 }
 
 fn branch(tree: &mut TaffyTree<Rc<Node>>, node: &Rc<Node>, parent: Option<&Node>) -> NodeId {
     let children = node.children.borrow();
     let children: Vec<_> = content(&children)
-        .map(|child| branch(tree, child, Some(node)))
+        .enumerate()
+        .map(|(index, child)| match node.kind {
+            Kind::Layers if index > 0 => anchor(tree, child, node, sides(node, node.padding())),
+            _ => branch(tree, child, Some(node)),
+        })
         .collect();
     let id = tree
         .new_with_children(rules(node, parent), &children)
@@ -147,31 +196,95 @@ fn branch(tree: &mut TaffyTree<Rc<Node>>, node: &Rc<Node>, parent: Option<&Node>
     id
 }
 
+fn anchor(
+    tree: &mut TaffyTree<Rc<Node>>,
+    node: &Rc<Node>,
+    parent: &Node,
+    around: Rect<f32>,
+) -> NodeId {
+    let child = branch(tree, node, Some(parent));
+    let style = node.style.get();
+    let fills = [style.top, style.end, style.bottom, style.start] == [None; 4]
+        && style.place.is_none()
+        && !node.is_pinned();
+    let inset = |edge: Option<f32>| edge.or(fills.then_some(0.0));
+    let align = |from: Option<f32>, to: Option<f32>, place| match from.and(to) {
+        Some(_) => AlignSelf::STRETCH,
+        None => place,
+    };
+    let edges = match style::is_rtl(&node.view) {
+        true => (style.end, style.start),
+        false => (style.start, style.end),
+    };
+    let edges = Rect {
+        left: inset(edges.0),
+        right: inset(edges.1),
+        top: inset(style.top),
+        bottom: inset(style.bottom),
+    };
+    let (across, down) = style
+        .place
+        .map_or((AlignSelf::START, AlignSelf::START), position);
+    let rules = Style {
+        position: Position::Absolute,
+        inset: edges.map(|edge| edge.map_or(auto(), length)),
+        justify_self: Some(align(edges.left, edges.right, across)),
+        align_self: Some(align(edges.top, edges.bottom, down)),
+        ..tree.style(child).unwrap().clone()
+    };
+    tree.set_style(child, rules).unwrap();
+    let area = Style {
+        display: Display::Grid,
+        direction: direction(node),
+        position: Position::Absolute,
+        inset: around.map(length),
+        ..Style::default()
+    };
+    tree.new_with_children(area, &[child]).unwrap()
+}
+
+fn direction(node: &Node) -> taffy::Direction {
+    match style::is_rtl(&node.view) {
+        true => taffy::Direction::Rtl,
+        false => taffy::Direction::Ltr,
+    }
+}
+
+fn sides(node: &Node, edges: Edges) -> Rect<f32> {
+    let rtl = style::is_rtl(&node.view);
+    Rect {
+        left: if rtl { edges.end } else { edges.start },
+        right: if rtl { edges.start } else { edges.end },
+        top: edges.top,
+        bottom: edges.bottom,
+    }
+}
+
 fn rules(node: &Node, parent: Option<&Node>) -> Style {
     let style = node.style.get();
     let is_row = node.kind == Kind::Row;
     let in_row = parent.is_some_and(|parent| parent.kind == Kind::Row);
+    let wrapped = in_row && parent.is_some_and(|parent| parent.style.get().wrap);
     let flows = flowing(node).is_some();
     let holds_list = has_list(node, &|_| true);
     let fills = has_list(node, &|table| !table.flows());
-    let grow = style.grow || fills || (in_row && holds_list);
+    let share = (style.grow).or((fills || (in_row && holds_list)).then_some(1.0));
+    let grow = share.is_some();
     let natural = (node.kind == Kind::Button || style.fit == Some(Fit::Natural))
         && style.width.is_none()
         && !parent.is_some_and(|parent| matches!(parent.kind, Kind::Row | Kind::Grid));
     let aligned = parent.is_some_and(|parent| parent.style.get().align.is_some());
-    let shrinks = in_row
+    let percent = matches!(style.width, Some(Length::Percent(_)));
+    let can_shrink = in_row
         && !parent.is_some_and(Node::is_scroller)
         && (node.is_box()
             || matches!(
                 node.kind,
                 Kind::Text | Kind::Col | Kind::Row | Kind::Grid | Kind::Slider
             ));
-    let under = parent.filter(|parent| {
-        let children = parent.children.borrow();
-        parent.kind == Kind::Layers && children.first().is_some_and(|first| first.id != node.id)
-    });
+    let shrinks = wrapped || (can_shrink && !percent);
     let icon = (node.kind == Kind::Icon).then_some(ICON_SIZE);
-    let size = |value: Option<f32>| value.or(icon).map_or(auto(), length);
+    let size = |value: Option<f32>| value.map_or(auto(), length);
     let zero_if = |zero: bool| if zero { length(0.0) } else { auto() };
     let height = (style.height).or((node.kind == Kind::Native && !grow).then_some(NATIVE_HEIGHT));
     let padding = if node.is_button() {
@@ -179,15 +292,6 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
     } else {
         node.padding()
     };
-    let rtl = style::is_rtl(&node.view);
-    let sides = |edges: Edges| Rect {
-        left: if rtl { edges.end } else { edges.start },
-        right: if rtl { edges.start } else { edges.end },
-        top: edges.top,
-        bottom: edges.bottom,
-    };
-    let around = under.map_or(Rect::zero(), |under| sides(under.padding()));
-    let (justify_self, align_self) = style.place.map(position).unzip();
     Style {
         display: match node.kind {
             Kind::Layers | Kind::Grid => Display::Grid,
@@ -197,65 +301,66 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
             Kind::Grid => evenly_sized_tracks(style.columns.unwrap_or(1) as u16),
             _ => vec![],
         },
-        direction: if rtl {
-            taffy::Direction::Rtl
-        } else {
-            taffy::Direction::Ltr
-        },
-        position: if under.is_some() {
-            Position::Absolute
-        } else {
-            Position::Relative
-        },
-        inset: match style.place {
-            None if under.is_some() => around.map(length),
-            _ => Rect::auto(),
-        },
-        margin: match style.place {
-            Some(_) => around.map(length),
-            None if flows => Rect {
+        direction: direction(node),
+        position: Position::Relative,
+        margin: match flows {
+            true => Rect {
                 left: length(-ROW_X as f32),
                 right: length(-ROW_X as f32),
                 ..Rect::zero()
             },
-            None => Rect::zero(),
+            false => Rect::zero(),
         },
         flex_direction: match is_row {
             true => FlexDirection::Row,
             false => FlexDirection::Column,
         },
+        flex_wrap: match style.wrap {
+            true => FlexWrap::Wrap,
+            false => FlexWrap::NoWrap,
+        },
+        align_content: match style.wrap {
+            true => AlignContent::FLEX_START,
+            false => AlignContent::STRETCH,
+        },
         gap: length(style.gap),
-        padding: sides(padding).map(length),
+        padding: sides(node, padding).map(length),
         size: Size {
-            width: size(style.width),
-            height: size(height),
+            width: match style.width {
+                Some(Length::Points(points)) => length(points),
+                Some(Length::Percent(share)) => taffy::prelude::percent(share / 100.0),
+                None => size(icon),
+            },
+            height: size(height.or(icon)),
         },
         min_size: Size {
-            width: zero_if(in_row && (grow || shrinks)),
-            height: match node.kind {
-                _ if node.is_box() => length(44.0),
-                _ => zero_if(grow && !in_row),
+            width: match style.min_width {
+                Some(width) => length(width),
+                None => zero_if(in_row && (grow || shrinks)),
+            },
+            height: match style.min_height {
+                _ if node.is_box() => length(style.min_height.unwrap_or(0.0).max(BOX_MIN)),
+                Some(height) => length(height),
+                None => zero_if(grow && !in_row),
             },
         },
         max_size: Size {
             width: style.max_width.map_or(auto(), length),
-            height: auto(),
+            height: style.max_height.map_or(auto(), length),
         },
-        flex_grow: grow.into(),
+        flex_grow: share.unwrap_or(0.0) * GROW_SCALE,
         flex_shrink: (grow || shrinks).into(),
-        flex_basis: if grow { zero() } else { auto() },
+        flex_basis: if grow && !wrapped { zero() } else { auto() },
         align_items: match style.align {
             Some(align) => items(align),
             None if holds_list && (is_row || node.kind == Kind::Grid) => AlignItems::FLEX_START,
             None if is_row => AlignItems::CENTER,
             None => AlignItems::STRETCH,
         },
-        align_self: match under {
-            Some(_) => align_self,
-            None if in_row && fills => Some(AlignSelf::STRETCH),
-            None => (natural && !aligned).then_some(AlignSelf::FLEX_START),
+        align_self: match in_row && fills {
+            true => Some(AlignSelf::STRETCH),
+            false => (natural && !aligned).then_some(AlignSelf::FLEX_START),
         },
-        justify_self: justify_self.filter(|_| under.is_some()),
         justify_content: match style.justify {
             _ if node.kind == Kind::Layers => JustifyContent::STRETCH,
             Some(Justify::Center) => JustifyContent::CENTER,
@@ -459,22 +564,40 @@ impl Page {
         });
         let layout = Layout::new(node, size, height as f32);
         style::decorate(node, node.style.get());
-        let parent: &UIView = if scrolls { scroll } else { self };
-        for child in content(&node.children.borrow()) {
-            if child.view.superview().as_deref() != Some(parent) {
-                parent.addSubview(&child.view);
-            }
+        let children = node.children.borrow();
+        let pinned = children.iter().filter(|child| child.is_pinned());
+        if scrolls {
+            stack(scroll, content(&children));
+            stack(self, pinned.clone());
+        } else {
+            stack(self, content(&children).chain(pinned.clone()));
         }
+        let pinned = (pinned.count() > 0).then(|| {
+            let size = Size {
+                width: length(width as f32),
+                height: length(height as f32),
+            };
+            Layout::pinned(node, size)
+        });
+        let place_pinned = || {
+            if let Some(pinned) = &pinned {
+                pinned.place_children(pinned.root, safe.left, safe.top);
+            }
+        };
         scroll.setFrame(bounds);
         if scrolls {
             scroll.setContentSize(CGSize::new(width, layout.height()));
-            style::animate_changes(node, || layout.place_children(layout.root, 0.0, 0.0));
+            style::animate_changes(node, || {
+                layout.place_children(layout.root, 0.0, 0.0);
+                place_pinned();
+            });
             scroll.setNeedsLayout();
             set_main_scroll(node, scroll);
         } else {
             style::animate_changes(node, || {
                 layout.place_children(layout.root, safe.left, safe.top);
                 self.stretch_list(node);
+                place_pinned();
             });
         }
     }

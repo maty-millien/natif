@@ -86,7 +86,8 @@ impl Model {
                 if let Some(node) = self.nodes.get_mut(&id) {
                     match prop {
                         Prop::Text(text) | Prop::Label(text) => node.text = text,
-                        Prop::Placeholder(text) | Prop::Search(text) => node.placeholder = text,
+                        Prop::Placeholder(text) => node.placeholder = text,
+                        Prop::Search(text) => node.placeholder = text.unwrap_or_default(),
                         Prop::Native(name) => node.placeholder = name,
                         Prop::Value(value) => node.value = value,
                         Prop::Number(number) => node.value = number.to_string(),
@@ -118,12 +119,18 @@ impl Model {
             }
             Op::Select(tab) => self.current = tab,
             Op::Push { screen, .. } => self.stacks[self.current].push(screen),
+            Op::Replace { screen, .. } => {
+                self.stacks[self.current].pop();
+                self.stacks[self.current].push(screen);
+            }
             Op::Pop => drop(self.stacks[self.current].pop()),
             Op::Panel(screen) => self.panel = Some(screen),
             Op::ClosePanel => self.panel = None,
             Op::Alert(alert) => self.alerts.push(alert),
             Op::Fetch(id, request) => self.fetches.push((id, request)),
-            Op::Ask(id, _) | Op::Photo(id, _) | Op::Locate(id) => self.asked.push(id),
+            Op::Ask(id, _) | Op::Photo(id, _) | Op::Locate(id) | Op::Link(id, _) => {
+                self.asked.push(id)
+            }
             Op::Wait(id, milliseconds) => {
                 let time = self.time + u64::from(milliseconds);
                 self.due.push((time, id, String::new()));

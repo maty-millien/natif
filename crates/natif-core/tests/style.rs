@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use natif_core::api::*;
-use natif_core::{Host, Id, Op, Prop, Rgb, SHIPPED, Store, View, start};
+use natif_core::{Edges, Host, Id, Length, Op, Prop, Rgb, SHIPPED, Store, View, start};
 
 #[derive(Clone, Default)]
 struct Recorder(Rc<RefCell<Vec<Op>>>);
@@ -53,6 +53,58 @@ fn text_on_the_accent_is_readable() {
         alpha: 255,
     };
     assert_eq!(theme(&custom).on_accent, on_accent);
+}
+
+#[test]
+fn a_theme_sets_each_color() {
+    let ops = launch(|| {
+        let theme = Theme::new().surface(Color::hex(0xFEF3C7).dark(0x292524));
+        screen("Home").theme(theme)
+    });
+    let surface = Rgb {
+        light: 0xFEF3C7,
+        dark: 0x292524,
+        alpha: 255,
+    };
+    let expected = Theme {
+        surface,
+        ..Theme::new()
+    };
+    assert_eq!(theme(&ops), expected);
+}
+
+#[test]
+fn sizes_are_steps_points_or_shares() {
+    let ops = launch(|| {
+        let first = row(()).w(2).max_h(3).padding(5.5).spacing(7.0).wrap();
+        let second = row(()).w_percent(50).grow_by(2.0).top(-4.0).corner(3.0);
+        screen("Home").content((first, second))
+    });
+    let styles = ops.iter().filter_map(|op| match op {
+        Op::Set(_, Prop::Style(style)) => Some(*style),
+        _ => None,
+    });
+    let first = natif_core::Style {
+        width: Some(Length::Points(8.0)),
+        max_height: Some(12.0),
+        padding: Edges {
+            top: 5.5,
+            end: 5.5,
+            bottom: 5.5,
+            start: 5.5,
+        },
+        gap: 7.0,
+        wrap: true,
+        ..Default::default()
+    };
+    let second = natif_core::Style {
+        width: Some(Length::Percent(50.0)),
+        grow: Some(2.0),
+        top: Some(-4.0),
+        radius: 3.0,
+        ..Default::default()
+    };
+    assert!(styles.eq([first, second]));
 }
 
 #[test]

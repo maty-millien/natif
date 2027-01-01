@@ -27,10 +27,12 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import kotlin.math.roundToInt
@@ -61,15 +63,16 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tapp
     if (node.motion < 1f) Motion(node)
     val style = node.look
     val square = if (node.kind == "Icon") 24.dp else null
-    val width = style.width ?: square
+    val width = style.width ?: square.takeIf { style.percent == null }
     val height = style.height ?: square
     val moved = if (style.offset == DpOffset.Zero) outer else outer.offset(style.offset.x, style.offset.y)
-    val sized = moved.rotate(style.rotate).scale(style.scale).alpha(style.opacity)
+    val sized = moved.zIndex(style.depth).rotate(style.rotate).scale(style.scale).alpha(style.opacity).bounded(style)
         .then(if (width != null) Modifier.width(width) else Modifier)
         .then(if (height != null) Modifier.height(height) else Modifier)
         .then(if (node.kind == "Icon" && tappable) Modifier.minimumInteractiveComponentSize() else Modifier)
         .then(node.label?.let { Modifier.semantics { contentDescription = it } } ?: Modifier)
-    val box = sized.box(node, style, tappable)
+    val spills = style.maxHeight != Dp.Infinity && !node.fills && node.kind in setOf("Col", "Row", "Grid", "Text")
+    val box = sized.box(node, style, tappable).then(if (spills) Modifier.spilling() else Modifier)
     when (node.kind) {
         "Col" -> ColView(node.children, style, box)
         "Row" -> RowView(

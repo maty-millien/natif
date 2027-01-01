@@ -160,7 +160,7 @@ impl Node {
                     view.setAccessibilityLabel(Some(&label), app().mtm);
                 }
             }
-            Prop::Search(placeholder) => self.set_search(&NSString::from_str(&placeholder)),
+            Prop::Search(placeholder) => self.set_search(placeholder),
             Prop::Scrolls(scrolls) => {
                 if let Some(page) = self.view.downcast_ref::<Page>() {
                     page.set_scrolls(scrolls);
@@ -360,6 +360,11 @@ impl Node {
         matches!(self.kind, Kind::Field | Kind::Select | Kind::Date)
     }
 
+    pub fn is_pinned(&self) -> bool {
+        let on_page = |parent: Rc<Node>| parent.kind == Kind::Screen;
+        self.style.get().pinned && self.parent.borrow().upgrade().is_some_and(on_page)
+    }
+
     fn set_input(&self, input: Input) {
         if input == Input::Multiline {
             let area = UITextView::new(app().mtm);
@@ -417,8 +422,15 @@ impl Node {
             .searchController()
     }
 
-    fn set_search(&self, placeholder: &NSString) {
+    fn set_search(&self, placeholder: Option<String>) {
         let Some(controller) = &self.controller else {
+            return;
+        };
+        let Some(placeholder) = placeholder else {
+            if let Some(search) = self.search() {
+                search.setActive(false);
+                controller.navigationItem().setSearchController(None);
+            }
             return;
         };
         let search = self.search().unwrap_or_else(|| {
@@ -439,7 +451,8 @@ impl Node {
             item.setHidesSearchBarWhenScrolling(false);
             search
         });
-        search.searchBar().setPlaceholder(Some(placeholder));
+        let placeholder = NSString::from_str(&placeholder);
+        search.searchBar().setPlaceholder(Some(&placeholder));
     }
 
     pub fn set_rows(&self, keys: Vec<u64>) {

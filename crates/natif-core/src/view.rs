@@ -7,7 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::data::{States, set_states};
 use crate::device::Photo;
 use crate::native::{decode, encode};
-use crate::nav::{Page, Section, go, section};
+use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of};
 use crate::protocol::{Icon, Id, Input, Kind, Op, Prop, SHIPPED, Theme};
 use crate::runtime::{State, current_scope, effect, on_close, send, within};
@@ -48,6 +48,11 @@ pub trait View: Sized + 'static {
 
     fn states(self, states: States) -> Self {
         set_states(states);
+        self
+    }
+
+    fn login(self, signed_in: impl Value<bool>, login: Page) -> Self {
+        set_login(signed_in, login);
         self
     }
 }
@@ -436,7 +441,7 @@ impl<C> Screen<C> {
             edit(id, |node| {
                 node.input = Some(Rc::new(move |value| text.set(value)))
             });
-            bind(id, placeholder, Prop::Search);
+            bind(id, placeholder, |text| Prop::Search(Some(text)));
         }));
         self
     }

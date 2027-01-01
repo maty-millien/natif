@@ -5,7 +5,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{AnyThread, ClassType, Message, define_class, msg_send};
 use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSNumber, NSString};
+use objc2_foundation::{
+    NSArray, NSAttributedString, NSDictionary, NSMutableDictionary, NSNumber, NSString,
+};
 use objc2_quartz_core::CAGradientLayer;
 use objc2_ui_kit::*;
 
@@ -93,9 +95,21 @@ pub fn bar_font(
 }
 
 pub fn apply_to_bar(bar: &UINavigationBar) {
+    let title = |size, weight| {
+        let attributes = NSMutableDictionary::new();
+        if let Some(font) = bar_font(size, weight) {
+            attributes.addEntriesFromDictionary(&font);
+        }
+        let color = color(theme().foreground);
+        attributes.insert(
+            unsafe { NSForegroundColorAttributeName },
+            &*color as &AnyObject,
+        );
+        attributes
+    };
     unsafe {
-        bar.setTitleTextAttributes(bar_font(17.0, Weight::Semibold).as_deref());
-        bar.setLargeTitleTextAttributes(bar_font(34.0, Weight::Bold).as_deref());
+        bar.setTitleTextAttributes(Some(&title(17.0, Weight::Semibold)));
+        bar.setLargeTitleTextAttributes(Some(&title(34.0, Weight::Bold)));
     }
 }
 

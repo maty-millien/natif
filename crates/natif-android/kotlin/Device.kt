@@ -3,6 +3,7 @@ package dev.natif
 import android.Manifest.permission.*
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -41,6 +42,16 @@ object Device {
 
     fun ask(id: Int, name: String) = reply(id) {
         permit(name)
+        ""
+    }
+
+    fun link(id: Int, address: String) = reply(id) {
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse(address).normalizeScheme())
+        try {
+            (activity ?: throw Refusal("unavailable")).startActivity(link)
+        } catch (_: ActivityNotFoundException) {
+            throw Refusal("unavailable")
+        }
         ""
     }
 

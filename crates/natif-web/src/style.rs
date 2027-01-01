@@ -1,4 +1,6 @@
-use natif_core::{Align, Direction, Fit, Font, Justify, Rgb, Shadow, Style, Theme, Weight};
+use natif_core::{Align, Direction, Fit, Font, Justify, Length, Rgb, Shadow, Style, Theme, Weight};
+
+const ABOVE_THE_PAGE: i32 = 1_000_000;
 
 pub fn theme(theme: &Theme) -> String {
     let family = theme.family.map(family).unwrap_or_default();
@@ -24,7 +26,7 @@ pub fn css(style: &Style, is_button: bool) -> String {
         }
     };
     let pad = style.padding;
-    let sized = style.width.or(style.height).is_some();
+    let sized = style.width.is_some() || style.height.is_some();
     add(
         "padding-block",
         some(pad.top + pad.bottom, || {
@@ -38,15 +40,32 @@ pub fn css(style: &Style, is_button: bool) -> String {
         }),
     );
     add("gap", some(style.gap, || px(style.gap)));
+    add(
+        "flex-wrap",
+        style.wrap.then(|| "wrap;align-content:start".into()),
+    );
     add("flex", sized.then(|| "none".into()));
     add(
         "flex",
-        style.grow.then(|| "1 1 0;min-width:0;min-height:0".into()),
+        style
+            .grow
+            .map(|share| format!("{} 1 0;min-width:0;min-height:0", share * 1000.0)),
     );
     add("object-fit", style.fit.map(fit));
-    add("width", style.width.map(px));
+    add("width", style.width.map(length));
     add("height", style.height.map(px));
+    add("min-width", style.min_width.map(px));
     add("max-width", style.max_width.map(px));
+    add("min-height", style.min_height.map(px));
+    add("max-height", style.max_height.map(px));
+    add("top", style.top.map(px));
+    add("bottom", style.bottom.map(px));
+    add("inset-inline-start", style.start.map(px));
+    add("inset-inline-end", style.end.map(px));
+    add("--between-y", between(style.top, style.bottom));
+    add("--between-x", between(style.start, style.end));
+    let depth = style.depth.unwrap_or(0) + if style.pinned { ABOVE_THE_PAGE } else { 0 };
+    add("z-index", (depth != 0).then(|| depth.to_string()));
     add("align-items", style.align.map(align));
     add("justify-content", style.justify.map(justify));
     add("text-align", style.text_align.map(align));
@@ -100,6 +119,41 @@ pub fn css(style: &Style, is_button: bool) -> String {
     );
     css += &style.family.map(family).unwrap_or_default();
     css
+}
+
+pub fn position(style: &Style) -> Option<(&'static str, &'static str)> {
+    let edges = [style.top, style.bottom, style.start, style.end];
+    if style.place.is_none() && !style.pinned && edges.iter().all(Option::is_none) {
+        return None;
+    }
+    let place = style.place.map(|place| format!("{place:?}"));
+    let axis = |from: Option<f32>, to: Option<f32>, first: &str, last: &str| match (
+        from,
+        to,
+        place.as_deref(),
+    ) {
+        (Some(_), Some(_), _) => "stretch",
+        (Some(_), None, _) | (None, None, None) => "start",
+        (None, Some(_), _) => "end",
+        (None, None, Some(place)) if place.contains(first) => "start",
+        (None, None, Some(place)) if place.contains(last) => "end",
+        _ => "center",
+    };
+    Some((
+        axis(style.start, style.end, "Start", "End"),
+        axis(style.top, style.bottom, "Top", "Bottom"),
+    ))
+}
+
+fn between(from: Option<f32>, to: Option<f32>) -> Option<String> {
+    Some(format!("calc(100% - {}px)", from? + to?))
+}
+
+fn length(length: Length) -> String {
+    match length {
+        Length::Points(points) => px(points),
+        Length::Percent(percent) => format!("{percent}%"),
+    }
 }
 
 fn some(size: f32, value: impl Fn() -> String) -> Option<String> {

@@ -50,6 +50,88 @@ fn values_after_the_question_mark_reach_the_page() {
     app.expect("Sorted by None");
 }
 
+#[page("/orders/{id}", protected)]
+fn order(id: u32) -> impl View {
+    let token = saved("token", String::new());
+    screen(format!("Order {id}")).content(button("Log out", move || token.set(String::new())))
+}
+
+#[page("/login")]
+fn login() -> impl View {
+    let token = saved("token", String::new());
+    let (draft, help) = (state(String::new()), state(String::new()));
+    screen("Log in").search("Help", help).content((
+        field(draft).placeholder("Code"),
+        button("Enter", move || token.set(draft.get())),
+    ))
+}
+
+fn shop_with_login() -> impl View {
+    let token = saved("token", String::new());
+    app().login(move || !token.get().is_empty(), login())
+}
+
+#[test]
+fn a_protected_page_shows_the_login_first() {
+    let app = App::launch(shop_with_login);
+    open("/orders/3");
+    app.expect_none("Order 3");
+    app.expect("Help");
+    app.type_in("Code", "1234");
+    app.tap("Enter");
+    assert_eq!(app.texts(), ["Order 3", "Log out"]);
+    app.tap("Log out");
+    app.expect("Log in");
+    app.back();
+    app.expect("Welcome");
+}
+
+#[test]
+#[should_panic(expected = "needs .login(...)")]
+fn a_protected_page_needs_a_login() {
+    App::launch(app);
+    go(order(1));
+}
+
+#[test]
+fn pages_are_replaced_and_closed_together() {
+    let app = App::launch(app);
+    go(shop(None));
+    replace(search("new".into(), None));
+    app.expect("Results");
+    app.back();
+    app.expect("Welcome");
+
+    replace(shop(None));
+    app.expect_none("Welcome");
+    go(search("a".into(), None));
+    go(search("b".into(), None));
+    panel(|| text("Filters"));
+    back_to_start();
+    app.expect("Shop");
+    app.expect_none("Filters");
+}
+
+fn links() -> impl View {
+    let result = state(String::new());
+    screen("Links").content((
+        button("Call", move || {
+            open_link("tel:112", move |reply| result.set(format!("{reply:?}")))
+        }),
+        text(result),
+    ))
+}
+
+#[test]
+fn a_link_says_if_it_was_opened() {
+    let app = App::launch(links);
+    for (reply, shown) in [(Ok(""), "Ok(())"), (Err("unavailable"), "Err(Unavailable)")] {
+        app.tap("Call");
+        app.reply(reply);
+        app.expect(shown);
+    }
+}
+
 fn two_lists() -> impl View {
     let fruits = state(vec!["Apple".to_string()]);
     let row = |name: String| text(name);

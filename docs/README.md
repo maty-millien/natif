@@ -114,8 +114,8 @@ A screen function runs once. After that, only what reads a changed value is upda
 | `slider(state, 0.0..=10.0)` | `.step(0.5)`. The state is a number (`f64`) |
 | `date(state)` | `.placeholder`. The text is `YYYY-MM-DD`, or empty for no date |
 | `grid(columns, views)` | Equal columns. `.gap`, and `.md(style().columns(4))` for wide windows |
-| `row(views)`, `col(views)` | `.gap`, `.align`, `.justify`. A row can scroll sideways with `.scrolls()` |
-| `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)` |
+| `row(views)`, `col(views)` | `.gap`, `.align`, `.justify`. A row can scroll sideways with `.scrolls()`, or continue on the next line with `.wrap()` |
+| `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)`, or a distance from an edge such as `.top(8.0)` |
 | `list(items, key, row)` | `.empty(view)` |
 
 - An image fills its space and is cropped. `Fit::Inside` shows all of it, and `Fit::Natural` keeps its own size.
@@ -147,7 +147,9 @@ col((text("Pasta").semibold(), text("15 min").small().color(Muted)))
 | Topic | Settings |
 |---|---|
 | **Space** | `p`, `px`, `py`, `pt`, `pb`, `ps`, `pe`, `gap` |
-| **Size** | `w`, `h`, `size`, `max_w`, `grow` |
+| **Size** | `w`, `h`, `size`, `min_w`, `max_w`, `min_h`, `max_h`, `w_percent(50)` for half of the width, `grow`, `grow_by(2.0)` for a double share of the free space |
+| **Exact size, in points** | `width`, `height`, `min_width`, `max_width`, `min_height`, `max_height`, `padding`, `spacing` for the gap, `corner` |
+| **Position, in points** | `top`, `end`, `bottom`, `start`, `depth`, `pinned` |
 | **Look** | `bg`, `color`, `border`, `rounded`, `rounded_full`, `shadow` |
 | **Text** | `small`, `large`, `title`, `display`, `medium`, `semibold`, `bold`, `text_align`, `max_lines`, `truncate`, `family`, `text_size` in points |
 | **Effects** | `opacity`, `scale`, `rotate` in degrees, `offset` in points, `gradient(Direction::Down, from, to)` |
@@ -155,7 +157,11 @@ col((text("Pasta").semibold(), text("15 min").small().color(Muted)))
 | **Colors** | `Accent`, `OnAccent`, `Background`, `Surface`, `Foreground`, `Muted`, `Border`, `Danger`, or `Color::hex(0x7C3AED).dark(0xA78BFA)` |
 
 - `Accent.alpha(20)` makes a color transparent, in percent. 0 is invisible and 100 is opaque.
-- To change the main color, add `.theme(Theme::accent(color))` to what `app()` returns.
+- To change the main color, add `.theme(Theme::accent(color))` to what `app()` returns. The other colors are set the same way, as in `Theme::accent(color).background(color).surface(color)`. `Theme::new()` keeps the default main color.
+- To add your own color, write a constant, such as `const PROMO: Color = Color::hex(0x7C3AED).dark(0xA78BFA);`.
+- `.pinned()` keeps a view in place while the page scrolls. It only works on a view placed directly in the content of a page. Choose its position with `.bottom(16.0)`, `.end(16.0)` or `.place(Place::Bottom)`.
+- `top`, `end`, `bottom` and `start` only work on a pinned view, or in `layers` after the first view. Two opposite edges stretch the view between them.
+- Among `layers`, the view with the highest `.depth(number)` is on top. The default is 0.
 
 </details>
 
@@ -211,6 +217,7 @@ fn app() -> impl View {
 - An address can have values after a question mark, as below. Use `Option` for a value that can be missing. Without it, a link that lacks the value shows "Page not found". Other values in a link are ignored.
 - `search("pasta".into(), None)` and `open("/search?q=pasta")` open the same page. Two addresses with different values are two pages.
 - `.opens(detail(3))` opens a page on tap. `go(detail(3))`, `back()` and `open("/recipes/3")` do it from code.
+- `replace(detail(3))` opens a page in place of the current one, with no way back to it. `back_to_start()` closes all pages above the first one of the section.
 - `panel(|| screen("Filters").content(...))` opens a panel above the page, and `close_panel()` closes it. Create the values to keep in the page, because those created in the panel are lost when it closes.
 
 ```rust
@@ -219,6 +226,23 @@ fn search(text: String, number: Option<u32>) -> impl View {
     screen("Search").content(results(text, number.unwrap_or(1)))
 }
 ```
+
+A protected page shows the login page until the user is signed in, then shows itself.
+
+```rust
+#[page("/orders", protected)]
+fn orders() -> impl View {
+    screen("Orders").content(text("Your orders"))
+}
+
+fn app() -> impl View {
+    let token = secret("token");
+    sections([section("Orders", Icon::Cart, orders())])
+        .login(move || token.get().is_some(), login())
+}
+```
+
+This only hides the page. Your server must still check the token before it sends private data.
 
 </details>
 
@@ -484,7 +508,7 @@ An extension is an ordinary Rust package, added to `[dependencies]`. It has the 
 </details>
 
 <details>
-<summary><b>Camera, location and notifications</b></summary>
+<summary><b>Camera, location, notifications and links</b></summary>
 
 Declare what the app needs, with the reason shown to users.
 
@@ -500,6 +524,7 @@ location = "Show the shops near you"
 | Choose a photo | `choose_photo(\|result\| ...)` | None |
 | Get the position | `location(\|result\| ...)` | `location` |
 | Only ask the user | `ask(Permission::Notifications, \|result\| ...)` | `camera`, `microphone`, `location` or `notifications` |
+| Open a website, a mail, a call, a map or another app | `open_link("tel:+33123456789", \|result\| ...)` | None |
 
 - natif asks the user when needed. A refusal is `Denied`, `Blocked` (only the system settings can change it), `Undeclared`, `Cancelled` or `Unavailable`. `to_string()` gives a message to show.
 - `image(photo)` shows a photo. It is lost when the app is closed, so send it to your server to keep it, with `post(url).file("photo", photo)`. If the request also has a `.json(...)` body, it becomes the part named `data`.
@@ -510,7 +535,7 @@ location = "Show the shops near you"
 <details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo or a position. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, and `reply` answers a question to the device, such as a photo, a position or a link to open. See `examples/recipes/src/tests.rs`.
 
 </details>
 

@@ -223,6 +223,13 @@ impl App {
                 let screen = controller(screen);
                 self.change_pages(|pages| pages.extend(screen));
             }
+            Op::Replace { screen, .. } => {
+                let screen = controller(screen);
+                self.change_pages(|pages| {
+                    pages.pop();
+                    pages.extend(screen);
+                });
+            }
             Op::Pop => self.change_pages(|pages| {
                 pages.pop();
             }),
@@ -233,6 +240,7 @@ impl App {
             Op::Ask(id, permission) => device::ask(id, permission),
             Op::Photo(id, source) => device::photo(id, source),
             Op::Locate(id) => device::locate(id),
+            Op::Link(id, address) => device::open_link(id, &address),
             Op::Wait(id, milliseconds) => wait(id, milliseconds),
             Op::Call(id, name, input) => native::call(id, &name, &input),
             Op::Listen(id, name, input) => native::listen(id, &name, &input),

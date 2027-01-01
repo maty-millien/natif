@@ -32,16 +32,16 @@ The order is a judgment, with no usage figures behind it. An item comes first wh
 - [x] **18. How the image fits**: Fit inside, fill or keep its size. Always cropped today. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
 - [x] **19. Several lists per page**: A documented limit today. *Lists and scrolling. Exists in: React Native, Flutter.*
 - [x] **20. Values after the question mark**: `/search?q=pasta` loses `q`, because the engine drops it. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **21. Full theme**: `Theme::accent` only sets the accent. Set every color and add your own. *Style and layout. Exists in: Expo, Flutter.*
-- [ ] **22. Replace a page**: Move to a page without a way back, for example after login. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **23. Protected pages**: Require a login, then return to the requested page. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **24. Go back to the start**: Close several pages at once. *Navigation. Exists in: Expo Router, Flutter.*
-- [ ] **25. Open a link**: Website, mail, phone, maps, or another app. *Device and system. Exists in: `expo-linking`, Flutter.*
-- [ ] **26. Wrap**: Move children to the next line, for tags. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **27. Percent and fractions**: Half of the width, or a share of the free space. *Style and layout. Exists in: React Native, Tailwind.*
-- [ ] **28. Minimum sizes and maximum height**: Only the maximum width exists. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **29. Free position**: Top, left, order in depth, and views that stay in place. *Style and layout. Exists in: React Native, Flutter.*
-- [ ] **30. Exact values**: Sizes and corners are limited to steps today. *Style and layout. Exists in: React Native, Tailwind.*
+- [x] **21. Full theme**: `Theme::accent` only sets the accent. Set every color and add your own. *Style and layout. Exists in: Expo, Flutter.*
+- [x] **22. Replace a page**: Move to a page without a way back, for example after login. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **23. Protected pages**: Require a login, then return to the requested page. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **24. Go back to the start**: Close several pages at once. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **25. Open a link**: Website, mail, phone, maps, or another app. *Device and system. Exists in: `expo-linking`, Flutter.*
+- [x] **26. Wrap**: Move children to the next line, for tags. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **27. Percent and fractions**: Half of the width, or a share of the free space. *Style and layout. Exists in: React Native, Tailwind.*
+- [x] **28. Minimum sizes and maximum height**: Only the maximum width exists. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **29. Free position**: Top, left, order in depth, and views that stay in place. *Style and layout. Exists in: React Native, Flutter.*
+- [x] **30. Exact values**: Sizes and corners are limited to steps today. *Style and layout. Exists in: React Native, Tailwind.*
 - [ ] **31. Mixed text**: Several styles, links and icons in one paragraph. *Text and typing. Exists in: React Native, Flutter.*
 - [ ] **32. Focus from code**: Move to the next field, open and close the keyboard. *Text and typing. Exists in: React Native, Flutter.*
 - [ ] **33. Focus events**: Know when a field gains or loses focus, for error messages. *Text and typing. Exists in: React Native, Flutter.*

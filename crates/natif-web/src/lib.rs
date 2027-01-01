@@ -65,6 +65,8 @@ extern "C" {
     #[wasm_bindgen(catch)]
     async fn locate() -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
+    async fn open_link(address: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
     async fn form(
         names: Vec<String>,
         addresses: Vec<String>,
@@ -103,7 +105,11 @@ impl Host for Web {
                     theme.family.map(check_font);
                 }
                 Op::Create(id, kind) => create(id, kind),
-                Op::Set(id, prop) => update(&find(id), prop),
+                Op::Set(id, prop) => {
+                    if let Some(node) = get(id) {
+                        update(&node, prop);
+                    }
+                }
                 Op::Insert {
                     parent,
                     child,
@@ -141,6 +147,13 @@ impl Host for Web {
                     push(&query(".active"), screen, &path);
                     pushed = true;
                 }
+                Op::Replace { screen, path } => {
+                    let stack = query(".active");
+                    if stack.child_element_count() == 1 {
+                        set(&query("nav [aria-current=page]"), "href", &path);
+                    }
+                    push(&stack, screen, &path);
+                }
                 Op::Pop => {}
                 Op::Panel(screen) => {
                     show_panel(&find(screen));
@@ -164,6 +177,7 @@ impl Host for Web {
                 Op::Ask(id, permission) => reply(id, ask(format!("{permission:?}"))),
                 Op::Photo(id, source) => reply(id, photo(format!("{source:?}"))),
                 Op::Locate(id) => reply(id, locate()),
+                Op::Link(id, address) => reply(id, open_link(address)),
                 Op::Wait(id, milliseconds) => {
                     reply(id, async move { Ok(wait(milliseconds).await) })
                 }
@@ -339,8 +353,11 @@ fn update(node: &Element, prop: Prop) {
         },
         Prop::Search(placeholder) => {
             let search = part(node, "[type=search]");
-            set(&search, "placeholder", &placeholder);
-            search.remove_attribute("hidden").unwrap();
+            write(&search, "hidden", placeholder.is_none());
+            match placeholder {
+                Some(placeholder) => set(&search, "placeholder", &placeholder),
+                None => fill(&search, String::new()),
+            }
         }
         Prop::Scrolls(scrolls) => {
             let classes = node.class_list();
@@ -363,9 +380,17 @@ fn update(node: &Element, prop: Prop) {
             let css = style::css(&style, node.tag_name() == "BUTTON");
             set(&part(node, "main"), "style", &css);
             style.family.map(check_font);
-            match style.place {
-                Some(place) => set(node, "data-place", &format!("{place:?}")),
-                None => node.remove_attribute("data-place").unwrap(),
+            node.toggle_attribute_with_force("data-pinned", style.pinned)
+                .unwrap();
+            match style::position(&style) {
+                Some((x, y)) => {
+                    set(node, "data-x", x);
+                    set(node, "data-y", y);
+                }
+                None => {
+                    node.remove_attribute("data-x").unwrap();
+                    node.remove_attribute("data-y").unwrap();
+                }
             }
         }
     }
@@ -448,7 +473,7 @@ fn watch(list: &Element) {
     let build = Closure::<dyn Fn(Array, IntersectionObserver)>::new(build).into_js_value();
     let options = IntersectionObserverInit::new();
     let is_fixed = list.closest(".fixed").unwrap().is_some();
-    let page = list.closest("section").unwrap();
+    let page = list.closest("main").unwrap();
     options.set_root(if is_fixed { Some(list) } else { page.as_ref() });
     options.set_root_margin(PRELOAD);
     let observer = IntersectionObserver::new_with_options(build.unchecked_ref(), &options).unwrap();
@@ -514,26 +539,34 @@ fn navigated(replace: bool) {
 }
 
 fn record(replace: bool) {
+    if let Some(leaving) = LEAVING.get() {
+        return LEAVING.set(Some(leaving || replace));
+    }
     let history = window().unwrap().history().unwrap();
-    let state = history.state().unwrap();
-    let previous = state.as_string();
-    let on_panel = previous.as_deref() == Some(PANEL);
-    if LEAVING.get().is_some() || (on_panel && panel().is_none()) {
-        if LEAVING.replace(Some(replace)).is_none() {
-            history.back().unwrap();
-        }
-        return;
+    let trail = history.state().unwrap().as_string().unwrap_or_default();
+    let on_panel = trail == PANEL;
+    let leave = |steps: usize, replace: bool| {
+        LEAVING.set(Some(replace));
+        history.go_with_delta(-(steps as i32)).unwrap();
+    };
+    if on_panel && panel().is_none() {
+        return leave(1, replace);
     }
     let page = query(".active > :last-child");
     let path = page.get_attribute("data-path").unwrap();
     let current = address();
     if path != current {
-        if !replace {
-            history.push_state_with_url(&current.into(), "", Some(&path))
-        } else if previous.as_ref() == Some(&path) {
-            history.back()
-        } else {
-            history.replace_state_with_url(&state, "", Some(&path))
+        let longer = format!("{trail} {current}");
+        let steps_to = |path: &str| longer.rsplit(' ').position(|earlier| earlier == path);
+        let under = || page.previous_element_sibling()?.get_attribute("data-path");
+        let steps = match replace {
+            true => steps_to(&path).or_else(|| steps_to(&under()?)),
+            false => Some(0),
+        };
+        match steps {
+            Some(0) => history.push_state_with_url(&longer.into(), "", Some(&path)),
+            Some(steps) => return leave(steps, false),
+            None => history.replace_state_with_url(&trail.into(), "", Some(&path)),
         }
         .unwrap();
     }

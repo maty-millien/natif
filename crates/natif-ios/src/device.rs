@@ -204,6 +204,33 @@ fn finish(id: Id, answer: Answer) {
     }
 }
 
+pub fn open_link(id: Id, address: &str) {
+    let address = match address.strip_prefix("geo:") {
+        Some(place) => map_address(place),
+        None => address.into(),
+    };
+    let Some(url) = NSURL::URLWithString(&NSString::from_str(&address)) else {
+        return reply(id, Err("unavailable"));
+    };
+    let done = RcBlock::new(move |opened: Bool| {
+        reply(id, opened.as_bool().then(String::new).ok_or("unavailable"))
+    });
+    unsafe {
+        UIApplication::sharedApplication(app().mtm).openURL_options_completionHandler(
+            &url,
+            &NSDictionary::new(),
+            Some(&done),
+        )
+    };
+}
+
+fn map_address(place: &str) -> String {
+    let (point, query) = place.split_once('?').unwrap_or((place, ""));
+    let point = point.split(';').next().unwrap_or_default();
+    let search = query.split('&').find_map(|field| field.strip_prefix("q="));
+    format!("https://maps.apple.com/?q={}", search.unwrap_or(point))
+}
+
 pub fn photo(id: Id, source: PhotoSource) {
     let camera = UIImagePickerControllerSourceType::Camera;
     match source {

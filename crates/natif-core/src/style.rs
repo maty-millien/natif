@@ -2,18 +2,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::protocol::{
-    self, Align, Direction, Edges, Fit, Font, Gradient, Justify, Place, Rgb, Shadow, Theme, Weight,
+    self, Align, Direction, Edges, Fit, Font, Gradient, Justify, Length, Place, Rgb, Shadow, Theme,
+    Weight,
 };
 use crate::runtime::{State, detached, state};
-use crate::view::{Element, Grid, Image, Spaced, Stack, Value};
+use crate::view::{Element, Grid, Image, Row, Spaced, Stack, Value};
 
 thread_local! {
-    static THEME: Cell<Theme> = const { Cell::new(Theme::DEFAULT) };
+    static THEME: Cell<Theme> = Cell::default();
     static WIDTH: Cell<(f32, Option<State<f32>>)> = const { Cell::new((0.0, None)) };
 }
 
 pub fn reset() {
-    THEME.set(Theme::DEFAULT);
+    THEME.take();
     WIDTH.set((WIDTH.get().0, Some(detached(|| state(WIDTH.get().0)))));
 }
 
@@ -98,25 +99,47 @@ const fn rgb(light: u32, dark: u32) -> Rgb {
     }
 }
 
-impl Theme {
-    const DEFAULT: Self = Self {
-        accent: rgb(0x2563EB, 0x60A5FA),
-        on_accent: rgb(0xFFFFFF, 0x000000),
-        background: rgb(0xFFFFFF, 0x0B0D12),
-        surface: rgb(0xF4F5F7, 0x181B22),
-        foreground: rgb(0x111827, 0xF3F4F6),
-        muted: rgb(0x5B6472, 0x9CA3AF),
-        border: rgb(0xE1E4E9, 0x2C313B),
-        danger: rgb(0xC81E1E, 0xF87171),
-        family: None,
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            accent: rgb(0x2563EB, 0x60A5FA),
+            on_accent: rgb(0xFFFFFF, 0x000000),
+            background: rgb(0xFFFFFF, 0x0B0D12),
+            surface: rgb(0xF4F5F7, 0x181B22),
+            foreground: rgb(0x111827, 0xF3F4F6),
+            muted: rgb(0x5B6472, 0x9CA3AF),
+            border: rgb(0xE1E4E9, 0x2C313B),
+            danger: rgb(0xC81E1E, 0xF87171),
+            family: None,
+        }
+    }
+}
+
+macro_rules! theme_setters {
+    ($($name:ident),+) => {
+        impl Theme {
+            $(pub fn $name(self, color: Color) -> Self {
+                Self { $name: color.rgb(), ..self }
+            })+
+        }
     };
+}
+
+theme_setters!(
+    on_accent, background, surface, foreground, muted, border, danger
+);
+
+impl Theme {
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn accent(color: Color) -> Self {
         let accent = color.rgb();
         Self {
             accent,
             on_accent: rgb(readable_on(accent.light), readable_on(accent.dark)),
-            ..Self::DEFAULT
+            ..Self::new()
         }
     }
 
@@ -164,15 +187,25 @@ macro_rules! fields {
 }
 
 fields! {
+    pad_top: f32,
+    pad_end: f32,
+    pad_bottom: f32,
+    pad_start: f32,
+    gap: f32,
+    width: Length,
+    height: f32,
+    min_width: f32,
+    max_width: f32,
+    min_height: f32,
+    max_height: f32,
+    grow: f32,
+    wrap: bool,
     top: f32,
     end: f32,
     bottom: f32,
     start: f32,
-    gap: f32,
-    width: f32,
-    height: f32,
-    max_width: f32,
-    grow: bool,
+    depth: i32,
+    pinned: bool,
     align: Align,
     justify: Justify,
     background: Color,
@@ -218,20 +251,43 @@ const fn steps(count: u16) -> f32 {
     count as f32 * 4.0
 }
 
+const fn percent(share: u16) -> Length {
+    assert!(share <= 100, "w_percent goes from 0 to 100");
+    Length::Percent(share as f32)
+}
+
 settings! {
     [<K: 'static> Element<K>]
-    p(n: u16) => top: steps(n), end: steps(n), bottom: steps(n), start: steps(n);
-    px(n: u16) => start: steps(n), end: steps(n);
-    py(n: u16) => top: steps(n), bottom: steps(n);
-    pt(n: u16) => top: steps(n);
-    pb(n: u16) => bottom: steps(n);
-    ps(n: u16) => start: steps(n);
-    pe(n: u16) => end: steps(n);
-    w(n: u16) => width: steps(n);
+    p(n: u16) => pad_top: steps(n), pad_end: steps(n), pad_bottom: steps(n), pad_start: steps(n);
+    px(n: u16) => pad_start: steps(n), pad_end: steps(n);
+    py(n: u16) => pad_top: steps(n), pad_bottom: steps(n);
+    pt(n: u16) => pad_top: steps(n);
+    pb(n: u16) => pad_bottom: steps(n);
+    ps(n: u16) => pad_start: steps(n);
+    pe(n: u16) => pad_end: steps(n);
+    padding(points: f32) => pad_top: points, pad_end: points, pad_bottom: points, pad_start: points;
+    w(n: u16) => width: Length::Points(steps(n));
+    w_percent(n: u16) => width: percent(n);
     h(n: u16) => height: steps(n);
-    size(n: u16) => width: steps(n), height: steps(n);
+    size(n: u16) => width: Length::Points(steps(n)), height: steps(n);
+    min_w(n: u16) => min_width: steps(n);
     max_w(n: u16) => max_width: steps(n);
-    grow() => grow: true;
+    min_h(n: u16) => min_height: steps(n);
+    max_h(n: u16) => max_height: steps(n);
+    width(points: f32) => width: Length::Points(points);
+    height(points: f32) => height: points;
+    min_width(points: f32) => min_width: points;
+    max_width(points: f32) => max_width: points;
+    min_height(points: f32) => min_height: points;
+    max_height(points: f32) => max_height: points;
+    grow() => grow: 1.0;
+    grow_by(share: f32) => grow: share;
+    top(points: f32) => top: points;
+    end(points: f32) => end: points;
+    bottom(points: f32) => bottom: points;
+    start(points: f32) => start: points;
+    depth(depth: i32) => depth: depth;
+    pinned() => pinned: true;
     bg(color: Color) => background: color;
     color(color: Color) => color: color;
     border(width: u16, color: Color) => border: (width as f32, color);
@@ -242,6 +298,7 @@ settings! {
         Shadow::Lg => 16.0,
     };
     rounded_full() => radius: 9999.0;
+    corner(points: f32) => radius: points;
     small() => font: Font::Small;
     large() => font: Font::Large;
     title() => font: Font::Title;
@@ -266,6 +323,12 @@ settings! {
 settings! {
     [<K: Spaced> Element<K>]
     gap(n: u16) => gap: steps(n);
+    spacing(points: f32) => gap: points;
+}
+
+settings! {
+    [Element<Row>]
+    wrap() => wrap: true;
 }
 
 settings! {
@@ -288,16 +351,26 @@ impl From<Style> for protocol::Style {
     fn from(style: Style) -> Self {
         Self {
             padding: Edges {
-                top: style.top.unwrap_or_default(),
-                end: style.end.unwrap_or_default(),
-                bottom: style.bottom.unwrap_or_default(),
-                start: style.start.unwrap_or_default(),
+                top: style.pad_top.unwrap_or_default(),
+                end: style.pad_end.unwrap_or_default(),
+                bottom: style.pad_bottom.unwrap_or_default(),
+                start: style.pad_start.unwrap_or_default(),
             },
             gap: style.gap.unwrap_or_default(),
             width: style.width,
             height: style.height,
+            min_width: style.min_width,
             max_width: style.max_width,
-            grow: style.grow.unwrap_or_default(),
+            min_height: style.min_height,
+            max_height: style.max_height,
+            grow: style.grow,
+            wrap: style.wrap.unwrap_or_default(),
+            top: style.top,
+            end: style.end,
+            bottom: style.bottom,
+            start: style.start,
+            depth: style.depth,
+            pinned: style.pinned.unwrap_or_default(),
             align: style.align,
             justify: style.justify,
             background: style.background.map(Color::rgb),

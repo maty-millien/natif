@@ -131,6 +131,7 @@ object Natif {
             }
             "Select" -> tab = data as Int
             "Push" -> tabs[tab].stack.add(page(fields))
+            "Replace" -> tabs[tab].stack.run { set(lastIndex, page(fields)) }
             "Pop" -> tabs[tab].stack.run { removeAt(lastIndex) }
             "Panel" -> panel = node
             "ClosePanel" -> panel = null
@@ -138,6 +139,7 @@ object Natif {
             "Ask" -> Device.ask(items[0] as Int, items[1] as String)
             "Photo" -> Device.photo(items[0] as Int, items[1] as String)
             "Locate" -> Device.locate(data as Int)
+            "Link" -> Device.link(items[0] as Int, items[1] as String)
             "Wait" -> main.postDelayed({ replied(items[0] as Int, true, ByteArray(0)) }, (items[1] as Number).toLong())
             "Work" -> thread {
                 val result = work(items[1].toString().encodeToByteArray())

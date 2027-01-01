@@ -22,14 +22,17 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -163,7 +166,8 @@ private fun Stack(stack: SnapshotStateList<Page>) {
     ) { page ->
         NavEntry(page, page.node.id) {
             PageView(page.node, WindowInsets.systemBars.union(WindowInsets.displayCutout)) {
-                if (page !== stack.first()) IconButton(Natif::back) { Icon(icon("Back"), "Back") }
+                val first = remember { page === stack.first() }
+                if (!first) IconButton(Natif::back) { Icon(icon("Back"), "Back") }
             }
         }
     }
@@ -180,6 +184,8 @@ private fun Panel() {
         shown = Natif.panel
     }
     val panel = shown ?: return
+    val half = LocalWindowInfo.current.containerSize.height / 2
+    val covered = { runCatching { sheet.requireOffset().roundToInt() }.getOrDefault(half).coerceIn(0, half) }
     ModalBottomSheet(
         { Natif.closePanel(panel) },
         sheetState = sheet,
@@ -187,7 +193,7 @@ private fun Panel() {
         contentWindowInsets = { WindowInsets(0) },
     ) {
         key(panel.id) {
-            PageView(panel, WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) {
+            PageView(panel, WindowInsets.navigationBars.only(WindowInsetsSides.Bottom), covered) {
                 IconButton({ scope.launch { sheet.hide() }.invokeOnCompletion { Natif.closePanel(panel) } }) {
                     Icon(icon("Close"), "Close")
                 }
@@ -198,8 +204,9 @@ private fun Panel() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PageView(page: Node, bars: WindowInsets, navigation: @Composable () -> Unit) {
-    val (actions, content) = page.children.partition { it.kind == "Action" }
+private fun PageView(page: Node, bars: WindowInsets, covered: () -> Int = { 0 }, navigation: @Composable () -> Unit) {
+    val (actions, views) = page.children.partition { it.kind == "Action" }
+    val (pinned, content) = views.partition { it.style?.pinned == true }
     Scaffold(
         topBar = {
             Column(Modifier.windowInsetsPadding(bars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
@@ -222,14 +229,22 @@ private fun PageView(page: Node, bars: WindowInsets, navigation: @Composable () 
         val padding = style.padding
         val side = LocalLayoutDirection.current
         val gutter = Modifier.padding(padding.calculateStartPadding(side), 0.dp, padding.calculateEndPadding(side), 0.dp)
-        val frame = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()
+        val frame = Modifier.fillMaxSize()
             .then(if (page.props["Scrolls"] == false) Modifier else Modifier.verticalScroll(page.scroll))
             .onPlaced { page.content = it }
             .padding(
                 top = if (content.firstOrNull()?.fills == true) 0.dp else padding.calculateTopPadding(),
                 bottom = if (content.lastOrNull()?.fills == true) 0.dp else padding.calculateBottomPadding(),
             )
-        ColView(content, style, frame, gutter)
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
+            ColView(content, style, frame, gutter)
+            val visible = Modifier.matchParentSize().layout { view, limits ->
+                val height = (limits.maxHeight - covered()).coerceAtLeast(0)
+                val placed = view.measure(limits.copy(minHeight = height, maxHeight = height))
+                layout(limits.maxWidth, limits.maxHeight) { placed.place(0, 0) }
+            }
+            Box(visible) { pinned.forEach { key(it.id) { FreeView(it, fills = false) } } }
+        }
     }
 }
 

@@ -32,6 +32,7 @@ pub enum Op {
     Tabs(Vec<Tab>),
     Select(usize),
     Push { screen: Id, path: String },
+    Replace { screen: Id, path: String },
     Pop,
     Panel(Id),
     ClosePanel,
@@ -40,6 +41,7 @@ pub enum Op {
     Ask(Id, Permission),
     Photo(Id, PhotoSource),
     Locate(Id),
+    Link(Id, String),
     Wait(Id, u32),
     Work(Id, Work),
     Call(Id, String, String),
@@ -94,7 +96,7 @@ pub enum Prop {
     Source(String),
     Icon(Icon),
     Label(String),
-    Search(String),
+    Search(Option<String>),
     Scrolls(bool),
     Tappable(bool),
     Options(Vec<String>),
@@ -185,10 +187,20 @@ pub struct Theme {
 pub struct Style {
     pub padding: Edges,
     pub gap: f32,
-    pub width: Option<f32>,
+    pub width: Option<Length>,
     pub height: Option<f32>,
+    pub min_width: Option<f32>,
     pub max_width: Option<f32>,
-    pub grow: bool,
+    pub min_height: Option<f32>,
+    pub max_height: Option<f32>,
+    pub grow: Option<f32>,
+    pub wrap: bool,
+    pub top: Option<f32>,
+    pub end: Option<f32>,
+    pub bottom: Option<f32>,
+    pub start: Option<f32>,
+    pub depth: Option<i32>,
+    pub pinned: bool,
     pub align: Option<Align>,
     pub justify: Option<Justify>,
     pub background: Option<Rgb>,
@@ -211,6 +223,12 @@ pub struct Style {
     pub offset: Option<(f32, f32)>,
     pub animate: Option<u32>,
     pub fit: Option<Fit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum Length {
+    Points(f32),
+    Percent(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

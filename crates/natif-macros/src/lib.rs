@@ -1,17 +1,40 @@
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{Error, FnArg, Ident, ItemFn, LitStr, Pat, Result, Type, parse_macro_input};
+use syn::parse::{Parse, ParseStream};
+use syn::{Error, FnArg, Ident, ItemFn, LitStr, Pat, Result, Token, Type, parse_macro_input};
+
+mod keyword {
+    syn::custom_keyword!(protected);
+}
+
+struct Address {
+    path: LitStr,
+    protected: Option<keyword::protected>,
+}
+
+impl Parse for Address {
+    fn parse(input: ParseStream) -> Result<Self> {
+        let path = input.parse()?;
+        let comma: Option<Token![,]> = input.parse()?;
+        let protected = comma.map(|_| input.parse()).transpose()?;
+        Ok(Self { path, protected })
+    }
+}
 
 #[proc_macro_attribute]
-pub fn page(path: TokenStream, function: TokenStream) -> TokenStream {
-    let path = parse_macro_input!(path as LitStr);
+pub fn page(address: TokenStream, function: TokenStream) -> TokenStream {
+    let address = parse_macro_input!(address as Address);
     let function = parse_macro_input!(function as ItemFn);
-    expand(path, function)
+    expand(address, function)
         .unwrap_or_else(Error::into_compile_error)
         .into()
 }
 
-fn expand(path: LitStr, mut function: ItemFn) -> Result<proc_macro2::TokenStream> {
+fn expand(
+    Address { path, protected }: Address,
+    mut function: ItemFn,
+) -> Result<proc_macro2::TokenStream> {
+    let protected = protected.map(|_| quote!(.protected()));
     let inputs = function.sig.inputs.iter().map(argument);
     let arguments = inputs.collect::<Result<Vec<_>>>()?;
     let address = path.value();
@@ -58,7 +81,7 @@ fn expand(path: LitStr, mut function: ItemFn) -> Result<proc_macro2::TokenStream
                 format!(#base #(, #in_path = ::natif::encode(&#in_path))*),
                 &[#((#keys, #texts)),*],
                 move || page_view(#(::core::clone::Clone::clone(&#names)),*),
-            )
+            )#protected
         }
 
         ::natif::submit! {
