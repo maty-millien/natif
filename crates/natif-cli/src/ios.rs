@@ -43,9 +43,13 @@ pub fn simulators() -> Result<Vec<Device>> {
     let list = output(simctl().args(["list", "devices", "available", "--json"]))?;
     let list: serde_json::Value = serde_json::from_str(&list)?;
     let systems = list["devices"].as_object().into_iter().flatten();
-    Ok(systems
+    let mut devices: Vec<_> = systems
         .filter(|(system, _)| system.contains("iOS"))
         .flat_map(|(_, devices)| package::list(devices))
+        .collect();
+    devices.sort_by_key(|device| !text(&device["deviceTypeIdentifier"]).contains("iPhone"));
+    Ok(devices
+        .into_iter()
         .map(|device| Device {
             name: text(&device["name"]),
             id: text(&device["udid"]),
@@ -89,15 +93,10 @@ pub fn launcher(
 ) -> Result<impl FnMut(&App, HasSameTypes) -> Result + use<>> {
     let device = match wanted.map(String::from).or(std::env::var("DEVICE").ok()) {
         Some(wanted) => find(devices()?, &wanted)?,
-        None => {
-            let (booted, others): (Vec<_>, Vec<_>) = simulators()?
-                .into_iter()
-                .partition(|device| device.is_ready);
-            match booted.into_iter().next() {
-                Some(device) => device,
-                None => find(others, "iPhone 17")?,
-            }
-        }
+        None => simulators()?
+            .into_iter()
+            .min_by_key(|device| !device.is_ready)
+            .ok_or("no simulator is installed. Add one in Xcode")?,
     };
     if device.is_phone {
         let problems = check::rust_problem(DEVICE).into_iter();

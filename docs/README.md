@@ -53,7 +53,7 @@ These commands are only tested on a Mac with an Apple chip. If a tool is missing
 
 | Variable | Use |
 |---|---|
-| `DEVICE` | iPhone or simulator to use when no name is given. By default, the simulator already open, or `iPhone 17` |
+| `DEVICE` | iPhone or simulator to use when no name is given. By default, the simulator already open, or the first iPhone simulator |
 | `PORT` | Port of the local web server, 8000 by default |
 | `JAVA_HOME`, `ANDROID_HOME` | Set them if Homebrew did not install these tools |
 

@@ -706,7 +706,7 @@ fn the_doctor_lists_the_tools_and_installs_after_a_yes() {
 fn a_device_is_chosen_by_name() {
     let project = Project::new("devices", SETTINGS);
     let mut list = project.launch(&["devices"]);
-    for name in ["iPhone 17", "My iPhone", "Pixel 9"] {
+    for name in ["iPhone 17e", "My iPhone", "Pixel 9"] {
         list.wait(name);
     }
     project.expect_error(&["ios", "Nokia"], "no device is named Nokia");

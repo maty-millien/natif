@@ -86,7 +86,7 @@ case "$(basename "$0") ${1:-}" in
   ;;
 "xcrun simctl")
   case "$2" in
-  list) echo '{"devices":{"iOS-26":[{"name":"iPhone 17","udid":"simulator-id","state":"Booted"}]}}' ;;
+  list) echo '{"devices":{"iOS-26":[{"name":"iPad","udid":"tablet-id","deviceTypeIdentifier":"iPad-A16","state":"Shutdown"},{"name":"iPhone 17e","udid":"simulator-id","deviceTypeIdentifier":"iPhone-17e","state":"Shutdown"}]}}' ;;
   launch) echo "launched on $5" ;;
   get_app_container) echo "$CARGO_MANIFEST_DIR/installed" ;;
   esac
