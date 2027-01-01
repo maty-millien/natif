@@ -442,6 +442,7 @@ dependencies = [
  "natif-android",
  "natif-cli",
  "natif-core",
+ "natif-dylib",
  "natif-ios",
  "natif-macros",
  "natif-web",
@@ -465,9 +466,12 @@ dependencies = [
  "image",
  "mime_guess",
  "plist",
+ "proc-macro2",
+ "quote",
  "read-fonts",
  "serde",
  "serde_json",
+ "syn 3.0.15",
  "tiny_http",
  "usvg",
 ]
@@ -483,6 +487,14 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "natif-dylib"
+version = "0.1.4"
+dependencies = [
+ "natif-android",
+ "natif-ios",
 ]
 
 [[package]]

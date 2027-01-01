@@ -2,21 +2,27 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use crate::app::{App, Permission};
 use crate::device::{Device, find};
+use crate::live::{self, Swaps};
 use crate::package::{self, add_files, merge, text};
 use crate::template::{fill, quoted, xml};
 use crate::{
-    Console, Result, assets, check, copy_into, empty_folder, hash, icons, output, run, stop_if_any,
+    Console, HasSameTypes, Result, assets, check, copy_into, empty_folder, hash, icons, output,
+    run, stop_if_any,
 };
 
 pub const CERTIFICATE: &str = "NATIF_IOS_CERTIFICATE";
 pub const PROFILE: &str = "NATIF_IOS_PROFILE";
 pub const DEVICE: &str = "aarch64-apple-ios";
 pub const SIMULATOR: &str = "aarch64-apple-ios-sim";
+
+const SIMULATOR_SYSTEM: &str = "arm64-apple-ios26.0-simulator";
 
 const DEFAULTS: [&str; 6] = [
     "CFBundleDevelopmentRegion",
@@ -77,7 +83,10 @@ fn phones() -> Result<Vec<Device>> {
         .collect())
 }
 
-pub fn launcher(app: &App, wanted: Option<&str>) -> Result<impl FnMut(&App) -> Result + use<>> {
+pub fn launcher(
+    app: &App,
+    wanted: Option<&str>,
+) -> Result<impl FnMut(&App, HasSameTypes) -> Result + use<>> {
     let device = match wanted.map(String::from).or(std::env::var("DEVICE").ok()) {
         Some(wanted) => find(devices()?, &wanted)?,
         None => {
@@ -94,8 +103,8 @@ pub fn launcher(app: &App, wanted: Option<&str>) -> Result<impl FnMut(&App) -> R
         let problems = check::rust_problem(DEVICE).into_iter();
         stop_if_any(problems.chain(team_problem(app)).collect())?;
     }
-    let mut console = Console::default();
-    Ok(move |app: &App| {
+    let (mut console, mut swaps) = (Console::default(), Swaps::default());
+    Ok(move |app: &App, same_types: HasSameTypes| {
         let id = device.id.as_str();
         if device.is_phone {
             let bundle = sign(app, &bundle(app, DEVICE, false)?, id)?;
@@ -108,6 +117,16 @@ pub fn launcher(app: &App, wanted: Option<&str>) -> Result<impl FnMut(&App) -> R
                     .args(["--terminate-existing", "--device", id, &app.id]),
             );
         }
+        let (library, engine) = compile(app)?;
+        if let Some(same_types) = same_types {
+            let number = swaps.next(&engine);
+            let swapped = number.and_then(|number| swap(app, id, &library, number, same_types()));
+            match swapped {
+                Ok(()) => return Ok(()),
+                Err(problem) => println!("Restarting the app: {problem}"),
+            }
+        }
+        swaps.restart(&engine);
         let bundle = bundle(app, SIMULATOR, false)?;
         output(simctl().args(["bootstatus", id, "-b"]))?;
         if console.0.is_none() {
@@ -122,6 +141,50 @@ pub fn launcher(app: &App, wanted: Option<&str>) -> Result<impl FnMut(&App) -> R
             &app.id,
         ]))
     })
+}
+
+fn compile(app: &App) -> Result<(PathBuf, PathBuf)> {
+    let target_dir = app.root.join("target/ios");
+    let mut cargo = app.cargo("rustc", &target_dir);
+    live::prepare(&mut cargo, SIMULATOR);
+    run(cargo.env("IPHONEOS_DEPLOYMENT_TARGET", "26.0"))?;
+    let built = target_dir.join(SIMULATOR).join("debug");
+    Ok((
+        built.join(format!("lib{}.dylib", app.library)),
+        built.join("libnatif_dylib.dylib"),
+    ))
+}
+
+fn swap(app: &App, id: &str, library: &Path, number: usize, same_types: bool) -> Result {
+    let installed = output(simctl().args(["get_app_container", id, &app.id]))?;
+    let folder = Path::new(installed.trim()).join("live");
+    fs::copy(library, folder.join(format!("{number}.so")))?;
+    fs::write(folder.join("order"), live::order(number, same_types))?;
+    fs::rename(folder.join("order"), folder.join("next"))?;
+    let mut answer = String::new();
+    for _ in 0..250 {
+        sleep(Duration::from_millis(20));
+        answer = fs::read_to_string(folder.join("answer")).unwrap_or_default();
+        if answer.starts_with(&format!("{number} ")) {
+            break;
+        }
+    }
+    live::check(&answer, number)
+}
+
+fn link(links: &[String], target_dir: &Path, program: &Path) -> Result {
+    let code = target_dir.join("main.c");
+    fs::write(&code, include_str!("../templates/main.c"))?;
+    let rust =
+        output(Command::new("rustc").args(["--print", "target-libdir", "--target", SIMULATOR]))?;
+    run(Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "clang"])
+        .args(["-target", SIMULATOR_SYSTEM])
+        .arg(code)
+        .args(links)
+        .arg(format!("-Wl,-rpath,{}", rust.trim()))
+        .arg("-o")
+        .arg(program))
 }
 
 fn sign(app: &App, bundle: &Path, device: &str) -> Result<PathBuf> {
@@ -295,13 +358,6 @@ fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
     let bundle = folder.join("Payload").join(format!("{}.app", app.package));
     fs::create_dir_all(&bundle)?;
 
-    let mut cargo = app.cargo("rustc", &target_dir);
-    cargo.env("IPHONEOS_DEPLOYMENT_TARGET", "26.0").args([
-        "--bin",
-        &app.package,
-        "--target",
-        target,
-    ]);
     let components = target_dir.join("components").join(target);
     let modules = modules(app, &target_dir.join("modules").join(&app.package))?;
     let mut links = if app.ios.packages.is_empty() {
@@ -309,18 +365,30 @@ fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
     } else {
         build_packages(app, &modules, sdk, &components, &folder, &bundle)?
     };
-    if release {
-        crate::app::release(&mut cargo, true);
-        cargo
-            .env("CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO", "packed")
-            .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
-    } else if target == SIMULATOR {
+    if target == SIMULATOR {
         let entitlements = target_dir.join(format!("{}.entitlements", app.package));
         plist::to_file_xml(&entitlements, &rights(app)?)?;
         links.push(format!(
             "-Wl,-sectcreate,__TEXT,__entitlements,{}",
             entitlements.display()
         ));
+        link(&links, &target_dir, &bundle.join(&app.package))?;
+        fs::create_dir(bundle.join("live"))?;
+        fs::copy(compile(app)?.0, bundle.join("live/0.so"))?;
+        return finish(app, release, sdk, &folder, &bundle);
+    }
+    let mut cargo = app.cargo("rustc", &target_dir);
+    cargo.env("IPHONEOS_DEPLOYMENT_TARGET", "26.0").args([
+        "--bin",
+        &app.package,
+        "--target",
+        target,
+    ]);
+    if release {
+        crate::app::release(&mut cargo, true);
+        cargo
+            .env("CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO", "packed")
+            .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
     }
     let links = links.iter().map(|link| format!("-Clink-arg={link}"));
     run(cargo.arg("--").args(links))?;
@@ -332,15 +400,18 @@ fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
             .arg(binary.with_extension("dSYM"))
             .arg(&folder))?;
     }
+    finish(app, release, sdk, &folder, &bundle)
+}
 
+fn finish(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Result<PathBuf> {
     fs::write(
         bundle.join("PrivacyInfo.xcprivacy"),
         include_str!("../templates/PrivacyInfo.xcprivacy"),
     )?;
-    let info = info(app, release, sdk, &folder, &bundle)?;
+    let info = info(app, release, sdk, folder, bundle)?;
     plist::to_file_binary(bundle.join("Info.plist"), &info)?;
-    add_files(&app.ios.files, &bundle, &bundle)?;
-    Ok(bundle)
+    add_files(&app.ios.files, bundle, bundle)?;
+    Ok(bundle.into())
 }
 
 struct Module {
@@ -425,7 +496,7 @@ fn compile_swift(modules: &[Module], sdk: &str, folder: &Path) -> Result<Vec<Str
     }
     let target = match sdk {
         "iphoneos" => "arm64-apple-ios26.0",
-        _ => "arm64-apple-ios26.0-simulator",
+        _ => SIMULATOR_SYSTEM,
     };
     let path = output(Command::new("xcrun").args(["--sdk", sdk, "--show-sdk-path"]))?;
     let mut links = vec![format!("-L{}/usr/lib/swift", path.trim())];

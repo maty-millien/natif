@@ -8,7 +8,7 @@ use crate::app::{self, App};
 use crate::package::{self, add_files};
 use crate::server::Server;
 use crate::template::{fill, xml};
-use crate::{Result, assets, empty_folder, hash, icons, output, run};
+use crate::{HasSameTypes, Result, assets, empty_folder, hash, icons, output, run};
 
 pub const TARGET: &str = "wasm32-unknown-unknown";
 
@@ -23,12 +23,16 @@ const HEADERS: &str = "/*
   Content-Type: application/json
 ";
 
-pub fn launcher(app: &App) -> Result<impl FnMut(&App) -> Result + use<>> {
+pub fn launcher(app: &App) -> Result<impl FnMut(&App, HasSameTypes) -> Result + use<>> {
     let site = app.root.join("target/web/site").join(&app.package);
     let server = Server::start(site.clone())?;
-    Ok(move |app: &App| {
-        make(app, &site, false)?;
-        add_files(&app.web.files, &site, &site)?;
+    Ok(move |app: &App, same_types: HasSameTypes| {
+        if same_types.is_some() {
+            compile(app, &site.join("assets"), false)?;
+        } else {
+            make(app, &site, false)?;
+            add_files(&app.web.files, &site, &site)?;
+        }
         server.reload();
         Ok(())
     })
@@ -46,11 +50,6 @@ pub fn build(app: &App) -> Result<PathBuf> {
 
 fn make(app: &App, site: &Path, release: bool) -> Result {
     let target_dir = app.root.join("target/web");
-    let mut cargo = app.cargo("build", &target_dir);
-    cargo.args(["--bin", &app.package, "--target", TARGET]);
-    app::release(&mut cargo, release);
-    run(&mut cargo)?;
-
     let package = output(
         Command::new("cargo")
             .current_dir(&app.root)
@@ -61,18 +60,7 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
 
     empty_folder(site)?;
     let assets = site.join("assets");
-    let mut bindgen = Command::new(target_dir.join("bin/wasm-bindgen"));
-    bindgen
-        .args(["--target", "web", "--no-typescript", "--out-name", "app"])
-        .arg("--out-dir")
-        .arg(&assets)
-        .arg(
-            target_dir
-                .join(TARGET)
-                .join("release")
-                .join(format!("{}.wasm", app.package)),
-        );
-    run(&mut bindgen)?;
+    compile(app, &assets, release)?;
 
     let (mut script, mut wasm) = ("app.js".to_string(), "app_bg.wasm".to_string());
     if release {
@@ -121,6 +109,34 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
     )?;
     fs::write(site.join("index.html"), page)?;
     Ok(())
+}
+
+fn compile(app: &App, assets: &Path, release: bool) -> Result {
+    let target_dir = app.root.join("target/web");
+    let mut cargo = app.cargo("build", &target_dir);
+    cargo.args(["--bin", &app.package, "--target", TARGET]);
+    let profile = if release {
+        app::release(&mut cargo, true);
+        "release"
+    } else {
+        cargo
+            .env("CARGO_PROFILE_DEV_DEBUG", "0")
+            .args(["--features", "natif/live"]);
+        "debug"
+    };
+    run(&mut cargo)?;
+    let mut bindgen = Command::new(target_dir.join("bin/wasm-bindgen"));
+    bindgen
+        .args(["--target", "web", "--no-typescript", "--out-name", "app"])
+        .arg("--out-dir")
+        .arg(assets)
+        .arg(
+            target_dir
+                .join(TARGET)
+                .join(profile)
+                .join(format!("{}.wasm", app.package)),
+        );
+    run(&mut bindgen)
 }
 
 fn components(

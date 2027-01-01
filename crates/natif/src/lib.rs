@@ -1,3 +1,6 @@
+#[cfg(all(feature = "live", any(target_os = "ios", target_os = "android")))]
+use natif_dylib as _;
+
 pub use natif_core::{api::*, test};
 pub use natif_macros::page;
 pub use serde_json::json;
@@ -20,7 +23,7 @@ macro_rules! main {
             $crate::run($app)
         }
 
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", all(target_os = "ios", debug_assertions)))]
         #[unsafe(no_mangle)]
         extern "C" fn natif_main() {
             main()

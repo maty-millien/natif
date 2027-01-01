@@ -36,6 +36,11 @@ fn show(level: Level, text: &str) {
     }
 }
 
+#[cfg(all(feature = "live", any(target_os = "ios", target_os = "android")))]
+pub fn has_stopped() -> bool {
+    STOPPED.load(Ordering::Relaxed)
+}
+
 pub fn guard<R: Default>(action: impl FnOnce() -> R) -> R {
     if cfg!(panic = "abort") || WRITE.get().is_none() {
         return action();

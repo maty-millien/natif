@@ -13,6 +13,7 @@ natif = { path = "crates/natif" }
 natif-android = { path = "crates/natif-android" }
 natif-cli = { path = "crates/natif-cli" }
 natif-core = { path = "crates/natif-core" }
+natif-dylib = { path = "crates/natif-dylib" }
 natif-ios = { path = "crates/natif-ios" }
 natif-macros = { path = "crates/natif-macros" }
 natif-web = { path = "crates/natif-web" }

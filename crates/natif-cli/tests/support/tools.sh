@@ -12,16 +12,21 @@ case "$(basename "$0") ${1:-}" in
 "cargo metadata" | "cargo tree")
   RUSTC="${REAL_CARGO%cargo}rustc" exec "$REAL_CARGO" "$@"
   ;;
-"cargo build")
+"cargo "*)
   if grep -q broken src/lib.rs; then
     echo "the code is broken"
     exit 1
   fi
   ;;
+esac
+case "$(basename "$0") ${1:-}" in
 "cargo rustc")
   built="$CARGO_TARGET_DIR/$(after --target "$@")"
   mkdir -p "$built/release/notes.dSYM" "$built/debug"
-  echo library >"$built/release/libnotes_app.so"
+  echo library | tee "$built/release/libnotes_app.so" "$built/debug/libnotes_app.so" >"$built/debug/libnotes_app.dylib"
+  for engine in "$built/debug/libnatif_dylib.so" "$built/debug/libnatif_dylib.dylib"; do
+    [ -f "$engine" ] || echo engine >"$engine"
+  done
   echo binary | tee "$built/release/notes" >"$built/debug/notes"
   ;;
 "cargo pkgid")
@@ -49,6 +54,7 @@ case "$(basename "$0") ${1:-}" in
   case "$2" in
   list) echo '{"devices":{"iOS-26":[{"name":"iPhone 17","udid":"simulator-id","state":"Booted"}]}}' ;;
   launch) echo "launched on $5" ;;
+  get_app_container) echo "$CARGO_MANIFEST_DIR/installed" ;;
   esac
   ;;
 "xcrun devicectl")
@@ -60,11 +66,13 @@ case "$(basename "$0") ${1:-}" in
   esac
   ;;
 "adb devices")
-  printf 'List of devices attached\npixel-id\tdevice\n'
+  printf 'List of devices attached\npixel-id\tdevice\nemulator-1\tdevice\n'
   ;;
 "adb -s")
   case "$*" in
   *getprop\ ro.product.model) echo "Pixel 9" ;;
+  *"avd name") echo "Tablet" ;;
+  *"cp /data"*) echo "$(echo "$*" | sed "s/.*echo \([0-9]*\) .*/\1/") done" ;;
   *"am start"*) echo "launched on $2" ;;
   esac
   ;;

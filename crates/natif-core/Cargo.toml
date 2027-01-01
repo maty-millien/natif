@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+live = []
+
 [dependencies]
 base64 = "0.23"
 fnv = "1"

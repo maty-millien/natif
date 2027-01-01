@@ -1,6 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
 mod icons;
+#[cfg(feature = "live")]
+mod live;
 mod style;
 
 use std::cell::Cell;
@@ -69,6 +71,8 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     listen(&window, "close", closed);
     listen(&window, "send", sent);
 
+    #[cfg(feature = "live")]
+    live::recall();
     let path = address();
     OPENING.set(true);
     natif_core::start(Web, app);
@@ -77,6 +81,8 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     seen();
     resized();
     open(&path);
+    #[cfg(feature = "live")]
+    natif_core::live::forget();
 }
 
 #[wasm_bindgen(js_namespace = natif)]

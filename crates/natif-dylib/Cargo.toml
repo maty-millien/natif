@@ -1,0 +1,14 @@
+[package]
+name = "natif-dylib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[target.'cfg(target_os = "ios")'.dependencies]
+natif-ios = { workspace = true, features = ["live"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+natif-android = { workspace = true, features = ["live"] }

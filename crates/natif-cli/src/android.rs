@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use crate::app::{App, Permission, release};
 use crate::device::{Device, find};
-use crate::package::add_files;
+use crate::live::{self, Swaps};
+use crate::package::{self, add_files};
 use crate::template::{android_text, fill, quoted, xml};
-use crate::{Console, Result, assets, copy_into, empty_folder, icons, output, run};
+use crate::{Console, HasSameTypes, Result, assets, copy_into, empty_folder, icons, output, run};
 
 pub const PHONE: (&str, &str) = ("aarch64-linux-android", "arm64-v8a");
 pub const COMPUTER: (&str, &str) = ("x86_64-linux-android", "x86_64");
@@ -52,6 +53,8 @@ const FILES: &[(&str, &str)] = files! {
     "res/values-night/theme.xml": "../templates/theme-night.xml",
 };
 
+const LIVE: &str = include_str!("../../natif-android/kotlin/Live.kt");
+
 pub struct Tools {
     pub java: PathBuf,
     pub sdk: PathBuf,
@@ -91,6 +94,12 @@ impl Tools {
 
     fn adb(&self) -> Command {
         Command::new(self.sdk.join("platform-tools/adb"))
+    }
+
+    fn adb_on(&self, device: &str) -> Command {
+        let mut adb = self.adb();
+        adb.args(["-s", device]);
+        adb
     }
 
     fn emulator(&self) -> Command {
@@ -138,7 +147,7 @@ pub fn devices() -> Result<Vec<Device>> {
     Ok(devices)
 }
 
-pub fn launcher(wanted: Option<&str>) -> Result<impl FnMut(&App) -> Result + use<>> {
+pub fn launcher(wanted: Option<&str>) -> Result<impl FnMut(&App, HasSameTypes) -> Result + use<>> {
     let devices = devices()?;
     let chosen = match wanted {
         Some(wanted) => find(devices, wanted)?,
@@ -147,21 +156,42 @@ pub fn launcher(wanted: Option<&str>) -> Result<impl FnMut(&App) -> Result + use
             .find(|device| device.is_ready || device.name == "natif")
             .ok_or("no Android phone is connected and no emulator is named natif. Create one with `avdmanager create avd --name natif`")?,
     };
-    let mut console = Console::default();
-    Ok(move |app: &App| {
+    let (mut console, mut swaps) = (Console::default(), Swaps::default());
+    let mut id = String::new();
+    Ok(move |app: &App, same_types: HasSameTypes| {
         let tools = Tools::find()?;
-        let project = project(app, &tools, &[PHONE], None)?;
+        let kind = match chosen.is_phone {
+            true => Build::Phone,
+            false => Build::Emulator,
+        };
+        let built = compile(app, &tools, PHONE.0, kind)?;
+        let engine = built.join(ENGINE);
+        if let Some(same_types) = same_types.filter(|_| !chosen.is_phone) {
+            let library = built.join(format!("lib{}.so", app.library));
+            let number = swaps.next(&engine);
+            let swapped = number
+                .and_then(|number| swap(app, || tools.adb_on(&id), &library, number, same_types()));
+            match swapped {
+                Ok(()) => return Ok(()),
+                Err(problem) => println!("Restarting the app: {problem}"),
+            }
+        }
+        swaps.restart(&engine);
+        let project = project(app, &tools, &[PHONE], kind)?;
         gradle(&tools, &project, "assembleDebug")?;
 
-        let id = ready(&tools, &chosen.id)?;
-        let adb = || {
-            let mut adb = tools.adb();
-            adb.args(["-s", &id]);
-            adb
-        };
+        id = ready(&tools, &chosen.id)?;
+        let adb = || tools.adb_on(&id);
         run(adb()
             .args(["install", "-r"])
             .arg(project.join("build/outputs/apk/debug/app-debug.apk")))?;
+        if !chosen.is_phone {
+            let empty = format!(
+                "run-as {} sh -c 'rm -rf files/live; mkdir -p files/live'",
+                app.id
+            );
+            run(adb().args(["shell", &empty]))?;
+        }
         let now = output(adb().args(["shell", "date", "+%s.000"]))?;
         console.show(
             adb()
@@ -197,7 +227,7 @@ fn ready(tools: &Tools, wanted: &str) -> Result<String> {
 
 pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
     let tools = Tools::find()?;
-    let project = project(app, &tools, &[PHONE, COMPUTER], Some(signed))?;
+    let project = project(app, &tools, &[PHONE, COMPUTER], Build::Store { signed })?;
     gradle(&tools, &project, "bundleRelease")?;
     let bundle = app.dist().join(format!("{}.aab", app.package));
     fs::create_dir_all(app.dist())?;
@@ -232,17 +262,58 @@ pub fn signing_problem() -> Option<String> {
     None
 }
 
-fn project(
-    app: &App,
-    tools: &Tools,
-    targets: &[(&str, &str)],
-    publish: Option<bool>,
-) -> Result<PathBuf> {
+#[derive(Clone, Copy, PartialEq)]
+enum Build {
+    Emulator,
+    Phone,
+    Store { signed: bool },
+}
+
+const ENGINE: &str = "libnatif_dylib.so";
+
+fn compile(app: &App, tools: &Tools, target: &str, kind: Build) -> Result<PathBuf> {
     let target_dir = app.root.join("target/android");
-    let name = if publish.is_some() {
-        "release"
-    } else {
+    let variable = target.to_uppercase().replace('-', "_");
+    let mut cargo = app.cargo("rustc", &target_dir);
+    cargo.env(
+        format!("CARGO_TARGET_{variable}_LINKER"),
+        tools.linker(target),
+    );
+    let profile = if kind == Build::Emulator {
+        live::prepare(&mut cargo, target);
         "debug"
+    } else {
+        cargo.args(["--lib", "--crate-type", "cdylib", "--target", target]);
+        release(&mut cargo, kind != Build::Phone);
+        "release"
+    };
+    run(&mut cargo)?;
+    Ok(target_dir.join(target).join(profile))
+}
+
+fn swap(
+    app: &App,
+    adb: impl Fn() -> Command,
+    library: &Path,
+    number: usize,
+    same_types: bool,
+) -> Result {
+    let shared = format!("/data/local/tmp/{}.so", app.id);
+    output(adb().arg("push").arg(library).arg(&shared))?;
+    let order = live::order(number, same_types);
+    let script = format!(
+        "cd files/live && cp {shared} {number}.so && echo {} > order && mv order next; for i in $(seq 250); do grep -qs \"^{number} \" answer && break; sleep 0.02; done; cat answer",
+        order.trim()
+    );
+    let answer = output(adb().args(["shell", &format!("run-as {} sh -c '{script}'", app.id)]))?;
+    live::check(&answer, number)
+}
+
+fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> Result<PathBuf> {
+    let target_dir = app.root.join("target/android");
+    let name = match kind {
+        Build::Store { .. } => "release",
+        _ => "debug",
     };
     let project = target_dir.join("projects").join(&app.package).join(name);
     for folder in [
@@ -262,25 +333,21 @@ fn project(
     empty_folder(&project.join("src").join(name))?;
 
     for (target, abi) in targets {
-        let variable = target.to_uppercase().replace('-', "_");
-        let mut cargo = app.cargo("rustc", &target_dir);
-        cargo
-            .env(
-                format!("CARGO_TARGET_{variable}_LINKER"),
-                tools.linker(target),
-            )
-            .args(["--lib", "--crate-type", "cdylib", "--target", target]);
-        release(&mut cargo, publish.is_some());
-        run(&mut cargo)?;
+        let built = compile(app, tools, target, kind)?;
         let libraries = project.join("jni").join(abi);
         fs::create_dir_all(&libraries)?;
         fs::copy(
-            target_dir
-                .join(target)
-                .join("release")
-                .join(format!("lib{}.so", app.library)),
+            built.join(format!("lib{}.so", app.library)),
             libraries.join("libapp.so"),
         )?;
+        if kind == Build::Emulator {
+            let rust = Command::new("rustc")
+                .args(["--print", "target-libdir", "--target", target])
+                .output()?;
+            let rust = package::files(Path::new(String::from_utf8(rust.stdout)?.trim()), "so")?;
+            copy_into(&libraries, &rust)?;
+            copy_into(&libraries, &[built.join(ENGINE)])?;
+        }
     }
 
     let (packages, manifests) = copy_packages(app, &project)?;
@@ -288,8 +355,8 @@ fn project(
         icons::android(icon, &project.join("res"))?;
     }
     let ndk = tools.ndk.file_name().unwrap_or_default().to_string_lossy();
-    let signing = match publish {
-        Some(true) => "signingConfig = signingConfigs.getByName(\"release\")",
+    let signing = match kind {
+        Build::Store { signed: true } => "signingConfig = signingConfigs.getByName(\"release\")",
         _ => "",
     };
     let icon = match app.icon {
@@ -321,7 +388,9 @@ fn project(
         ("icons", icons),
         ("images", images),
     ];
-    for (path, template) in FILES {
+    let live = [("kotlin/Live.kt", LIVE)];
+    let live = live.iter().filter(|_| kind == Build::Emulator);
+    for (path, template) in FILES.iter().chain(live) {
         fs::write(project.join(path), fill(template, &values)?)?;
     }
     add_files(

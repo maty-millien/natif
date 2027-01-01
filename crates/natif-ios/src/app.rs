@@ -468,6 +468,11 @@ impl App {
         self.reveal(&node.view);
     }
 
+    #[cfg(feature = "live")]
+    pub fn stacks(&self) -> Vec<Stack> {
+        self.stacks.borrow().clone()
+    }
+
     fn page(&self) -> Option<Retained<UIViewController>> {
         let (stacks, panel) = (self.stacks.borrow(), self.panel.borrow());
         let stack = panel.as_ref().or(stacks.get(self.selected.get()))?;

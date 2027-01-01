@@ -203,8 +203,8 @@ class Node(val id: Int, val kind: String) {
     val props = mutableStateMapOf<String, Any>()
     var keys by mutableStateOf<List<Long>>(emptyList())
     val field = TextFieldState()
-    val list = LazyListState()
-    val scroll = ScrollState(0)
+    var list = LazyListState()
+    var scroll = ScrollState(0)
     val heights = HashMap<Long, Int>()
     var content: LayoutCoordinates? = null
     var shown = false

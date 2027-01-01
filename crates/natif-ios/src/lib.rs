@@ -9,6 +9,8 @@ mod events;
 mod field;
 mod layout;
 mod list;
+#[cfg(feature = "live")]
+mod live;
 mod modal;
 mod native;
 mod net;
@@ -47,6 +49,10 @@ fn log(message: &str) {
 }
 
 pub fn run<V: natif_core::View + 'static>(view: fn() -> V) {
+    #[cfg(feature = "live")]
+    if natif_core::is_running() {
+        return live::swap(|| natif_core::restart(view));
+    }
     natif_core::report(|level, text| {
         log(text);
         if level == Level::Panic {

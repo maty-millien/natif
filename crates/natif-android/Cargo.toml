@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+live = ["natif-core/live"]
+
 [target.'cfg(target_os = "android")'.dependencies]
 natif-core.workspace = true
 jni = "0.22"

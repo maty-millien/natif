@@ -502,7 +502,13 @@ fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
         scope: current_scope(),
         waiting: vec![],
     };
+    #[cfg(feature = "live")]
+    let known = crate::live::answer(&entry.file).map(|answer| (entry.file.clone(), answer));
     with(|memory| memory.queries.insert(key, entry));
+    #[cfg(feature = "live")]
+    if let Some((file, answer)) = known {
+        return receive(&file, shared, Ok(answer));
+    }
     reload();
 }
 
@@ -512,6 +518,8 @@ fn receive<T: Loaded>(file: &str, shared: Shared<T>, result: Result<Response, Er
         Ok((data, response)) => {
             shared.data.set(Some(data));
             shared.load.set(Load::Ready(()));
+            #[cfg(feature = "live")]
+            crate::live::answered(file, &response);
             if shared.kept.peek() {
                 keep_copy(file, response, shared.uses_headers);
             }

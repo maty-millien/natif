@@ -22,7 +22,8 @@ impl Server {
         let waiting = pages.clone();
         thread::spawn(move || {
             for mut request in server.incoming_requests() {
-                match request.url() {
+                let (waiting, site) = (waiting.clone(), site.clone());
+                thread::spawn(move || match request.url() {
                     "/natif/reload" => waiting.lock().unwrap().push(request),
                     "/natif/console" => {
                         let mut message = String::new();
@@ -33,7 +34,7 @@ impl Server {
                     _ => {
                         let _ = answer(request, &site);
                     }
-                }
+                });
             }
         });
         Ok(Self { port, pages })

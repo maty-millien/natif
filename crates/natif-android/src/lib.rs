@@ -1,5 +1,8 @@
 #![cfg(target_os = "android")]
 
+#[cfg(feature = "live")]
+mod live;
+
 use std::ffi::{CString, c_char, c_int};
 use std::sync::Arc;
 
@@ -153,6 +156,10 @@ fn encode(op: Op) -> Value {
 
 pub fn run<V: View + 'static>(app: fn() -> V) {
     let machine = JavaVM::singleton().unwrap();
+    #[cfg(feature = "live")]
+    if natif_core::is_running() {
+        return live::swap(&machine, || natif_core::restart(app));
+    }
     let class = machine.attach_current_thread(|env| {
         let class = env.find_class(jni_str!("dev/natif/Natif"))?;
         env.new_global_ref(class)

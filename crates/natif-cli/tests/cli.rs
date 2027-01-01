@@ -163,13 +163,14 @@ impl Launch {
     }
 
     #[track_caller]
-    fn wait(&mut self, text: &str) {
+    fn wait(&mut self, text: &str) -> String {
         let mut printed = String::new();
         while !printed.contains(text) {
             let line = self.output.next();
             let line = line.unwrap_or_else(|| panic!("{text:?} is not in {printed}"));
             printed += &(line.unwrap() + "\n");
         }
+        printed
     }
 }
 
@@ -346,6 +347,10 @@ fn the_server_finds_files_and_falls_back_for_pages() {
             .join(&outside[1..])
             .is_file()
     );
+    project.write("target/web/site/notes/big", &"a".repeat(8_000_000));
+    let mut stuck = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    write!(stuck, "GET /big HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    stuck.read_exact(&mut [0; 9]).unwrap();
     for path in ["/missing.js", outside] {
         let missing = server.get(path, "*/*");
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
@@ -372,6 +377,79 @@ fn a_change_reloads_the_page_and_an_error_is_reported() {
 
     project.settings("");
     server.launch.wait("missing field `name`");
+}
+
+#[test]
+fn new_code_is_swapped_and_any_problem_restarts_the_app() {
+    let project = Project::new("swap", SETTINGS);
+    project.write("src/lib.rs", "struct Note(u8);\nfn size() -> u8 { 1 }");
+    project.write("installed/live/answer", "1 done\n");
+    let mut launch = project.launch(&["ios"]);
+    launch.wait(WATCHING);
+
+    project.write(
+        "src/lib.rs",
+        "// new\nstruct Note(u8);\nfn size() -> u8 { 2 }",
+    );
+    launch.wait(WATCHING);
+    project.expect("installed/live/next", "1 same\n");
+    project.expect("installed/live/1.so", "library");
+
+    for (number, code) in [
+        (2, "struct Note(u16);\nfn size() -> u8 { 2 }"),
+        (3, "struct Note(u16);\nfn size() -> u8 { enum Inner {} 2 }"),
+        (4, "struct Note(u16);\nconst fn size() -> u8 { 2 }"),
+        (5, "struct Note(u16);\ntrait Read {}\nfn size() -> u8 { 2 }"),
+    ] {
+        project.write("installed/live/answer", &format!("{number} done\n"));
+        project.write("src/lib.rs", code);
+        launch.wait(WATCHING);
+        project.expect("installed/live/next", &format!("{number} changed\n"));
+    }
+
+    project.write("src/lib.rs", "broken");
+    launch.wait("the code is broken");
+    launch.wait(WATCHING);
+
+    project.write("installed/live/answer", "6 it had stopped on an error\n");
+    project.write("src/lib.rs", "");
+    launch.wait("Restarting the app: it had stopped on an error");
+    launch.wait("launched on simulator-id");
+
+    project.write("src/lib.rs", "fn a() {}");
+    launch.wait("Restarting the app: it did not answer");
+    launch.wait(WATCHING);
+
+    let engine = "target/ios/aarch64-apple-ios-sim/debug/libnatif_dylib.dylib";
+    project.write(engine, "new");
+    project.write("src/lib.rs", "fn b() {}");
+    launch.wait("Restarting the app: natif itself changed");
+    launch.wait(WATCHING);
+
+    project.settings(&format!("{SETTINGS}\nbuild = 2"));
+    launch.wait("Restarting the app: Cargo.toml changed");
+    launch.wait("launched on simulator-id");
+}
+
+#[test]
+fn an_emulator_swaps_the_code_and_a_phone_reopens_the_app() {
+    let project = Project::new("emulator", SETTINGS);
+    let mut emulator = project.launch(&["android", "Tablet"]);
+    emulator.wait("launched on emulator-1");
+    emulator.wait(WATCHING);
+    project.expect(
+        &format!("{ANDROID}/jni/arm64-v8a/libnatif_dylib.so"),
+        "engine",
+    );
+    project.write("src/lib.rs", "fn a() {}");
+    assert!(!emulator.wait(WATCHING).contains("launched"));
+    drop(emulator);
+
+    let mut phone = project.launch(&["android", "Pixel 9"]);
+    phone.wait(WATCHING);
+    assert!(!project.0.join(ANDROID).join("kotlin/Live.kt").exists());
+    project.write("src/lib.rs", "fn b() {}");
+    phone.wait("launched on pixel-id");
 }
 
 #[test]

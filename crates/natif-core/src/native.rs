@@ -19,6 +19,13 @@ pub fn reset() {
     LISTENERS.take();
 }
 
+#[cfg(feature = "live")]
+pub fn stop_all() {
+    for id in LISTENERS.take().into_keys() {
+        send(Op::Unlisten(id));
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bytes(pub Vec<u8>);
 

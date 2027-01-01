@@ -57,6 +57,8 @@ impl Page {
     }
 
     fn build(self) -> OpenPage {
+        #[cfg(feature = "live")]
+        crate::live::enter_page(&self.path);
         let screen = match self.protected {
             true => build_screen(|| Protected(self.view)),
             false => build_screen(|| (self.view)()),
@@ -291,6 +293,50 @@ pub fn launch(sections: Vec<Section>) {
     });
     send(Op::Tabs(tabs));
     update_shown();
+}
+
+#[cfg(feature = "live")]
+pub fn scopes() -> HashMap<Id, String> {
+    with(|nav| {
+        let pages = nav.tabs.iter().flatten();
+        let pages = pages.filter_map(|page| Some((scope_of(page.screen)?, page.path.clone())));
+        pages.chain([(0, String::new())]).collect()
+    })
+}
+
+#[cfg(feature = "live")]
+pub type Places = (Vec<Vec<String>>, usize);
+
+#[cfg(feature = "live")]
+pub fn leave() -> Places {
+    let nav = NAV.take();
+    if let Some(panel) = nav.panel {
+        send(Op::ClosePanel);
+        free(panel);
+    }
+    let stacks = nav.tabs.into_iter().map(|stack| {
+        let paths = stack.into_iter().map(|page| {
+            free(page.screen);
+            page.path
+        });
+        paths.collect()
+    });
+    (stacks.collect(), nav.current)
+}
+
+#[cfg(feature = "live")]
+pub fn restore((stacks, current): Places) {
+    let count = with(|nav| nav.tabs.len());
+    let select = |tab| {
+        selected(tab);
+        send(Op::Select(tab));
+    };
+    for (tab, stack) in stacks.iter().enumerate().take(count) {
+        select(tab);
+        let pages = stack.iter().skip(1).filter_map(|path| find(path));
+        pages.for_each(go);
+    }
+    select(current.min(count.saturating_sub(1)));
 }
 
 pub fn panel<V: View>(view: impl FnOnce() -> V) {

@@ -71,6 +71,45 @@ pub fn reset(host: impl Host) {
     });
 }
 
+#[cfg(feature = "live")]
+pub fn is_running() -> bool {
+    with(|r| r.host.is_some())
+}
+
+#[cfg(feature = "live")]
+pub fn restart() {
+    with(|r| {
+        *r = Runtime {
+            last_id: r.last_id,
+            host: r.host.take(),
+            ..Default::default()
+        }
+    });
+}
+
+#[cfg(feature = "live")]
+pub fn path(scope: Id) -> (Id, Vec<usize>) {
+    with(|r| {
+        let (mut root, mut path) = (scope, vec![]);
+        while let Some(parent) = r.scopes.get(&root).map(|scope| scope.parent)
+            && let Some(scope) = r.scopes.get(&parent)
+        {
+            path.push(scope.children.range(..root).count());
+            root = parent;
+        }
+        (root, path)
+    })
+}
+
+#[cfg(feature = "live")]
+pub fn value(id: Id) -> Option<Rc<dyn Any>> {
+    with(|r| Some(r.values.get(&id)?.value.clone()))
+}
+
+pub fn host() -> Option<Rc<dyn Host>> {
+    with(|r| r.host.clone())
+}
+
 pub fn new_id() -> Id {
     with(|r| {
         r.last_id += 1;
@@ -83,11 +122,11 @@ pub fn send(op: Op) {
 }
 
 pub fn load(store: Store, key: &str) -> Option<String> {
-    with(|r| r.host.clone())?.load(store, key)
+    host()?.load(store, key)
 }
 
 pub fn save(store: Store, key: &str, value: Option<&str>) {
-    if let Some(host) = with(|r| r.host.clone()) {
+    if let Some(host) = host() {
         host.save(store, key, value);
     }
 }
@@ -226,7 +265,7 @@ fn leave(id: Id) {
 }
 
 pub fn spawn(future: impl Future<Output = ()> + 'static) {
-    let Some(host) = with(|r| r.host.clone()) else {
+    let Some(host) = host() else {
         return;
     };
     let id = new_id();
@@ -296,10 +335,21 @@ impl<T> Clone for State<T> {
     }
 }
 
+#[cfg(feature = "live")]
+impl<T> State<T> {
+    pub(crate) fn id(self) -> Id {
+        self.0
+    }
+}
+
 pub fn state<T: 'static>(value: T) -> State<T> {
+    insert(Rc::new(value))
+}
+
+pub fn insert<T: 'static>(value: Rc<dyn Any>) -> State<T> {
     let id = new_id();
     let slot = Slot {
-        value: Rc::new(value),
+        value,
         readers: BTreeSet::new(),
     };
     with(|r| r.values.insert(id, slot));

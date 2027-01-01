@@ -7,6 +7,7 @@ mod check;
 mod device;
 mod icons;
 mod ios;
+mod live;
 mod package;
 mod server;
 mod template;
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, exit};
 
 use app::App;
+use live::Running;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
@@ -68,31 +70,51 @@ fn command(args: &[&str]) -> Result {
 }
 
 fn launch(platform: Platform, device: Option<&str>) -> Result {
-    let app = App::load()?;
+    let mut app = App::load()?;
     stop_if_any(check::tools(&app, platform, false))?;
-    let mut open: Box<dyn FnMut(&App) -> Result> = match platform {
+    let mut open: Box<Open> = match platform {
         Platform::Ios => Box::new(ios::launcher(&app, device)?),
         Platform::Android => Box::new(android::launcher(device)?),
         Platform::Web => Box::new(web::launcher(&app)?),
     };
     let mut paths = watch::paths(&app)?;
+    let mut running = None::<Running>;
     loop {
         let mut files = watch::files(&paths);
-        let opened = App::load().and_then(|app| {
-            paths = watch::paths(&app)?;
-            files = watch::files(&paths)
-                .into_iter()
-                .chain(files.clone())
-                .collect();
-            open(&app)
-        });
-        if let Err(error) = opened {
-            eprintln!("{error}");
+        let changed = running
+            .as_ref()
+            .map(|running| running.needs_restart(&files));
+        if let Some(Some(file)) = &changed {
+            println!("Restarting the app: {file} changed");
+        }
+        if changed != Some(None) {
+            running = None;
+        }
+        let mut sources = live::sources(&files);
+        let opened = match &running {
+            Some(running) => open(&app, Some(&|| running.has_same_types(&files, &sources))),
+            None => App::load().and_then(|loaded| {
+                app = loaded;
+                paths = watch::paths(&app)?;
+                files = watch::files(&paths)
+                    .into_iter()
+                    .chain(files.clone())
+                    .collect();
+                sources = live::sources(&files);
+                open(&app, None)
+            }),
+        };
+        match opened {
+            Ok(()) => running = Some(Running::new(files.clone(), sources)),
+            Err(error) => eprintln!("{error}"),
         }
         println!("Watching for changes. Press Ctrl+C to stop");
         watch::wait(&paths, files);
     }
 }
+
+type HasSameTypes<'a> = Option<&'a dyn Fn() -> bool>;
+type Open = dyn FnMut(&App, HasSameTypes) -> Result;
 
 #[derive(Default)]
 struct Console(Option<Child>);
@@ -132,7 +154,7 @@ fn run(command: &mut Command) -> Result {
         .status()
         .map_err(|error| format!("could not start {name}: {error}"))?;
     if !status.success() {
-        return Err(format!("{name} failed").into());
+        return Err(format!("{name} failed ({status})").into());
     }
     Ok(())
 }
@@ -144,7 +166,7 @@ fn output(command: &mut Command) -> Result<String> {
         .map_err(|error| format!("could not start {name}: {error}"))?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{name} failed: {}", message.trim()).into());
+        return Err(format!("{name} failed ({}): {}", output.status, message.trim()).into());
     }
     Ok(String::from_utf8(output.stdout)?)
 }

@@ -31,7 +31,21 @@
         }
         addEventListener("error", (event) => send(event.message));
         addEventListener("unhandledrejection", (event) => send(event.reason));
-        const wait = () => fetch("/natif/reload").then(() => location.reload(), () => setTimeout(wait, 1000));
+        const views = () => [...document.querySelectorAll(".stack :is(main, ul)")];
+        const reload = () => {
+          dispatchEvent(new Event("keep"));
+          sessionStorage.setItem("natif-scroll", JSON.stringify(views().map((view) => view.scrollTop)));
+          location.reload();
+        };
+        const wait = () => fetch("/natif/reload").then(reload, () => setTimeout(wait, 1000));
         wait();
+        const tops = JSON.parse(sessionStorage.getItem("natif-scroll") ?? "[]");
+        sessionStorage.removeItem("natif-scroll");
+        const scroll = () => {
+          const shown = views();
+          if (!shown.length && !stopped) return requestAnimationFrame(scroll);
+          shown.forEach((view, index) => view.scrollTop = tops[index] ?? 0);
+        };
+        if (tops.length) scroll();
       }
     </script>

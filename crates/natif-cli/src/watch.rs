@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use crate::app::App;
 use crate::{Result, output};
 
-type Files = BTreeMap<PathBuf, SystemTime>;
+pub type Files = BTreeMap<PathBuf, SystemTime>;
 
 pub fn paths(app: &App) -> Result<Vec<PathBuf>> {
     let mut tree = app.cargo("tree", &app.root.join("target"));
@@ -53,7 +53,7 @@ fn collect(path: &Path, files: &mut Files) {
 pub fn wait(paths: &[PathBuf], mut before: Files) {
     let mut has_changed = false;
     loop {
-        sleep(Duration::from_millis(300));
+        sleep(Duration::from_millis(50));
         let now = files(paths);
         if now != before {
             has_changed = true;

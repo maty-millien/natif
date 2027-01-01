@@ -3,6 +3,8 @@ mod device;
 mod files;
 mod form;
 mod list;
+#[cfg(feature = "live")]
+pub mod live;
 mod message;
 mod native;
 mod nav;
@@ -11,12 +13,16 @@ mod protocol;
 mod rich;
 mod runtime;
 mod style;
+#[cfg(all(feature = "live", any(target_os = "ios", target_os = "android")))]
+mod swap;
 mod task;
 pub mod test;
 mod view;
 
 pub use message::{Level, report};
 pub use protocol::*;
+#[cfg(feature = "live")]
+pub use runtime::is_running;
 pub use task::Work;
 pub use view::View;
 
@@ -42,6 +48,8 @@ pub mod api {
         Focus, Form, Rule, close_keyboard, focus, form, is_email, min_length, required, rule,
     };
     pub use crate::list::list;
+    #[cfg(feature = "live")]
+    pub use crate::live::state;
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
     pub use crate::nav::{
@@ -54,7 +62,9 @@ pub mod api {
         Share, System, Theme, Window,
     };
     pub use crate::rich::{Span, rich_text, span, span_icon};
-    pub use crate::runtime::{State, effect, spawn, state};
+    #[cfg(not(feature = "live"))]
+    pub use crate::runtime::state;
+    pub use crate::runtime::{State, effect, spawn};
     pub use crate::style::{
         Color, Style, colors::*, device, divider, is_dark, is_landscape, per_system, style, window,
     };
@@ -68,8 +78,37 @@ pub mod api {
 }
 
 pub fn start<V: View>(host: impl Host, app: fn() -> V) {
-    let device = host.device();
     runtime::reset(host);
+    launch(app, || {});
+    #[cfg(all(feature = "live", any(target_os = "ios", target_os = "android")))]
+    runtime::host()
+        .into_iter()
+        .for_each(|host| swap::watch(host.waker()));
+}
+
+#[cfg(feature = "live")]
+pub fn restart<V: View>(app: fn() -> V) {
+    guard(|| {
+        live::keep();
+        let (network, state) = (api::network(), api::app_state());
+        let places = runtime::batch(|| {
+            native::stop_all();
+            nav::leave()
+        });
+        runtime::restart();
+        launch(app, move || {
+            device::set_network(network);
+            device::set_active(state == api::AppState::Active);
+            nav::restore(places);
+        });
+        live::forget();
+    });
+}
+
+fn launch<V: View>(app: fn() -> V, then: impl FnOnce()) {
+    let Some(device) = runtime::host().map(|host| host.device()) else {
+        return;
+    };
     node::reset();
     style::reset(device);
     data::reset();
@@ -81,8 +120,17 @@ pub fn start<V: View>(host: impl Host, app: fn() -> V) {
             let sections = app().sections();
             runtime::send(Op::Theme(style::theme()));
             nav::launch(sections);
+            then();
         })
     });
+}
+
+pub fn woken(id: Id) {
+    #[cfg(all(feature = "live", any(target_os = "ios", target_os = "android")))]
+    if id == 0 {
+        return swap::load();
+    }
+    guard(|| runtime::woken(id))
 }
 
 macro_rules! entries {
@@ -128,7 +176,6 @@ entries! {
         runtime::batch(|| device::replied(id, reply))
     }
     happened(id: Id, event: Result<String, String>) { native::happened(id, event) }
-    woken(id: Id) { runtime::woken(id) }
     row(list: Id, index: usize) -> Id {
         let build = node::read(list, |node| node.row.clone());
         build.map_or(0, |build| runtime::batch(|| build(index)))
