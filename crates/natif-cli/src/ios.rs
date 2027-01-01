@@ -188,7 +188,7 @@ fn link(links: &[String], target_dir: &Path, program: &Path) -> Result {
 }
 
 fn sign(app: &App, bundle: &Path, device: &str) -> Result<PathBuf> {
-    let folder = app.root.join("target/ios/signing").join(&app.package);
+    let folder = app.root.join("target/ios/signing").join(&app.output);
     let project = folder.join("App.xcodeproj");
     empty_folder(&folder)?;
     fs::create_dir(&project)?;
@@ -348,7 +348,7 @@ fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
     let (folder, profile) = if release {
         (app.dist().join("ios"), "release")
     } else {
-        (target_dir.join("run").join(&app.package), "debug")
+        (target_dir.join("run").join(&app.output), "debug")
     };
     let sdk = match target {
         DEVICE => "iphoneos",
@@ -359,14 +359,14 @@ fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
     fs::create_dir_all(&bundle)?;
 
     let components = target_dir.join("components").join(target);
-    let modules = modules(app, &target_dir.join("modules").join(&app.package))?;
+    let modules = modules(app, &target_dir.join("modules").join(&app.output))?;
     let mut links = if app.ios.packages.is_empty() {
         compile_swift(&modules, sdk, &components)?
     } else {
         build_packages(app, &modules, sdk, &components, &folder, &bundle)?
     };
     if target == SIMULATOR {
-        let entitlements = target_dir.join(format!("{}.entitlements", app.package));
+        let entitlements = target_dir.join(format!("{}.entitlements", app.output));
         plist::to_file_xml(&entitlements, &rights(app)?)?;
         links.push(format!(
             "-Wl,-sectcreate,__TEXT,__entitlements,{}",

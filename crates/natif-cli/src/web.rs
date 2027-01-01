@@ -24,7 +24,7 @@ const HEADERS: &str = "/*
 ";
 
 pub fn launcher(app: &App) -> Result<impl FnMut(&App, HasSameTypes) -> Result + use<>> {
-    let site = app.root.join("target/web/site").join(&app.package);
+    let site = app.root.join("target/web/site").join(&app.output);
     let server = Server::start(site.clone())?;
     Ok(move |app: &App, same_types: HasSameTypes| {
         if same_types.is_some() {
@@ -198,7 +198,7 @@ fn bundle(
     out: &Path,
     release: bool,
 ) -> Result {
-    let folder = target_dir.join("npm").join(&app.package);
+    let folder = target_dir.join("npm").join(&app.output);
     fs::create_dir_all(&folder)?;
     fs::write(folder.join("package.json"), r#"{"private":true}"#)?;
     run(Command::new("npm")

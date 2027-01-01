@@ -88,8 +88,8 @@ pub fn extensions<'a>(metadata: &'a Value, app: &Value) -> Result<Vec<&'a Value>
     Ok(extensions)
 }
 
-pub fn settings(app: &Value, extensions: &[&Value]) -> Result<Value> {
-    let (own, mut all) = (located(app), json!({}));
+pub fn settings(app: &Value, extensions: &[&Value], variant: Option<&str>) -> Result<Value> {
+    let (own, mut all) = (located(&chosen(app, variant)?), json!({}));
     for extension in extensions {
         let settings = located(extension);
         let allowed = ["permissions", "ios", "android", "web"];
@@ -114,6 +114,31 @@ pub fn settings(app: &Value, extensions: &[&Value]) -> Result<Value> {
     }
     merge(&mut all, &own, "", &|_| Ok(()))?;
     Ok(all)
+}
+
+fn chosen(app: &Value, variant: Option<&str>) -> Result<Value> {
+    let mut app = app.clone();
+    let settings = app["metadata"]["natif"].as_object_mut();
+    let variants = settings.and_then(|settings| settings.remove("variants"));
+    if let Some(name) = variant {
+        let changes = variants.as_ref().and_then(|variants| variants.get(name));
+        let changes = changes.ok_or_else(|| {
+            format!("no variant is named {name}: add [package.metadata.natif.variants.{name}]")
+        })?;
+        replace(&mut app["metadata"]["natif"], changes);
+    }
+    Ok(app)
+}
+
+fn replace(base: &mut Value, changes: &Value) {
+    match (base, changes) {
+        (Value::Object(base), Value::Object(changes)) => {
+            for (key, value) in changes {
+                replace(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, value) => *base = value.clone(),
+    }
 }
 
 fn located(package: &Value) -> Value {

@@ -763,6 +763,17 @@ fingerprints = ["12:34:..."]
 
 The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
 
+To have a second version of the app, such as one for tests, add a variant. It can replace any setting above. The values it does not write stay the same.
+
+```toml
+[package.metadata.natif.variants.staging]
+name = "My notes, test"
+id = "com.mycompany.notes.staging"
+icon = "assets/icon-staging.png"
+```
+
+Add `--variant staging` to `cargo run ios` or `cargo run build ios`. With its own `id`, it is installed next to the normal app. In the code, `variant()` gives `Some("staging")`, or `None`. Its files are in `target/dist/my-app-staging/`.
+
 Run `cargo run build` with the system, for example `cargo run build web`. If something is missing, it lists it and stops. Nothing is ever sent to a store. With `--unsigned`, `cargo run build` skips signing, to test the build without a certificate.
 
 </details>

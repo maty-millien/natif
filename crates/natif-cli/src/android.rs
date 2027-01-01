@@ -318,7 +318,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         Build::Store { .. } => "release",
         _ => "debug",
     };
-    let project = target_dir.join("projects").join(&app.package).join(name);
+    let project = target_dir.join("projects").join(&app.output).join(name);
     for folder in [
         "jni",
         "kotlin",

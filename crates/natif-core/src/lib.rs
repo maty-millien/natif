@@ -27,6 +27,8 @@ pub use runtime::is_running;
 pub use task::Work;
 pub use view::View;
 
+use std::sync::{Mutex, PoisonError};
+
 use message::guard;
 
 pub mod api {
@@ -77,8 +79,20 @@ pub mod api {
         date_time, field, grid, icon, image, layers, native, native_data, progress, radio, row,
         screen, segmented, select, slider, space, spinner, text, time, toggle,
     };
+    pub use crate::{set_variant, variant};
     pub use Load::*;
     pub use inventory::submit;
+}
+
+static VARIANT: Mutex<Option<&str>> = Mutex::new(None);
+
+#[doc(hidden)]
+pub fn set_variant(variant: Option<&'static str>) {
+    *VARIANT.lock().unwrap_or_else(PoisonError::into_inner) = variant;
+}
+
+pub fn variant() -> Option<&'static str> {
+    *VARIANT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn start<V: View>(host: impl Host, app: fn() -> V) {

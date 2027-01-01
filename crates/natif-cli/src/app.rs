@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -6,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::package::{self, Package, files, list, same_versions, text};
-use crate::{Result, output};
+use crate::{Result, hash, output};
 
 pub type Files = BTreeMap<String, PathBuf>;
 
@@ -36,6 +37,10 @@ pub struct App {
     pub packages: Vec<Package>,
     #[serde(skip)]
     pub package: String,
+    #[serde(skip)]
+    pub variant: Option<String>,
+    #[serde(skip)]
+    pub output: String,
     #[serde(skip)]
     pub library: String,
     #[serde(skip)]
@@ -100,7 +105,7 @@ fn first_build() -> u32 {
 }
 
 impl App {
-    pub fn load() -> Result<Self> {
+    pub fn load(variant: Option<&str>) -> Result<Self> {
         let folder = std::env::var("CARGO_MANIFEST_DIR")
             .map_err(|_| "run this command with cargo run, in the folder of an app")?;
         let metadata = output(Command::new("cargo").current_dir(&folder).args([
@@ -108,21 +113,25 @@ impl App {
             "--format-version",
             "1",
         ]))?;
-        let mut app = Self::find(&serde_json::from_str(&metadata)?, Path::new(&folder))?;
+        let mut app = Self::find(
+            &serde_json::from_str(&metadata)?,
+            Path::new(&folder),
+            variant,
+        )?;
         if let Ok(build) = std::env::var("NATIF_BUILD") {
             app.build = build.parse().map_err(|_| "NATIF_BUILD must be a number")?;
         }
         Ok(app)
     }
 
-    fn find(metadata: &Value, folder: &Path) -> Result<Self> {
+    fn find(metadata: &Value, folder: &Path, variant: Option<&str>) -> Result<Self> {
         let manifest = folder.join("Cargo.toml");
         let package = list(&metadata["packages"])
             .find(|package| Path::new(&text(&package["manifest_path"])) == manifest)
             .filter(|package| package["metadata"]["natif"].is_object())
             .ok_or("[package.metadata.natif] is missing from Cargo.toml")?;
         let extensions = package::extensions(metadata, package)?;
-        let mut app = Self::deserialize(package::settings(package, &extensions)?)
+        let mut app = Self::deserialize(package::settings(package, &extensions, variant)?)
             .map_err(|error| format!("[package.metadata.natif] is wrong: {error}"))?;
         same_versions(
             (app.ios
@@ -167,6 +176,11 @@ impl App {
             .map(package::package)
             .collect();
         app.package = text(&package["name"]);
+        app.variant = variant.map(String::from);
+        app.output = match variant {
+            Some(variant) => format!("{}-{variant}", app.package),
+            None => app.package.clone(),
+        };
         app.library = list(&package["targets"])
             .find(|target| {
                 let mut kinds = list(&target["kind"]);
@@ -188,8 +202,29 @@ impl App {
             .envs(self.permissions.keys().map(|permission| {
                 let name = format!("{permission:?}").to_uppercase();
                 (format!("NATIF_{name}"), "1")
-            }));
+            }))
+            .env("NATIF_ENV", self.values());
+        match &self.variant {
+            Some(variant) => cargo.env("NATIF_VARIANT", variant),
+            None => cargo.env_remove("NATIF_VARIANT"),
+        };
         cargo
+    }
+
+    pub fn value_files(&self) -> Vec<PathBuf> {
+        let variant = self.variant.iter().map(|name| format!(".env.{name}"));
+        let names = [".env".to_string()].into_iter().chain(variant);
+        names.map(|name| self.folder.join(name)).collect()
+    }
+
+    fn values(&self) -> String {
+        let files = self.value_files().into_iter().map(fs::read);
+        hash(
+            &files
+                .map(|file| file.unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(&0),
+        )
     }
 
     pub fn files(&self, folder: &str, extension: &str) -> Result<Vec<PathBuf>> {
@@ -197,7 +232,7 @@ impl App {
     }
 
     pub fn dist(&self) -> PathBuf {
-        self.root.join("target/dist").join(&self.package)
+        self.root.join("target/dist").join(&self.output)
     }
 }
 

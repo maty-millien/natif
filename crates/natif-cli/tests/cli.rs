@@ -459,6 +459,49 @@ fn an_emulator_swaps_the_code_and_a_phone_reopens_the_app() {
 }
 
 #[test]
+fn a_variant_replaces_settings_and_has_its_own_files() {
+    let settings = format!(
+        "{SETTINGS}\nscheme = \"notes\"\npermissions.camera = \"Scan\"\n[package.metadata.natif.variants.staging]\nname = \"Notes S\"\nid = \"com.a.notes.staging\"\nandroid.permissions = [\"a.b.C\"]"
+    );
+    let project = Project::new("variants", &settings);
+    project.write(".env", "API=one");
+    project.launch(&["android"]).wait(WATCHING);
+    project.expect("target/android/built-with", "variant none");
+    let first = fs::read_to_string(project.0.join("target/android/built-with")).unwrap();
+
+    let mut launch = project.launch(&["android", "--variant", "staging"]);
+    launch.wait(WATCHING);
+    let staging = "target/android/projects/notes-staging/debug";
+    project.expect(
+        &format!("{staging}/build.gradle.kts"),
+        r#"namespace = "com.a.notes.staging""#,
+    );
+    let manifest = format!("{staging}/AndroidManifest.xml");
+    for text in [
+        "Notes S",
+        "android:scheme=\"notes\"",
+        "a.b.C",
+        "permission.CAMERA",
+    ] {
+        project.expect(&manifest, text);
+    }
+    project.expect(
+        &format!("{ANDROID}/build.gradle.kts"),
+        r#"namespace = "com.a.notes""#,
+    );
+    project.expect("target/android/built-with", "variant staging");
+
+    project.write(".env.staging", "API=two");
+    launch.wait("Restarting the app: .env.staging changed");
+    launch.wait(WATCHING);
+    let changed = fs::read_to_string(project.0.join("target/android/built-with")).unwrap();
+    assert_ne!(first.split(", ").last(), changed.split(", ").last());
+
+    project.expect_error(&["web", "--variant", "beta"], "no variant is named beta");
+    project.expect_error(&["web", "--unsigned"], "Commands:");
+}
+
+#[test]
 fn a_device_is_chosen_by_name() {
     let project = Project::new("devices", SETTINGS);
     let mut list = project.launch(&["devices"]);

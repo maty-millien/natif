@@ -14,6 +14,7 @@ mod template;
 mod watch;
 mod web;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -27,7 +28,9 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const USAGE: &str = "Commands:
   cargo run <ios|android|web> [device]            Open the app, and again after each change
   cargo run devices                               List the simulators, emulators and phones
-  cargo run build <ios|android|web> [--unsigned]  Build the files to publish";
+  cargo run build <ios|android|web> [--unsigned]  Build the files to publish
+
+Add --variant <name> to run or build a variant of the app";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Platform {
@@ -57,20 +60,52 @@ pub fn main() {
 }
 
 fn command(args: &[&str]) -> Result {
-    match args {
+    let (words, options) = options(args)?;
+    let variant = options.get("--variant").copied();
+    let has = |name| options.contains_key(name);
+    let allowed: &[&str] = match words[..] {
+        ["devices"] => &[],
+        ["build", _] => &["--variant", "--unsigned"],
+        _ => &["--variant"],
+    };
+    if options.keys().any(|name| !allowed.contains(name)) {
+        return Err(USAGE.into());
+    }
+    match words[..] {
         ["devices"] => device::list(),
-        [platform] => launch(Platform::parse(platform)?, None),
+        [platform] => launch(Platform::parse(platform)?, None, variant),
         [platform @ ("ios" | "android"), device] => {
-            launch(Platform::parse(platform)?, Some(device))
+            launch(Platform::parse(platform)?, Some(device), variant)
         }
-        ["build", platform] => build(Platform::parse(platform)?, true),
-        ["build", platform, "--unsigned"] => build(Platform::parse(platform)?, false),
+        ["build", platform] => {
+            let app = App::load(variant)?;
+            let output = build(&app, Platform::parse(platform)?, !has("--unsigned"))?;
+            println!("Ready: {}", output.display());
+            Ok(())
+        }
         _ => Err(USAGE.into()),
     }
 }
 
-fn launch(platform: Platform, device: Option<&str>) -> Result {
-    let mut app = App::load()?;
+type Options<'a> = BTreeMap<&'a str, &'a str>;
+
+fn options<'a>(args: &[&'a str]) -> Result<(Vec<&'a str>, Options<'a>)> {
+    let (mut words, mut options) = (vec![], Options::new());
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        if arg == "--variant" {
+            options.insert(arg, args.next().ok_or(USAGE)?);
+        } else if arg.starts_with("--") {
+            options.insert(arg, "");
+        } else {
+            words.push(arg);
+        }
+    }
+    Ok((words, options))
+}
+
+fn launch(platform: Platform, device: Option<&str>, variant: Option<&str>) -> Result {
+    let mut app = App::load(variant)?;
     stop_if_any(check::tools(&app, platform, false))?;
     let mut open: Box<Open> = match platform {
         Platform::Ios => Box::new(ios::launcher(&app, device)?),
@@ -93,7 +128,7 @@ fn launch(platform: Platform, device: Option<&str>) -> Result {
         let mut sources = live::sources(&files);
         let opened = match &running {
             Some(running) => open(&app, Some(&|| running.has_same_types(&files, &sources))),
-            None => App::load().and_then(|loaded| {
+            None => App::load(variant).and_then(|loaded| {
                 app = loaded;
                 paths = watch::paths(&app)?;
                 files = watch::files(&paths)
@@ -129,16 +164,13 @@ impl Console {
     }
 }
 
-fn build(platform: Platform, signed: bool) -> Result {
-    let app = App::load()?;
-    stop_if_any(check::publishing(&app, platform, signed))?;
-    let output = match platform {
-        Platform::Ios => ios::build(&app, signed),
-        Platform::Android => android::build(&app, signed),
-        Platform::Web => web::build(&app),
-    }?;
-    println!("Ready: {}", output.display());
-    Ok(())
+fn build(app: &App, platform: Platform, signed: bool) -> Result<PathBuf> {
+    stop_if_any(check::publishing(app, platform, signed))?;
+    match platform {
+        Platform::Ios => ios::build(app, signed),
+        Platform::Android => android::build(app, signed),
+        Platform::Web => web::build(app),
+    }
 }
 
 fn stop_if_any(problems: Vec<String>) -> Result {

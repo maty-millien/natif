@@ -27,6 +27,7 @@ pub fn paths(app: &App) -> Result<Vec<PathBuf>> {
     Ok(local
         .chain(settings)
         .chain(app.icon.clone())
+        .chain(app.value_files())
         .chain(files)
         .collect())
 }

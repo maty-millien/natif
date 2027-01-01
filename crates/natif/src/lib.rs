@@ -20,6 +20,7 @@ pub fn run<V: View>(_: fn() -> V) {
 macro_rules! main {
     ($app:path) => {
         pub fn main() {
+            $crate::set_variant(::core::option_env!("NATIF_VARIANT"));
             $crate::run($app)
         }
 

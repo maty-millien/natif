@@ -23,6 +23,7 @@ case "$(basename "$0") ${1:-}" in
 "cargo rustc")
   built="$CARGO_TARGET_DIR/$(after --target "$@")"
   mkdir -p "$built/release/notes.dSYM" "$built/debug"
+  echo "variant ${NATIF_VARIANT:-none}, values $NATIF_ENV" >"$CARGO_TARGET_DIR/built-with"
   echo library | tee "$built/release/libnotes_app.so" "$built/debug/libnotes_app.so" >"$built/debug/libnotes_app.dylib"
   for engine in "$built/debug/libnatif_dylib.so" "$built/debug/libnatif_dylib.dylib"; do
     [ -f "$engine" ] || echo engine >"$engine"
