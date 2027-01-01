@@ -775,12 +775,24 @@ fingerprints = ["12:34:..."]
 | `name`, `id` | Name shown to users, and unique identifier. Use only letters, digits and dots in the identifier |
 | `build` | Increase it for each file sent to a store. The `NATIF_BUILD` variable replaces it |
 | `icon` | PNG of 1024 by 1024 pixels. The other sizes are made from it |
+| `launch` | Optional. The screen shown while the app opens, see below |
 | `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
 | `domains` | Optional. Links to these sites open the app |
 | `team` | Apple team ID. Needed for a real iPhone, to publish on iPhone, and for `domains` |
 | `fingerprints` | SHA-256 of the signing key shown by the Play Console. Needed for `domains` |
 
 The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
+
+The launch screen stays until the first page is ready.
+
+```toml
+launch = { image = "assets/launch.png", background = "#FFFFFF", background_dark = "#000000" }
+```
+
+- Each part is optional. Without `background_dark`, `background` is used in dark mode too.
+- The image is a PNG, three times larger than its size on the screen. 600 pixels give 200 points.
+- Since Android 12, the system shows the image in a circle of 192 points, so natif makes it smaller to fit.
+- This screen follows the light or dark mode of the device. The app has not started yet, so a mode chosen in the app cannot be known.
 
 To have a second version of the app, such as one for tests, add a variant. It can replace any setting above. The values it does not write stay the same.
 

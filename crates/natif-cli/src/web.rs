@@ -97,6 +97,7 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
             ("script", format!("/assets/{script}")),
             ("wasm", format!("/assets/{wasm}")),
             ("head", head),
+            ("launch", launch(app, &assets)?),
             (
                 "app",
                 json!({ "version": app.version, "build": app.build })
@@ -272,6 +273,26 @@ fn fonts_and_icons(app: &App, assets: &Path) -> Result<String> {
         );
     }
     Ok(format!("<style>{}</style>", rules.replace('<', "")))
+}
+
+fn launch(app: &App, assets: &Path) -> Result<String> {
+    let Some(launch) = &app.launch else {
+        return Ok(String::new());
+    };
+    let [light, dark] = launch.colors();
+    let mut image = String::new();
+    if let Some(file) = &launch.image {
+        let name = hashed(file)?;
+        fs::copy(file, assets.join(&name))?;
+        let width = icons::launch_width(file)?;
+        image = format!(
+            r#"<img src="/assets/{}" width="{width}" alt="" />"#,
+            xml(&name)
+        );
+    }
+    Ok(format!(
+        "<div id=\"launch\"><style>#launch {{ position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: #{light}; }} #launch img {{ background: none; }} @media (prefers-color-scheme: dark) {{ #launch {{ background: #{dark}; }} }} body:has(.stack) #launch {{ display: none; }}</style>{image}</div>"
+    ))
 }
 
 fn images(app: &App, folder: &Path) -> Result<String> {

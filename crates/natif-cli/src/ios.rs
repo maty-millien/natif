@@ -650,6 +650,13 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
         let name = format!("{}@{}x{end}", image.name, image.density);
         fs::copy(file, images.join(name))?;
     }
+    if let Some(launch) = &app.launch {
+        let mut screen = json!({ "UIColorName": icons::LAUNCH });
+        if launch.image.is_some() {
+            screen["UIImageName"] = icons::LAUNCH.into();
+        }
+        info.insert("UILaunchScreen".into(), screen);
+    }
     info.extend(compile_icons(app, sdk, folder, bundle)?);
     if release {
         info.extend(tool_versions()?);
@@ -664,7 +671,7 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
 
 fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<Map<String, Value>> {
     let icons = assets::icons(app)?;
-    if app.icon.is_none() && icons.is_empty() {
+    if app.icon.is_none() && app.launch.is_none() && icons.is_empty() {
         return Ok(Map::new());
     }
     let catalog = folder.join("Assets.xcassets");
@@ -674,6 +681,9 @@ fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<M
     if let Some(icon) = &app.icon {
         icons::ios(icon, &catalog)?;
         actool.args(["--app-icon", "AppIcon"]);
+    }
+    if let Some(launch) = &app.launch {
+        icons::ios_launch(launch, &catalog)?;
     }
     for icon in icons {
         let set = catalog.join(format!("{}.imageset", icon.name));

@@ -275,6 +275,47 @@ fn shipped_images_have_densities_and_a_dark_version() {
 }
 
 #[test]
+fn the_launch_screen_is_made_for_each_system() {
+    let launch =
+        r##"launch = { image = "l.png", background = "#AB1020", background_dark = "#00FF10" }"##;
+    let project = Project::new("launch", &format!("{SETTINGS}\n{launch}"));
+    project.change_icon();
+    RgbaImage::new(900, 300)
+        .save(project.0.join("l.png"))
+        .unwrap();
+    project.launch(&["android"]).wait(WATCHING);
+    project.run(&["build", "ios", "--unsigned"]);
+    project.run(&["build", "web"]);
+    let resources = format!("{ANDROID}/res");
+    for (file, text) in [
+        ("values/launch.xml", "#AB1020"),
+        ("values-night/launch.xml", "#00FF10"),
+        ("values/theme.xml", "windowSplashScreenAnimatedIcon"),
+        ("drawable/launch.xml", r#"android:width="300dp""#),
+    ] {
+        project.expect(&format!("{resources}/{file}"), text);
+    }
+    let icon = project.image(&format!("{resources}/drawable-xxxhdpi/launch_icon.png"));
+    assert_eq!((icon.width(), icon.height()), (1152, 1152));
+    let ios = "target/dist/notes/ios";
+    let color = format!("{ios}/Assets.xcassets/NatifLaunch.colorset/Contents.json");
+    project.expect(&color, r#""red":"0xAB""#);
+    let info = plist::Value::from_file(project.0.join(ios).join("Payload/notes.app/Info.plist"));
+    let info = info.unwrap().into_dictionary().unwrap();
+    let screen = info["UILaunchScreen"].as_dictionary().unwrap();
+    assert_eq!(screen["UIImageName"].as_string(), Some("NatifLaunch"));
+    let page = "target/dist/notes/web/index.html";
+    project.expect(page, "background: #AB1020");
+    project.expect(page, r#"width="300""#);
+
+    project.settings(&format!("{SETTINGS}\nlaunch = {{ background = \"red\" }}"));
+    project.expect_error(
+        &["build", "web"],
+        "the color red is not written like #FF8800",
+    );
+}
+
+#[test]
 fn an_svg_becomes_an_android_drawable() {
     let project = Project::new("drawable", SETTINGS);
     let icon = |size: &str| {

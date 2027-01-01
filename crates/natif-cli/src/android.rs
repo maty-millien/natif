@@ -383,6 +383,9 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
     if let Some(icon) = &app.icon {
         icons::android(icon, &project.join("res"))?;
     }
+    let launch = app.launch.as_ref();
+    let launch = launch.map(|launch| icons::android_launch(launch, &project.join("res")));
+    let launch = launch.transpose()?.unwrap_or_default();
     let ndk = tools.ndk.file_name().unwrap_or_default().to_string_lossy();
     let signing = match kind {
         Build::Store { signed: true } => "signingConfig = signingConfigs.getByName(\"release\")",
@@ -402,6 +405,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
     let values = [
         ("name", android_text(&app.name)),
         ("icon", icon.into()),
+        ("launch", launch),
         ("links", links(app)?),
         ("id", quoted(&app.id)),
         ("build", app.build.to_string()),

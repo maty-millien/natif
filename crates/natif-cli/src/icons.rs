@@ -1,9 +1,13 @@
 use std::fs;
 use std::path::Path;
 
-use image::{DynamicImage, Rgba, RgbaImage, imageops};
+use image::{DynamicImage, Rgba, RgbaImage, imageops, imageops::FilterType};
+use serde_json::json;
 
 use crate::Result;
+use crate::app::Launch;
+
+pub const LAUNCH: &str = "NatifLaunch";
 
 const SIZE: u32 = 1024;
 const WHITE: Rgba<u8> = Rgba([0xFF; 4]);
@@ -90,9 +94,90 @@ pub fn web(icon: &Path, site: &Path) -> Result {
     Ok(())
 }
 
+pub fn ios_launch(launch: &Launch, catalog: &Path) -> Result {
+    let color = |code: &str| {
+        let [red, green, blue] = [0, 2, 4].map(|start| format!("0x{}", &code[start..start + 2]));
+        json!({
+            "color-space": "srgb",
+            "components": { "red": red, "green": green, "blue": blue, "alpha": "1.0" },
+        })
+    };
+    let info = json!({ "author": "natif", "version": 1 });
+    let set = catalog.join(format!("{LAUNCH}.colorset"));
+    fs::create_dir_all(&set)?;
+    let [light, dark] = launch.colors().map(color);
+    let night = json!([{ "appearance": "luminosity", "value": "dark" }]);
+    let colors = json!({
+        "colors": [
+            { "idiom": "universal", "color": light },
+            { "idiom": "universal", "appearances": night, "color": dark },
+        ],
+        "info": info,
+    });
+    fs::write(set.join("Contents.json"), colors.to_string())?;
+    if let Some(image) = &launch.image {
+        let set = catalog.join(format!("{LAUNCH}.imageset"));
+        fs::create_dir_all(&set)?;
+        open(image)?.save(set.join("image.png"))?;
+        let images = json!({
+            "images": [{ "filename": "image.png", "idiom": "universal", "scale": "3x" }],
+            "info": info,
+        });
+        fs::write(set.join("Contents.json"), images.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn android_launch(launch: &Launch, resources: &Path) -> Result<String> {
+    const CANVAS: u32 = 1152;
+    const VISIBLE: f32 = 768.0;
+    let [light, dark] = launch.colors();
+    for (folder, color) in [("values", light), ("values-night", dark)] {
+        let color = format!("<resources><color name=\"launch\">#{color}</color></resources>\n");
+        fs::write(resources.join(folder).join("launch.xml"), color)?;
+    }
+    let mut items = String::from(
+        r#"<item name="android:windowSplashScreenBackground">@color/launch</item><item name="android:windowBackground">@drawable/launch</item>"#,
+    );
+    let mut shown = String::new();
+    let folder = resources.join("drawable-xxxhdpi");
+    fs::create_dir_all(&folder)?;
+    if let Some(image) = &launch.image {
+        let image = open(image)?;
+        let (width, height) = (image.width() as f32, image.height() as f32);
+        let scale = (4.0 / 3.0_f32).min(VISIBLE / width.hypot(height));
+        let [across, down] = [width, height].map(|side| (side * scale) as u32);
+        let small = imageops::resize(&image, across, down, FilterType::Lanczos3);
+        let mut canvas = RgbaImage::new(CANVAS, CANVAS);
+        let [left, top] = [across, down].map(|side| i64::from((CANVAS - side) / 2));
+        imageops::overlay(&mut canvas, &small, left, top);
+        canvas.save(folder.join("launch_icon.png"))?;
+        image.save(folder.join("launch_image.png"))?;
+        items +=
+            r#"<item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_icon</item>"#;
+        shown = format!(
+            r#"<item android:width="{}dp" android:height="{}dp" android:gravity="center" android:drawable="@drawable/launch_image" />"#,
+            width / 3.0,
+            height / 3.0
+        );
+    }
+    fs::write(
+        resources.join("drawable/launch.xml"),
+        format!(
+            r#"<layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item android:drawable="@color/launch" />{shown}</layer-list>
+"#
+        ),
+    )?;
+    Ok(items)
+}
+
+pub fn launch_width(image: &Path) -> Result<u32> {
+    Ok(open(image)?.width() / 3)
+}
+
 fn open(path: &Path) -> Result<RgbaImage> {
     Ok(image::open(path)
-        .map_err(|error| format!("could not read the icon {}: {error}", path.display()))?
+        .map_err(|error| format!("could not read the image {}: {error}", path.display()))?
         .to_rgba8())
 }
 

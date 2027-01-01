@@ -19,6 +19,7 @@ pub struct App {
     #[serde(default = "first_build")]
     pub build: u32,
     pub icon: Option<PathBuf>,
+    pub launch: Option<Launch>,
     pub scheme: Option<String>,
     #[serde(default)]
     pub domains: Vec<String>,
@@ -49,6 +50,42 @@ pub struct App {
     pub folder: PathBuf,
     #[serde(skip)]
     pub root: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Launch {
+    pub image: Option<PathBuf>,
+    background: Option<Color>,
+    background_dark: Option<Color>,
+}
+
+impl Launch {
+    pub fn colors(&self) -> [&str; 2] {
+        let light = self.background.as_ref().map(|color| color.0.as_str());
+        let dark = self.background_dark.as_ref().map(|color| color.0.as_str());
+        [
+            light.unwrap_or("FFFFFF"),
+            dark.or(light).unwrap_or("000000"),
+        ]
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct Color(String);
+
+impl TryFrom<String> for Color {
+    type Error = String;
+
+    fn try_from(text: String) -> std::result::Result<Self, String> {
+        match text.strip_prefix('#') {
+            Some(code) if code.len() == 6 && u32::from_str_radix(code, 16).is_ok() => {
+                Ok(Self(code.into()))
+            }
+            _ => Err(format!("the color {text} is not written like #FF8800")),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
@@ -169,6 +206,9 @@ impl App {
             .into());
         }
         app.icon = app.icon.map(|icon| folder.join(icon));
+        if let Some(launch) = &mut app.launch {
+            launch.image = launch.image.take().map(|image| folder.join(image));
+        }
         app.folder = folder.into();
         app.packages = extensions
             .into_iter()
@@ -215,6 +255,10 @@ impl App {
         let variant = self.variant.iter().map(|name| format!(".env.{name}"));
         let names = [".env".to_string()].into_iter().chain(variant);
         names.map(|name| self.folder.join(name)).collect()
+    }
+
+    pub fn launch_image(&self) -> Option<&PathBuf> {
+        self.launch.as_ref()?.image.as_ref()
     }
 
     fn values(&self) -> String {

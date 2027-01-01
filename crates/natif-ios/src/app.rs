@@ -358,13 +358,17 @@ impl App {
         });
         self.stacks.replace(stacks.collect());
         self.tabs.setTabBarHidden(tabs.len() < 2);
-        later(|| {
+        let show = || {
             let stacks = self.stacks.borrow().clone();
             let roots: Vec<_> = stacks.iter().map(|stack| &**stack.navigation).collect();
             let roots = NSArray::from_slice(&roots);
             self.tabs.setViewControllers_animated(Some(&roots), false);
             self.show_pages();
-        });
+        };
+        match self.tabs.viewControllers() {
+            Some(shown) if !shown.is_empty() => later(show),
+            _ => show(),
+        }
     }
 
     fn change_pages(&'static self, change: impl FnOnce(&mut Vec<Retained<UIViewController>>)) {
