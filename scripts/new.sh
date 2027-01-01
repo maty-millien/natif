@@ -25,14 +25,14 @@ create_app() {
     */new.sh | new.sh)
       root=$(cd "$(dirname "$0")/.." && pwd)
       natif="{ path = \"$root/crates/natif\" }"
-      cp "$root/examples/blank/icon.png" "$icon"
+      cp "$root/examples/blank/assets/icon.png" "$icon"
       ;;
     *)
       tags=$(git ls-remote --tags --refs "$repository") || fail "Could not read the versions of natif"
       tag=$(printf '%s\n' "$tags" | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
       [ -n "$tag" ] || fail "No version of natif was found"
       natif="{ git = \"$repository\", tag = \"$tag\" }"
-      curl -fsSL "$files/examples/blank/icon.png" -o "$icon" || fail "Could not download the icon"
+      curl -fsSL "$files/examples/blank/assets/icon.png" -o "$icon" || fail "Could not download the icon"
       ;;
   esac
 
@@ -41,8 +41,8 @@ create_app() {
   title=$first${words#?}
   id=$(printf '%s' "$name" | tr -d '-')
 
-  mkdir -p "$name/src"
-  cat "$icon" >"$name/icon.png"
+  mkdir -p "$name/src" "$name/assets"
+  cat "$icon" >"$name/assets/icon.png"
   echo "target/" >"$name/.gitignore"
 
   cat >"$name/Cargo.toml" <<EOF
@@ -62,7 +62,7 @@ natif = $natif
 name = "$title"
 id = "com.example.$id"
 build = 1
-icon = "icon.png"
+icon = "assets/icon.png"
 
 [workspace]
 EOF

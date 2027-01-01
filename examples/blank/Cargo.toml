@@ -14,4 +14,4 @@ natif.workspace = true
 [package.metadata.natif]
 name = "Blank"
 id = "dev.natif.blank"
-icon = "icon.png"
+icon = "assets/icon.png"

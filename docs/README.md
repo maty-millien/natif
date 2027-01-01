@@ -386,7 +386,7 @@ The settings are in the app's `Cargo.toml`. The version comes from `version` und
 name = "My notes"
 id = "com.mycompany.notes"
 build = 1
-icon = "icon.png"
+icon = "assets/icon.png"
 scheme = "mynotes"
 domains = ["notes.mycompany.com"]
 team = "ABCDE12345"
