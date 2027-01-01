@@ -155,6 +155,16 @@ pub fn current_scope() -> Id {
     with(|r| r.scope)
 }
 
+pub fn nearest<T>(find: impl Fn(Id) -> Option<T>) -> Option<T> {
+    let mut scope = current_scope();
+    loop {
+        if let Some(found) = find(scope) {
+            return Some(found);
+        }
+        scope = with(|r| r.scopes.get(&scope).map(|scope| scope.parent))?;
+    }
+}
+
 fn new_scope(effect: Option<Rc<dyn Fn()>>) -> Id {
     let id = new_id();
     with(|r| {
@@ -243,11 +253,11 @@ pub fn woken(id: Id) {
         if within(scope, || future.as_mut().poll(&mut context)).is_ready() {
             with(|r| r.tasks.remove(&id));
         } else {
-            with(|r| {
-                if let Some(task) = r.tasks.get_mut(&id) {
-                    task.future = Some(future);
-                }
+            let stopped = with(|r| match r.tasks.get_mut(&id) {
+                Some(task) => task.future.replace(future),
+                None => Some(future),
             });
+            drop(stopped);
         }
     });
 }

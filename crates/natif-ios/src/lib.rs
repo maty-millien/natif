@@ -3,6 +3,7 @@
 mod app;
 mod date;
 mod device;
+mod disk;
 mod events;
 mod field;
 mod layout;
@@ -10,8 +11,10 @@ mod list;
 mod modal;
 mod native;
 mod net;
+mod network;
 mod node;
 mod rich;
+mod share;
 mod storage;
 mod style;
 
@@ -90,6 +93,7 @@ define_class!(
             resized(scene);
             if first {
                 START.with(|start| start.get().unwrap()());
+                network::watch();
             }
             let contexts: Option<Retained<NSSet<UIOpenURLContext>>> =
                 unsafe { msg_send![options, URLContexts] };
@@ -109,6 +113,16 @@ define_class!(
         #[unsafe(method(scene:continueUserActivity:))]
         fn continue_activity(&self, _: &UIScene, activity: &NSUserActivity) {
             open_activity(activity);
+        }
+
+        #[unsafe(method(sceneWillEnterForeground:))]
+        fn foreground(&self, _: &UIScene) {
+            natif_core::active(true);
+        }
+
+        #[unsafe(method(sceneDidEnterBackground:))]
+        fn background(&self, _: &UIScene) {
+            natif_core::active(false);
         }
     }
 

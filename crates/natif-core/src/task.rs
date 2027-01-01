@@ -12,20 +12,24 @@ use crate::runtime::{State, current_scope, effect, spawn, state, within};
 use crate::view::Value;
 use crate::{Id, Op};
 
-pub async fn reply(op: impl FnOnce(Id) -> Op) -> Result<String, String> {
+pub async fn answer<T: 'static>(start: impl FnOnce(Box<dyn FnOnce(T)>)) -> T {
     let slot = Rc::new(RefCell::new((None, None::<Waker>)));
     let filled = slot.clone();
-    request(op, move |reply| {
+    start(Box::new(move |reply| {
         let (answer, waker) = &mut *filled.borrow_mut();
         *answer = Some(reply);
         waker.take().into_iter().for_each(Waker::wake);
-    });
+    }));
     poll_fn(move |context| {
         let (answer, waker) = &mut *slot.borrow_mut();
         *waker = Some(context.waker().clone());
         answer.take().map_or(Poll::Pending, Poll::Ready)
     })
     .await
+}
+
+pub async fn reply(op: impl FnOnce(Id) -> Op) -> Result<String, String> {
+    answer(|done| request(op, done)).await
 }
 
 pub async fn sleep(milliseconds: u32) {

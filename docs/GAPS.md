@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 80 |
+| [Version 1](#version-1) | 66 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 39 |
+| [Done](#done) | 53 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -18,29 +18,16 @@ The order is a judgment, with no usage figures behind it. The needs of the first
 Most apps need these, or they are part of the engine or the tools. The first ones are the most urgent.
 
 - [ ] **Live changes**: See a code change in under a second, and keep the state of the page. *Developer tools. Exists in: Expo Fast Refresh, Flutter hot reload.*
-- [ ] **PATCH and other methods**: Only four methods exist. *Data and network. Exists in: All.*
-- [ ] **Response headers**: Only the status and the body are kept. *Data and network. Exists in: All.*
-- [ ] **Files and raw data**: Receive bytes, and send any file. Text only today. *Data and network. Exists in: `expo/fetch`, Flutter.*
-- [ ] **Cancel and time limit**: The limit is fixed at 30 seconds. *Data and network. Exists in: All.*
-- [ ] **Token renewal**: On a 401 answer, get a new token and send again. *Data and network. Exists in: Community packages.*
-- [ ] **Files**: Read, write, list, move and delete. *Storage and files. Exists in: `expo-file-system`, Capacitor.*
 - [ ] **SQLite**: A real database, with version changes and live queries. Planned in the spec. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
 - [ ] **Push notifications**: Get the address of the device and receive messages from a server. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Open the right page**: Use the address of the notification on tap. *Notifications and background work. Exists in: `expo-notifications`.*
 - [ ] **Local notifications**: Now, later, or repeated. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
 - [ ] **Android channels**: Groups that users can turn off. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **App state**: Know when the app goes to the background and returns. *App logic. Exists in: React Native, Flutter.*
-- [ ] **Page events**: Know when a page becomes visible or hidden. *Navigation. Exists in: Expo Router, React Navigation.*
 - [ ] **Which system**: Know the system, the version and the kind of device at run time. *App logic. Exists in: React Native, Flutter.*
 - [ ] **Styles per system**: One value for iPhone and another for Android. *Style and layout. Exists in: React Native, Flutter.*
 - [ ] **Read the screen**: Window size, safe edges, density and orientation. *Style and layout. Exists in: React Native, Flutter.*
 - [ ] **More than 12 children**: A tuple of views stops at 12. *App logic. Exists in: React Native, Flutter.*
-- [ ] **Share**: Open the system share window with text, a link or a file. *Device and system. Exists in: `expo-sharing`, Capacitor.*
-- [ ] **Clipboard**: Copy and paste text and images. *Device and system. Exists in: `expo-clipboard`, Capacitor.*
-- [ ] **Open the settings**: Needed after a blocked permission. *Device and system. Exists in: `expo-linking`, Flutter packages.*
-- [ ] **Check a permission**: Read its state without asking. *Device and system. Exists in: All.*
-- [ ] **Network state**: Know if the device is online, and on Wi-Fi or mobile. *Data and network. Exists in: `expo-network`, Capacitor.*
 - [ ] **Long press and double tap**: Only a simple tap exists. *Animations and gestures. Exists in: React Native, Flutter.*
 - [ ] **Styles for touch and mouse**: Pressed, hovered, focused and disabled. *Style and layout. Exists in: React Native, Tailwind.*
 - [ ] **Cut the content**: Hide what goes outside the box. *Style and layout. Exists in: React Native, Flutter.*
@@ -61,7 +48,6 @@ Most apps need these, or they are part of the engine or the tools. The first one
 - [ ] **Header options**: Large title, hidden header, custom view, and buttons on the left. *Navigation. Exists in: Expo Router, Flutter.*
 - [ ] **Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
 - [ ] **Freshness rules**: Reload after a delay, on return to the app or when the network returns. *Data and network. Exists in: TanStack Query.*
-- [ ] **Choose a document**: Open a PDF or any other file from the device. *Storage and files. Exists in: `expo-document-picker`, Flutter packages.*
 - [ ] **Translations**: One file per language, checked when building. *Languages and accessibility. Exists in: `expo-localization` with i18n packages, Flutter.*
 - [ ] **Translate the built-in words**: "Try again", "Cancel" and "Close". *Languages and accessibility. Exists in: Flutter.*
 - [ ] **Read the language and region**: And change the language inside the app. *Languages and accessibility. Exists in: `expo-localization`, Flutter.*
@@ -360,6 +346,20 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Pull to refresh**: Reload the data by pulling down. *Lists and scrolling. Exists in: React Native, Flutter.*
 - [x] **Load more at the end**: An event near the last row. *Lists and scrolling. Exists in: React Native, Flutter.*
 - [x] **Slow down repeated calls**: Wait for the end of typing before a search. *App logic. Exists in: Community packages.*
+- [x] **PATCH and other methods**: Only four methods exist. *Data and network. Exists in: All.*
+- [x] **Response headers**: Only the status and the body are kept. *Data and network. Exists in: All.*
+- [x] **Files and raw data**: Receive bytes, and send any file. Text only today. *Data and network. Exists in: `expo/fetch`, Flutter.*
+- [x] **Cancel and time limit**: The limit is fixed at 30 seconds. *Data and network. Exists in: All.*
+- [x] **Token renewal**: On a 401 answer, get a new token and send again. *Data and network. Exists in: Community packages.*
+- [x] **Files**: Read, write, list, move and delete. *Storage and files. Exists in: `expo-file-system`, Capacitor.*
+- [x] **App state**: Know when the app goes to the background and returns. *App logic. Exists in: React Native, Flutter.*
+- [x] **Page events**: Know when a page becomes visible or hidden. *Navigation. Exists in: Expo Router, React Navigation.*
+- [x] **Share**: Open the system share window with text, a link or a file. *Device and system. Exists in: `expo-sharing`, Capacitor.*
+- [x] **Clipboard**: Copy and paste text and images. *Device and system. Exists in: `expo-clipboard`, Capacitor.*
+- [x] **Open the settings**: Needed after a blocked permission. *Device and system. Exists in: `expo-linking`, Flutter packages.*
+- [x] **Check a permission**: Read its state without asking. *Device and system. Exists in: All.*
+- [x] **Network state**: Know if the device is online, and on Wi-Fi or mobile. *Data and network. Exists in: `expo-network`, Capacitor.*
+- [x] **Choose a document**: Open a PDF or any other file from the device. *Storage and files. Exists in: `expo-document-picker`, Flutter packages.*
 
 ## What existed when the list was made
 

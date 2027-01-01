@@ -185,8 +185,16 @@ private fun ImageView(source: String, style: Style, modifier: Modifier) {
     }
     var size by remember(source) { mutableStateOf(Size.Unspecified) }
     val waiting = if (style.fit in setOf(null, "Fill")) modifier.background(MaterialTheme.colorScheme.surfaceVariant) else modifier
+    val request = ImageRequest.Builder(context)
+    if (source.startsWith("app:")) {
+        val file = Files.file(source)
+        request.data(file).memoryCacheKey("$file ${file.lastModified()}")
+    } else {
+        request.data(source)
+    }
+    if (natural) request.size(coil3.size.Size.ORIGINAL)
     AsyncImage(
-        if (natural) ImageRequest.Builder(context).data(source).size(coil3.size.Size.ORIGINAL).build() else source,
+        request.build(),
         null,
         if (inside && size.isSpecified) waiting.ratio(size.width / size.height) else waiting,
         onSuccess = { size = it.painter.intrinsicSize },

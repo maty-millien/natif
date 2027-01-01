@@ -12,7 +12,7 @@ pub struct Node {
     pub kind: Option<Kind>,
     parent: Option<Id>,
     children: Vec<Id>,
-    scope: Id,
+    pub scope: Id,
     pub tap: Option<Rc<dyn Fn()>>,
     pub input: Option<Rc<dyn Fn(String)>>,
     pub value: Option<State<String>>,

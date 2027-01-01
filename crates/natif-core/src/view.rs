@@ -7,6 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::data::{Query, States, set_states};
 use crate::device::Photo;
+use crate::files::File;
 use crate::native::{decode, encode};
 use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
@@ -133,7 +134,10 @@ macro_rules! fixed_values {
         })+
     };
 }
-fixed_values!(&'static str => String, String => String, bool => bool, Icon => Icon, Photo => String);
+fixed_values!(
+    &'static str => String, String => String, bool => bool, Icon => Icon, Photo => String,
+    File => String
+);
 
 impl<T: Clone + 'static> Value<Vec<T>> for Vec<T> {
     fn read(&self) -> Vec<T> {

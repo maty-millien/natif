@@ -6,7 +6,7 @@ use std::sync::Arc;
 use jni::objects::{Global, JByteArray, JClass, JObject};
 use jni::{Env, EnvUnowned, JavaVM, errors::Error, errors::ThrowRuntimeExAndDefault};
 use jni::{jni_sig, jni_str};
-use natif_core::{Host, Id, Level, Op, Response, Store, View, Work};
+use natif_core::{Host, Id, Level, Network, Op, Response, Store, View, Work};
 use serde_json::{Value, json};
 
 unsafe extern "C" {
@@ -181,11 +181,23 @@ export! {
         natif_core::open(&read(env, &path)?)
     }
     Java_dev_natif_Natif_resized(_env, width: f32) { natif_core::resized(width) }
-    Java_dev_natif_Natif_fetched(env, id: i32, status: i32, body: JByteArray<'a>) {
-        let body = read(env, &body)?;
+    Java_dev_natif_Natif_network(_env, kind: i32) {
+        natif_core::network(match kind {
+            0 => Network::Wifi,
+            1 => Network::Mobile,
+            2 => Network::Other,
+            _ => Network::Offline,
+        })
+    }
+    Java_dev_natif_Natif_active(_env, on: bool) { natif_core::active(on) }
+    Java_dev_natif_Natif_fetched(env, id: i32, status: i32, headers: JByteArray<'a>, body: JByteArray<'a>) {
         let result = match status {
-            0 => Err(body),
-            status => Ok(Response { status: status as u16, body }),
+            0 => Err(read(env, &body)?),
+            status => Ok(Response {
+                status: status as u16,
+                headers: serde_json::from_str(&read(env, &headers)?).unwrap(),
+                body: env.convert_byte_array(&body)?,
+            }),
         };
         natif_core::fetched(id as usize, result)
     }

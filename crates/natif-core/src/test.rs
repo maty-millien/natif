@@ -1,12 +1,17 @@
+pub use crate::{Body, Upload};
+
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Alert, Host, Id, Kind, Op, Prop, Request, Response, Span, Store, Tab, View};
+use crate::{
+    Alert, Clip, Disk, Host, Id, Kind, Network, Op, Prop, Request, Response, Span, Store, Tab, View,
+};
 
 #[derive(Default)]
 struct Node {
@@ -45,8 +50,10 @@ struct Model {
     listeners: Vec<(Id, String)>,
     woken: Arc<Mutex<Vec<Id>>>,
     time: u64,
-    due: Vec<(u64, Id, String)>,
+    due: Vec<(u64, Id, Result<String, String>)>,
     disk: HashMap<(Store, String), String>,
+    files: BTreeMap<String, Vec<u8>>,
+    copied: Option<Clip>,
 }
 
 struct TestHost(Rc<RefCell<Model>>);
@@ -143,14 +150,29 @@ impl Model {
             Op::ClosePanel => self.panel = None,
             Op::Alert(alert) => self.alerts.push(alert),
             Op::Fetch(id, request) => self.fetches.push((id, request)),
-            Op::Ask(id, _) | Op::Photo(id, _) | Op::Locate(id) | Op::Link(id, _) => {
-                self.asked.push(id)
+            Op::Abort(id) => self.fetches.retain(|(fetch, _)| *fetch != id),
+            Op::Ask(id, _)
+            | Op::Check(id, _)
+            | Op::Photo(id, _)
+            | Op::Locate(id)
+            | Op::Link(id, _)
+            | Op::Settings(id)
+            | Op::Pick(id, _)
+            | Op::Share(id, _)
+            | Op::Paste(id) => self.asked.push(id),
+            Op::Copy(id, clip) => {
+                self.copied = Some(clip);
+                self.due.push((self.time, id, Ok(String::new())));
+            }
+            Op::Disk(id, action) => {
+                let reply = self.work_on_files(action);
+                self.due.push((self.time, id, reply));
             }
             Op::Wait(id, milliseconds) => {
                 let time = self.time + u64::from(milliseconds);
-                self.due.push((time, id, String::new()));
+                self.due.push((time, id, Ok(String::new())));
             }
-            Op::Work(id, work) => self.due.push((self.time, id, work.run())),
+            Op::Work(id, work) => self.due.push((self.time, id, Ok(work.run()))),
             Op::Call(id, name, input) => self.calls.push((id, name, input)),
             Op::Focus(field) => self.wanted = Some(field),
             Op::Listen(id, name, _) => self.listeners.push((id, name)),
@@ -160,6 +182,62 @@ impl Model {
 
     fn node(&mut self, id: Id) -> &mut Node {
         self.nodes.get_mut(&id).expect("this node does not exist")
+    }
+
+    fn work_on_files(&mut self, action: Disk) -> Result<String, String> {
+        match action {
+            Disk::Read(path) => {
+                let bytes = self.files.get(&path).ok_or("missing")?;
+                return Ok(BASE64_STANDARD.encode(bytes));
+            }
+            Disk::List(folder) => {
+                let inside = format!("{folder}/");
+                let start = if folder.is_empty() { "" } else { &inside };
+                let paths = self.files.keys();
+                let paths = paths.filter_map(|path| path.strip_prefix(start));
+                let names: BTreeSet<_> = paths
+                    .filter_map(|path| path.split_inclusive('/').next())
+                    .collect();
+                if names.is_empty() && !folder.is_empty() {
+                    return Err("missing".into());
+                }
+                return Ok(crate::native::encode(&names));
+            }
+            Disk::Write { path, base64 } => {
+                let bytes = BASE64_STANDARD.decode(base64);
+                let bytes = bytes.map_err(|error| error.to_string())?;
+                self.files.insert(path, bytes);
+            }
+            Disk::Import { address, path } => {
+                let bytes = match address.strip_prefix("app:") {
+                    Some(source) => self.files.get(source).ok_or("missing")?.clone(),
+                    None => address.into_bytes(),
+                };
+                self.files.insert(path, bytes);
+            }
+            Disk::Move { from, to } => {
+                for (end, bytes) in self.take_files(&from)? {
+                    self.files.insert(format!("{to}{end}"), bytes);
+                }
+            }
+            Disk::Delete(path) => drop(self.take_files(&path)?),
+        }
+        Ok(String::new())
+    }
+
+    fn take_files(&mut self, path: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let end = |file: &str| {
+            let end = file.strip_prefix(path)?;
+            (end.is_empty() || end.starts_with('/')).then(|| end.to_string())
+        };
+        let taken = self.files.extract_if(.., |file, _| end(file).is_some());
+        let taken: Vec<_> = taken
+            .filter_map(|(file, bytes)| Some((end(&file)?, bytes)))
+            .collect();
+        match taken.is_empty() {
+            true => Err("missing".into()),
+            false => Ok(taken),
+        }
     }
 
     fn remove(&mut self, id: Id) {
@@ -200,9 +278,10 @@ impl<V: View> App<V> {
     }
 
     pub fn update<W: View>(&self, app: fn() -> W) -> App<W> {
-        let disk = std::mem::take(&mut self.model.borrow_mut().disk);
+        let Model { disk, files, .. } = self.model.take();
         self.model.replace(Model {
             disk,
+            files,
             ..Default::default()
         });
         crate::start(TestHost(self.model.clone()), app);
@@ -233,7 +312,7 @@ impl<V: View> App<V> {
             let (time, id, reply) = model.due.remove(index);
             model.time = time;
             drop(model);
-            crate::replied(id, Ok(reply));
+            crate::replied(id, reply);
         }
     }
 
@@ -493,15 +572,61 @@ impl<V: View> App<V> {
 
     #[track_caller]
     pub fn answer(&self, url: &str, status: u16, body: impl Serialize) -> Request {
+        let body = serde_json::to_vec(&body).expect("the body cannot be written in JSON");
+        self.answer_raw(url, status, &[], body)
+    }
+
+    #[track_caller]
+    pub fn answer_raw(
+        &self,
+        url: &str,
+        status: u16,
+        headers: &[(&str, &str)],
+        body: impl Into<Vec<u8>>,
+    ) -> Request {
         let (id, request) = self.take_request(url);
-        let body = serde_json::to_string(&body).expect("the body cannot be written in JSON");
-        crate::fetched(id, Ok(Response { status, body }));
+        let headers = headers.iter();
+        let headers = headers.map(|(name, value)| (name.to_lowercase(), value.to_string()));
+        let response = Response {
+            status,
+            headers: headers.collect(),
+            body: body.into(),
+        };
+        crate::fetched(id, Ok(response));
         request
+    }
+
+    pub fn requests(&self) -> Vec<String> {
+        self.wait(0);
+        let model = self.model.borrow();
+        let urls = model.fetches.iter().map(|(_, request)| request.url.clone());
+        urls.collect()
+    }
+
+    pub fn copied(&self) -> Option<String> {
+        self.wait(0);
+        match self.model.borrow().copied.clone()? {
+            Clip::Text(content) | Clip::Image(content) => Some(content),
+        }
+    }
+
+    pub fn set_network(&self, network: Network) {
+        crate::network(network);
+    }
+
+    pub fn set_active(&self, active: bool) {
+        crate::active(active);
     }
 
     #[track_caller]
     pub fn disconnect(&self, url: &str) {
         let (id, _) = self.take_request(url);
         crate::fetched(id, Err("no network".into()));
+    }
+
+    #[track_caller]
+    pub fn time_out(&self, url: &str) {
+        let (id, _) = self.take_request(url);
+        crate::fetched(id, Err("timeout".into()));
     }
 }

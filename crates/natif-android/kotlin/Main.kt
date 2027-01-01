@@ -44,6 +44,8 @@ class MainActivity : ComponentActivity() {
     val permissions = registerForActivityResult(RequestMultiplePermissions()) { Device.result.complete(true) }
     val camera = registerForActivityResult(TakePicture()) { Device.result.complete(it) }
     val library = registerForActivityResult(PickVisualMedia()) { Device.result.complete(it) }
+    val document = registerForActivityResult(OpenDocument()) { Device.result.complete(listOfNotNull(it)) }
+    val documents = registerForActivityResult(OpenMultipleDocuments()) { Device.result.complete(it) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,6 +69,16 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("path", Natif.tabs.getOrNull(Natif.tab)?.stack?.last()?.path)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Device.shown(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Device.shown(false)
     }
 
     override fun onDestroy() {

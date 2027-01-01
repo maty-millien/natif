@@ -1,23 +1,29 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use natif_core::api::*;
-use natif_core::{Edges, Host, Id, Length, Op, Prop, Rgb, SHIPPED, Store, View, start};
+use natif_core::{Edges, Host, Id, Length, Op, Prop, Response, Rgb, SHIPPED, Store, View, start};
 
 #[derive(Clone, Default)]
-struct Recorder(Rc<RefCell<Vec<Op>>>);
+struct Recorder(Rc<RefCell<Vec<Op>>>, Disk);
+
+type Disk = Rc<RefCell<HashMap<String, String>>>;
 
 impl Host for Recorder {
     fn apply(&self, ops: Vec<Op>) {
         self.0.borrow_mut().extend(ops);
     }
 
-    fn load(&self, _: Store, _: &str) -> Option<String> {
-        None
+    fn load(&self, _: Store, key: &str) -> Option<String> {
+        self.1.borrow().get(key).cloned()
     }
 
-    fn save(&self, _: Store, _: &str, _: Option<&str>) {}
+    fn save(&self, _: Store, key: &str, value: Option<&str>) {
+        let value = value.unwrap_or_default().to_string();
+        self.1.borrow_mut().insert(key.into(), value);
+    }
 
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         Arc::new(|_| {})
@@ -140,4 +146,58 @@ fn an_image_is_shipped_or_loaded_from_its_address() {
     let is_fit =
         |op: &Op| matches!(op, Op::Set(_, Prop::Style(style)) if style.fit == Some(Fit::Inside));
     assert!(ops.iter().any(is_fit));
+}
+
+fn offline() -> impl View {
+    let tag = |answer: Answer<String>| {
+        let headers =
+            ["ETag", "Set-Cookie", "X-Csrf-Token"].map(|name| answer.header(name).is_some());
+        text(format!("{} {headers:?}", answer.data))
+    };
+    screen("Offline").content((
+        query(get::<String>("https://a.com/plain"))
+            .keep_offline()
+            .show(text),
+        query(get::<String>("https://a.com/full").response())
+            .keep_offline()
+            .show(tag),
+    ))
+}
+
+#[test]
+fn an_offline_copy_has_no_private_header() {
+    const PLAIN: &str = "natif-copy-52845dad961137c3";
+    const FULL: &str = "natif-copy-6b4d25ee657ec72a";
+    let recorder = Recorder::default();
+    let disk = recorder.1.clone();
+    disk.borrow_mut().insert(PLAIN.into(), "\"Old\"".into());
+    let shows = |ops: &[Op], shown: &str| {
+        let is_shown = |op: &Op| matches!(op, Op::Set(_, Prop::Text(text)) if text == shown);
+        ops.iter().any(is_shown)
+    };
+    start(recorder.clone(), offline);
+    let ops = recorder.0.take();
+    assert!(shows(&ops, "Old"));
+    for op in &ops {
+        if let Op::Fetch(id, _) = op {
+            let headers = ["etag", "set-cookie", "authorization", "x-csrf-token"];
+            let response = Response {
+                status: 200,
+                headers: headers
+                    .map(|name| (name.into(), format!("{name}-value")))
+                    .into(),
+                body: b"\"New\"".into(),
+            };
+            natif_core::fetched(*id, Ok(response));
+        }
+    }
+    assert_eq!(disk.borrow()[PLAIN], "\"New\"");
+    assert!(disk.borrow()[FULL].contains("etag-value"));
+    let all: String = disk.borrow().values().cloned().collect();
+    for private in ["set-cookie", "authorization", "token"] {
+        assert!(!all.contains(private));
+    }
+    recorder.0.take();
+    start(recorder.clone(), offline);
+    assert!(shows(&recorder.0.take(), "New [true, false, false]"));
 }

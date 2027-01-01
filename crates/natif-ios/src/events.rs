@@ -3,14 +3,14 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{
     NSArray, NSDateComponents, NSDictionary, NSIndexPath, NSInteger, NSNotification, NSRange,
-    NSString, NSValue,
+    NSString, NSURL, NSValue,
 };
 use objc2_photos_ui::*;
 use objc2_ui_kit::*;
 
 use crate::app::{app, later, node, with_node};
 use crate::list::RowCell;
-use crate::{date, device};
+use crate::{date, device, share};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -141,6 +141,18 @@ define_class!(
         #[unsafe(method(picker:didFinishPicking:))]
         fn photo_chosen(&self, _: &UIViewController, photos: &NSArray<PHPickerResult>) {
             device::photo_chosen(photos.firstObject());
+        }
+    }
+
+    unsafe impl UIDocumentPickerDelegate for Events {
+        #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
+        fn files_chosen(&self, _: &UIDocumentPickerViewController, urls: &NSArray<NSURL>) {
+            share::files_chosen(urls);
+        }
+
+        #[unsafe(method(documentPickerWasCancelled:))]
+        fn files_cancelled(&self, _: &UIDocumentPickerViewController) {
+            device::photo_taken(None);
         }
     }
 

@@ -7,18 +7,19 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use js_sys::{Array, Reflect};
+use js_sys::{Array, Reflect, Uint8Array};
 use natif_core::{
-    Alert, Capitals, Host, Icon, Id, Input, Kind, Level, Op, Prop, Request, Response, Role,
-    SHIPPED, Span, Store, View, Work,
+    Alert, Capitals, Host, Icon, Id, Input, Kind, Level, Network, Op, Prop, Request, Response,
+    Role, SHIPPED, Span, Store, View, Work,
 };
+use serde::Serialize;
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
-use wasm_bindgen_futures::{JsFuture, spawn_local};
+use wasm_bindgen_futures::spawn_local;
 use web_sys::*;
 
-const TIMEOUT: u32 = 30_000;
 const PRELOAD: &str = "800px";
 const PANEL: &str = "panel";
+const APP_FILE: &str = "app:";
 
 thread_local! {
     static OPENING: Cell<bool> = const { Cell::new(false) };
@@ -54,12 +55,16 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     listen(&window, "pull", |event: Event| {
         natif_core::pulled(id(&target(&event)))
     });
+    listen(&window, "network", |_: Event| told());
+    listen(&window, "visibilitychange", |_: Event| seen());
     listen(&window, "close", closed);
     listen(&window, "send", sent);
 
     let path = address();
     OPENING.set(true);
     natif_core::start(Web, app);
+    told();
+    seen();
     resized();
     open(&path);
 }
@@ -75,11 +80,21 @@ extern "C" {
     #[wasm_bindgen(catch)]
     async fn open_link(address: String) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(catch)]
-    async fn form(
-        names: Vec<String>,
-        addresses: Vec<String>,
-        body: Option<String>,
-    ) -> Result<JsValue, JsValue>;
+    async fn load(id: Id, request: String) -> Result<JsValue, JsValue>;
+    fn abort(id: Id);
+    #[wasm_bindgen(catch)]
+    async fn check(permission: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn disk(action: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn choose(wanted: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn share(content: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn copy(clip: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn paste() -> Result<JsValue, JsValue>;
+    fn network() -> String;
     async fn wait(milliseconds: u32) -> JsValue;
     #[wasm_bindgen(catch)]
     async fn compute(module: JsValue, work: String) -> Result<JsValue, JsValue>;
@@ -90,6 +105,7 @@ extern "C" {
     fn enter(node: &Element, css: String);
     fn check_font(family: &str);
     fn show_image(node: &Element);
+    fn show_file(image: &Element, address: &str);
     fn limit(field: &Element, composing: bool) -> bool;
 }
 
@@ -176,14 +192,17 @@ impl Host for Web {
                 }
                 Op::Alert(alert) => show(alert),
                 Op::Fetch(id, request) => spawn_local(async move {
-                    let result = fetch(request).await.map_err(|error| {
-                        error
-                            .dyn_into::<js_sys::Error>()
-                            .map_or("Network error".into(), |error| error.message().into())
-                    });
-                    natif_core::fetched(id, result);
+                    natif_core::fetched(id, fetch(id, request).await);
                 }),
+                Op::Abort(id) => abort(id),
                 Op::Ask(id, permission) => reply(id, ask(format!("{permission:?}"))),
+                Op::Check(id, permission) => reply(id, check(format!("{permission:?}"))),
+                Op::Settings(id) => reply(id, async { Err("unavailable".into()) }),
+                Op::Disk(id, action) => reply(id, disk(json(&action))),
+                Op::Pick(id, wanted) => reply(id, choose(json(&wanted))),
+                Op::Share(id, content) => reply(id, share(json(&content))),
+                Op::Copy(id, clip) => reply(id, copy(json(&clip))),
+                Op::Paste(id) => reply(id, paste()),
                 Op::Photo(id, source) => reply(id, photo(format!("{source:?}"))),
                 Op::Locate(id) => reply(id, locate()),
                 Op::Link(id, address) => reply(id, open_link(address)),
@@ -203,8 +222,7 @@ impl Host for Web {
                 }
                 Op::Unlisten(id) => stop(id),
                 Op::Work(id, work) => {
-                    let work = serde_json::to_string(&work).unwrap();
-                    reply(id, compute(wasm_bindgen::module(), work));
+                    reply(id, compute(wasm_bindgen::module(), json(&work)));
                 }
             }
         }
@@ -246,8 +264,15 @@ impl Host for Web {
 }
 
 fn reply(id: Id, answer: impl Future<Output = Result<JsValue, JsValue>> + 'static) {
-    let text = |value: JsValue| value.as_string().unwrap_or("unavailable".into());
     spawn_local(async move { natif_core::replied(id, answer.await.map(text).map_err(text)) });
+}
+
+fn text(value: JsValue) -> String {
+    value.as_string().unwrap_or("unavailable".into())
+}
+
+fn json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).unwrap()
 }
 
 fn create(id: Id, kind: Kind) {
@@ -435,7 +460,12 @@ fn update(node: &Element, prop: Prop) {
             None => {
                 node.remove_attribute("data-image").unwrap();
                 node.remove_attribute("srcset").unwrap();
-                set(node, "src", &source);
+                if source.starts_with(APP_FILE) {
+                    node.remove_attribute("src").unwrap();
+                    show_file(node, &source);
+                } else {
+                    set(node, "src", &source);
+                }
             }
         },
         Prop::Icon(icon) => part(node, "i").set_inner_html(&icons::svg(icon)),
@@ -889,33 +919,27 @@ fn closed(event: Event) {
     natif_core::answered(id(&dialog), choice.or_else(cancel).unwrap());
 }
 
-async fn fetch(request: Request) -> Result<Response, JsValue> {
-    let headers = Headers::new()?;
-    let has_files = !request.files.is_empty();
-    for (name, value) in &request.headers {
-        if !(has_files && name.eq_ignore_ascii_case("content-type")) {
-            headers.set(name, value)?;
-        }
-    }
-    let options = RequestInit::new();
-    options.set_method(&request.method);
-    options.set_headers(&headers);
-    options.set_signal(Some(&AbortSignal::timeout_with_u32(TIMEOUT)));
-    if has_files {
-        let (names, addresses) = request.files.into_iter().unzip();
-        options.set_body(&form(names, addresses, request.body).await?);
-    } else if let Some(body) = &request.body {
-        options.set_body(&body.into());
-    }
-    let sent = window()
-        .unwrap()
-        .fetch_with_str_and_init(&request.url, &options);
-    let response: web_sys::Response = JsFuture::from(sent).await?.unchecked_into();
-    let body = JsFuture::from(response.text()?).await?;
+async fn fetch(id: Id, request: Request) -> Result<Response, String> {
+    let answer = load(id, json(&request)).await.map_err(text)?;
+    let headers = text(read(&answer, "headers"));
     Ok(Response {
-        status: response.status(),
-        body: body.as_string().unwrap_or_default(),
+        status: read(&answer, "status").as_f64().unwrap() as u16,
+        headers: serde_json::from_str(&headers).unwrap(),
+        body: Uint8Array::new(&read(&answer, "body")).to_vec(),
     })
+}
+
+fn told() {
+    natif_core::network(match network().as_str() {
+        "Wifi" => Network::Wifi,
+        "Mobile" => Network::Mobile,
+        "Offline" => Network::Offline,
+        _ => Network::Other,
+    });
+}
+
+fn seen() {
+    natif_core::active(!document().hidden());
 }
 
 fn storage(store: Store) -> Option<Storage> {

@@ -5,8 +5,12 @@ use std::rc::Rc;
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
-use crate::node::{create, free};
-use crate::runtime::{batch, detached, effect, new_id, scoped, send, state};
+use crate::device::{AppState, app_state};
+use crate::node::{create, free, read};
+use crate::runtime::{
+    batch, current_scope, detached, effect, in_scope, later, nearest, new_id, on_cleanup, scoped,
+    send, state, within,
+};
 use crate::view::{AnyView, Value, View, screen, text};
 use crate::{Alert, AlertButton, Icon, Id, Kind, Op, Prop, Role, Tab};
 
@@ -98,11 +102,93 @@ fn build_screen<V: View>(view: impl FnOnce() -> V) -> Id {
     detached(|| {
         scoped(|| {
             let screen = create(Some(Kind::Screen), None);
+            let scope = current_scope();
+            with(|nav| nav.visits.insert(scope, Visit::default()));
+            on_cleanup(move || drop(with(|nav| nav.visits.remove(&scope))));
             send(Op::Set(screen, Prop::Scrolls(true)));
             view().build(screen);
             screen
         })
     })
+}
+
+#[derive(Clone, Default)]
+struct Visit {
+    shown: Rc<Cell<bool>>,
+    actions: Rc<RefCell<Vec<(Id, VisitAction)>>>,
+}
+
+type VisitAction = Rc<dyn Fn(bool)>;
+
+impl Visit {
+    fn change(&self, shown: bool) {
+        if self.shown.replace(shown) != shown {
+            let actions = self.actions.borrow().clone();
+            actions.iter().for_each(|(_, action)| action(shown));
+        }
+    }
+}
+
+pub fn on_page_shown(action: impl Fn() + 'static) {
+    let action = Rc::new(action);
+    let again = action.clone();
+    let visit = on_visit(move |shown| {
+        if shown {
+            again();
+        }
+    });
+    if visit.shown.get() {
+        let first = in_scope(move |()| action());
+        later(move || first(()));
+    }
+}
+
+pub fn on_page_hidden(action: impl Fn() + 'static) {
+    on_visit(move |shown| {
+        if !shown {
+            action();
+        }
+    });
+}
+
+fn on_visit(action: impl Fn(bool) + 'static) -> Visit {
+    let visit = nearest(|scope| with(|nav| nav.visits.get(&scope).cloned())).unwrap_or_default();
+    let (id, scope) = (new_id(), current_scope());
+    let action = Rc::new(move |shown| within(scope, || action(shown)));
+    visit.actions.borrow_mut().push((id, action));
+    let actions = visit.actions.clone();
+    on_cleanup(move || actions.borrow_mut().retain(|(action, _)| *action != id));
+    visit
+}
+
+pub fn update_shown() {
+    later(|| {
+        let (current, panel) = with(|nav| {
+            let page = nav.stack().last().map(|page| page.screen);
+            (page, nav.panel)
+        });
+        let is_active = app_state() == AppState::Active;
+        let shown = [current, panel].into_iter().flatten();
+        let shown: Vec<Id> = shown.filter(|_| is_active).filter_map(scope_of).collect();
+        let visits: Vec<_> = with(|nav| nav.visits.clone().into_iter().collect());
+        let (shown, hidden): (Vec<_>, Vec<_>) =
+            (visits.into_iter()).partition(|(scope, _)| shown.contains(scope));
+        hidden.iter().for_each(|(_, visit)| visit.change(false));
+        shown.iter().for_each(|(_, visit)| visit.change(true));
+    });
+}
+
+fn scope_of(screen: Id) -> Option<Id> {
+    read(screen, |node| Some(node.scope))
+}
+
+fn close_screen(screen: Id) {
+    let visit = scope_of(screen).and_then(|scope| with(|nav| nav.visits.get(&scope).cloned()));
+    batch(|| {
+        visit.into_iter().for_each(|visit| visit.change(false));
+        free(screen);
+        update_shown();
+    });
 }
 
 #[doc(hidden)]
@@ -156,6 +242,7 @@ struct Nav {
     current: usize,
     panel: Option<Id>,
     alerts: HashMap<Id, Vec<Rc<dyn Fn()>>>,
+    visits: HashMap<Id, Visit>,
 }
 
 impl Nav {
@@ -172,6 +259,7 @@ thread_local! {
 pub fn reset() {
     NAV.take();
     LOGIN.take();
+    with(|nav| nav.visits.insert(0, Visit::default()));
 }
 
 fn with<R>(f: impl FnOnce(&mut Nav) -> R) -> R {
@@ -191,7 +279,18 @@ pub fn launch(sections: Vec<Section>) {
             path,
         });
     }
+    let first = with(|nav| nav.tabs.first().map(|pages| pages[0].screen)).and_then(scope_of);
+    with(|nav| {
+        let app = nav.visits.remove(&0).unwrap_or_default();
+        if let Some(visit) = first.and_then(|first| nav.visits.get(&first)) {
+            visit
+                .actions
+                .borrow_mut()
+                .append(&mut app.actions.borrow_mut());
+        }
+    });
     send(Op::Tabs(tabs));
+    update_shown();
 }
 
 pub fn panel<V: View>(view: impl FnOnce() -> V) {
@@ -200,6 +299,7 @@ pub fn panel<V: View>(view: impl FnOnce() -> V) {
         let screen = build_screen(view);
         with(|nav| nav.panel = Some(screen));
         send(Op::Panel(screen));
+        update_shown();
     });
 }
 
@@ -214,7 +314,7 @@ pub fn close_panel() {
 
 pub fn panel_closed() {
     if let Some(screen) = with(|nav| nav.panel.take()) {
-        free(screen);
+        close_screen(screen);
     }
 }
 
@@ -237,12 +337,13 @@ fn show(page: Page, replaces: bool) {
         if replaces {
             send(Op::Replace { screen, path });
             if let Some(old) = with(|nav| nav.stack().pop()) {
-                free(old.screen);
+                close_screen(old.screen);
             }
         } else {
             send(Op::Push { screen, path });
         }
         with(|nav| nav.stack().push(page));
+        update_shown();
     });
 }
 
@@ -266,7 +367,7 @@ pub fn back_to_start() {
 pub fn popped() {
     let page = with(|nav| (nav.stack().len() > 1).then(|| nav.stack().pop())?);
     if let Some(page) = page {
-        free(page.screen);
+        close_screen(page.screen);
     }
 }
 
@@ -277,6 +378,7 @@ pub fn selected(tab: usize) {
             nav.current = tab;
         }
     });
+    update_shown();
 }
 
 fn parts(path: &str) -> impl Iterator<Item = &str> {

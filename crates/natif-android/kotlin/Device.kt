@@ -9,9 +9,14 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.location.Location
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
@@ -30,29 +35,64 @@ import kotlinx.coroutines.sync.withLock
 
 private const val LONGEST = 2048f
 
-private class Refusal(message: String) : Exception(message)
+internal class Refusal(message: String) : Exception(message)
 
 object Device {
     var activity: MainActivity? = null
     var result = CompletableDeferred<Any?>()
     private val scope = MainScope()
     private val turn = Mutex()
-    private val app get() = Storage.app!!
+    private var network: Int? = null
+    private var active: Boolean? = null
+    internal val app get() = Storage.app!!
     val photos get() = File(app.cacheDir, "photos")
+
+    fun shown(on: Boolean) {
+        if (on == active || !on && turn.isLocked) return
+        active = on
+        Natif.active(on)
+    }
+
+    fun watchNetwork() {
+        val manager = app.getSystemService(ConnectivityManager::class.java)
+        fun tell(now: NetworkCapabilities?) {
+            val kind = when {
+                now == null -> 3
+                now.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+                now.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                else -> 2
+            }
+            if (kind == network) return
+            network = kind
+            Natif.network(kind)
+        }
+        tell(manager.getNetworkCapabilities(manager.activeNetwork))
+        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: android.net.Network, now: NetworkCapabilities) = tell(now)
+            override fun onLost(network: android.net.Network) = tell(null)
+        }, Handler(Looper.getMainLooper()))
+    }
 
     fun ask(id: Int, name: String) = reply(id) {
         permit(name)
         ""
     }
 
-    fun link(id: Int, address: String) = reply(id) {
-        val link = Intent(Intent.ACTION_VIEW, Uri.parse(address).normalizeScheme())
+    fun check(id: Int, name: String) = reply(id) { state(name) }
+
+    fun link(id: Int, address: String) = reply(id) { show(Intent(Intent.ACTION_VIEW, Uri.parse(address).normalizeScheme())) }
+
+    fun settings(id: Int) = reply(id) {
+        show(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.packageName, null)))
+    }
+
+    internal fun show(screen: Intent): String {
         try {
-            (activity ?: throw Refusal("unavailable")).startActivity(link)
+            (activity ?: throw Refusal("unavailable")).startActivity(screen)
         } catch (_: ActivityNotFoundException) {
             throw Refusal("unavailable")
         }
-        ""
+        return ""
     }
 
     fun photo(id: Int, source: String) = reply(id) {
@@ -87,7 +127,7 @@ object Device {
         "${place.latitude},${place.longitude}"
     }
 
-    private fun reply(id: Int, action: suspend () -> String) = scope.launch {
+    internal fun reply(id: Int, action: suspend () -> String) = scope.launch {
         val answer = runCatching { action() }
         val error = answer.exceptionOrNull()
         if (error != null && error !is Refusal) Log.e("natif", "The request to the phone failed", error)
@@ -95,7 +135,7 @@ object Device {
         Natif.replied(id, answer.isSuccess, text.encodeToByteArray())
     }
 
-    private suspend fun <T> launch(launcher: MainActivity.() -> ActivityResultLauncher<T>, input: T) = turn.withLock {
+    internal suspend fun <T> launch(launcher: MainActivity.() -> ActivityResultLauncher<T>, input: T) = turn.withLock {
         result = CompletableDeferred()
         try {
             (activity ?: throw Refusal("unavailable")).launcher().launch(input)
@@ -105,34 +145,43 @@ object Device {
         result.await()
     }
 
-    private suspend fun permit(name: String) {
-        val wanted = when (name) {
-            "Camera" -> arrayOf(CAMERA)
-            "Microphone" -> arrayOf(RECORD_AUDIO)
-            "Location" -> arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
-            else -> arrayOf(POST_NOTIFICATIONS)
-        }
+    private fun wanted(name: String) = when (name) {
+        "Camera" -> arrayOf(CAMERA)
+        "Microphone" -> arrayOf(RECORD_AUDIO)
+        "Location" -> arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION)
+        else -> arrayOf(POST_NOTIFICATIONS)
+    }
+
+    private fun refused(name: String) = "refused $name".encodeToByteArray()
+
+    private fun state(name: String): String {
+        val wanted = wanted(name)
         val declared = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
         if (declared?.contains(wanted[0]) != true) {
             Log.e("natif", "Add ${name.lowercase()} to [package.metadata.natif.permissions] in Cargo.toml")
-            throw Refusal("undeclared")
+            return "undeclared"
         }
-        val always = name == "Notifications" && Build.VERSION.SDK_INT < 33
-        fun granted() = if (always) {
-            NotificationManagerCompat.from(app).areNotificationsEnabled()
-        } else {
-            wanted.any { ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED }
+        if (name == "Notifications" && Build.VERSION.SDK_INT < 33) {
+            return if (NotificationManagerCompat.from(app).areNotificationsEnabled()) "granted" else "blocked"
         }
-        if (granted()) return
-        if (always) throw Refusal("blocked")
-        launch({ permissions }, wanted)
-        if (granted()) return
-        val refused = "refused $name".encodeToByteArray()
-        if (activity?.shouldShowRequestPermissionRationale(wanted[0]) == true) {
-            Storage.save(true, refused, refused)
-            throw Refusal("denied")
+        return when {
+            wanted.any { ContextCompat.checkSelfPermission(app, it) == PackageManager.PERMISSION_GRANTED } -> "granted"
+            activity?.shouldShowRequestPermissionRationale(wanted[0]) == true -> "denied"
+            Storage.load(true, refused(name)) == null -> "unasked"
+            else -> "blocked"
         }
-        throw Refusal(if (Storage.load(true, refused) == null) "denied" else "blocked")
+    }
+
+    private suspend fun permit(name: String) {
+        val before = state(name)
+        if (before == "granted") return
+        val system = name == "Notifications" && Build.VERSION.SDK_INT < 33
+        if (before == "undeclared" || system) throw Refusal(before)
+        launch({ permissions }, wanted(name))
+        val after = state(name)
+        if (after == "granted") return
+        if (after == "denied") Storage.save(true, refused(name), refused(name))
+        throw Refusal(if (after == "blocked") after else "denied")
     }
 
     private fun shrink(uri: Uri): String {

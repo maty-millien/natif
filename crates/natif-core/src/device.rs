@@ -1,19 +1,67 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::runtime::{batch, in_scope, new_id, send};
-use crate::{Id, Op, Permission, PhotoSource};
+use crate::runtime::{
+    State, batch, current_scope, detached, effect, in_scope, new_id, send, state, within,
+};
+use crate::{Id, Network, Op, Permission, PhotoSource};
 
 type Reply = Result<String, String>;
 type Done = Box<dyn FnOnce(Reply)>;
 
 thread_local! {
     static WAITING: RefCell<HashMap<Id, Done>> = RefCell::default();
+    static SYSTEM: Cell<Option<(State<Network>, State<AppState>)>> = const { Cell::new(None) };
 }
 
 pub fn reset() {
     WAITING.take();
+    let system = detached(|| (state(Network::default()), state(AppState::Active)));
+    SYSTEM.set(Some(system));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AppState {
+    Active,
+    Background,
+}
+
+fn system() -> (State<Network>, State<AppState>) {
+    SYSTEM.get().expect("the app is not started")
+}
+
+pub fn network() -> Network {
+    system().0.get()
+}
+
+pub fn is_online() -> bool {
+    network() != Network::Offline
+}
+
+pub fn app_state() -> AppState {
+    system().1.get()
+}
+
+pub fn on_app_state(action: impl Fn(AppState) + 'static) {
+    let (scope, known) = (current_scope(), Cell::new(system().1.peek()));
+    effect(move || {
+        let now = app_state();
+        if known.replace(now) != now {
+            within(scope, || action(now));
+        }
+    });
+}
+
+pub fn set_network(network: Network) {
+    system().0.set(network);
+}
+
+pub fn set_active(active: bool) {
+    system().1.set(match active {
+        true => AppState::Active,
+        false => AppState::Background,
+    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,7 +132,35 @@ pub fn open_link(address: impl Into<String>, done: impl FnOnce(Result<(), Refusa
     attempt(|id| Op::Link(id, address.into()), done);
 }
 
-fn attempt(op: impl FnOnce(Id) -> Op, done: impl FnOnce(Result<(), Refusal>) + 'static) {
+pub fn open_settings() {
+    attempt(Op::Settings, |_| {});
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PermissionState {
+    Granted,
+    Refused,
+    Blocked,
+    NotAsked,
+    Undeclared,
+}
+
+pub fn permission(permission: Permission, done: impl FnOnce(PermissionState) + 'static) {
+    request(
+        |id| Op::Check(id, permission),
+        |reply| {
+            done(match reply.unwrap_or_else(|error| error).as_str() {
+                "granted" => PermissionState::Granted,
+                "denied" => PermissionState::Refused,
+                "blocked" => PermissionState::Blocked,
+                "undeclared" => PermissionState::Undeclared,
+                _ => PermissionState::NotAsked,
+            })
+        },
+    );
+}
+
+pub fn attempt(op: impl FnOnce(Id) -> Op, done: impl FnOnce(Result<(), Refusal>) + 'static) {
     request(op, |reply| done(reply.map(drop).map_err(Refusal::from)));
 }
 

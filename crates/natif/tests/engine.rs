@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
 use std::thread;
 
-use natif::test::App;
+use natif::test::{App, Body};
 use natif::*;
 
 fn counter() -> impl View {
@@ -192,10 +192,8 @@ fn a_query_retries_refreshes_and_works_offline() {
     app.expect("Not sent");
     app.tap("Try again");
     let sent = app.answer("names", 201, ());
-    assert_eq!(
-        (sent.method.as_str(), sent.body.as_deref()),
-        ("POST", Some("\"Zoe\""))
-    );
+    let body = Body::Text("\"Zoe\"".into());
+    assert_eq!((sent.method.as_str(), sent.body), ("POST", Some(body)));
     app.answer("names", 200, ["Ana", "Zoe"]);
     app.tap("Add");
     app.answer("names", 201, "unexpected");

@@ -1,5 +1,6 @@
 mod data;
 mod device;
+mod files;
 mod form;
 mod list;
 mod message;
@@ -23,11 +24,19 @@ use message::guard;
 
 pub mod api {
     pub use crate::data::{
-        Call, Error, Load, Query, Retry, Sender, States, before_request, delete,
-        delete_offline_copies, get, post, put, query, saved, secret, send,
+        Answer, Call, Error, Load, Query, Retry, Sender, States, before_request, delete,
+        delete_offline_copies, fetch, get, patch, post, put, query, renew_login, request, saved,
+        secret, send,
     };
     pub use crate::device::{
-        Location, Photo, Refusal, ask, choose_photo, location, open_link, take_photo,
+        AppState, Location, PermissionState, Photo, Refusal, app_state, ask, choose_photo,
+        is_online, location, network, on_app_state, open_link, open_settings, permission,
+        take_photo,
+    };
+    pub use crate::files::{
+        Clip, File, FileError, app_file, choose_file, choose_files, copy_image, copy_text,
+        delete_file, keep_file, list_files, move_file, paste, read_file, read_text, share,
+        write_file, write_text,
     };
     pub use crate::form::{
         Focus, Form, Rule, close_keyboard, focus, form, is_email, min_length, required, rule,
@@ -36,12 +45,12 @@ pub mod api {
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
     pub use crate::nav::{
-        Page, Route, Section, alert, back, back_to_start, close_panel, confirm, encode, go, open,
-        panel, replace, section, sections,
+        Page, Route, Section, alert, back, back_to_start, close_panel, confirm, encode, go,
+        on_page_hidden, on_page_shown, open, panel, replace, section, sections,
     };
     pub use crate::protocol::{
-        Align, Capitals, Direction, Fit, Icon, Input, Justify, Permission, Place, Request,
-        ReturnKey, Role, Shadow as Size, Shadow::*, Theme,
+        Align, Capitals, Direction, Fit, Icon, Input, Justify, Network, Permission, Place, Request,
+        ReturnKey, Role, Shadow as Size, Shadow::*, Share, Theme,
     };
     pub use crate::rich::{Span, rich_text, span, span_icon};
     pub use crate::runtime::{State, effect, spawn, state};
@@ -60,8 +69,8 @@ pub fn start<V: View>(host: impl Host, app: fn() -> V) {
     node::reset();
     style::reset();
     data::reset();
-    nav::reset();
     device::reset();
+    nav::reset();
     native::reset();
     guard(|| {
         runtime::batch(|| {
@@ -120,4 +129,11 @@ entries! {
     panel_closed() { nav::panel_closed() }
     selected(tab: usize) { nav::selected(tab) }
     resized(width: f32) { style::set_width(width) }
+    network(network: Network) { device::set_network(network) }
+    active(active: bool) {
+        runtime::batch(|| {
+            device::set_active(active);
+            nav::update_shown();
+        })
+    }
 }

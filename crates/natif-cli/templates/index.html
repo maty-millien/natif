@@ -21,13 +21,123 @@
         }
       };
 
-      const pick = (source) => new Promise((resolve, reject) => {
-        const input = Object.assign(document.createElement("input"), { type: "file", accept: "image/*" });
-        if (source === "Camera") input.setAttribute("capture", "environment");
-        input.onchange = () => resolve(input.files[0]);
+      const pick = (settings) => new Promise((resolve, reject) => {
+        const input = Object.assign(document.createElement("input"), { type: "file", ...settings });
+        input.onchange = () => resolve([...input.files]);
         input.oncancel = () => reject("cancelled");
         input.click();
       });
+
+      const draw = async (file, type, longest = Infinity) => {
+        const image = new Image();
+        image.src = URL.createObjectURL(file);
+        await image.decode();
+        const scale = Math.min(1, longest / Math.max(image.width, image.height));
+        const canvas = Object.assign(document.createElement("canvas"), { width: image.width * scale, height: image.height * scale });
+        const context = canvas.getContext("2d");
+        if (type === "image/jpeg") {
+          context.fillStyle = "white";
+          context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(image.src);
+        return new Promise((resolve) => canvas.toBlob(resolve, type, 0.9));
+      };
+
+      const given = new Map();
+      const give = (file) => {
+        const address = URL.createObjectURL(file);
+        given.set(address, file);
+        return address;
+      };
+      const place = async (path, create = false) => {
+        const parts = path.split("/").filter(Boolean);
+        const name = parts.pop();
+        let folder = await navigator.storage.getDirectory();
+        folder = await folder.getDirectoryHandle("files", { create: true });
+        for (const part of parts) folder = await folder.getDirectoryHandle(part, { create });
+        return [folder, name];
+      };
+      const open_file = async (address) => {
+        if (given.has(address)) return given.get(address);
+        if (!address.startsWith("app:")) return (await fetch(address)).blob();
+        const [folder, name] = await place(address.slice(4));
+        return (await folder.getFileHandle(name)).getFile();
+      };
+      const writer = URL.createObjectURL(new Blob([`
+        const place = ${place};
+        onmessage = async ({ data: [path, content] }) => {
+          try {
+            const [folder, name] = await place(path, true);
+            const file = await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
+            file.truncate(0);
+            file.write(content);
+            file.close();
+            postMessage(null);
+          } catch (error) {
+            postMessage(error.message);
+          }
+        };
+      `], { type: "text/javascript" }));
+      let writing = Promise.resolve();
+      const write_file = (path, content) => {
+        const written = writing.then(() => new Promise((resolve, reject) => {
+          const thread = new Worker(writer);
+          thread.onmessage = ({ data }) => {
+            thread.terminate();
+            data === null ? resolve() : reject(data);
+          };
+          thread.postMessage([path, content]);
+        }));
+        writing = written.catch(() => {});
+        return written;
+      };
+      const from_base64 = (text) => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
+      const to_base64 = (file) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(file.size ? reader.result.slice(reader.result.indexOf(",") + 1) : "");
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      const actions = {
+        Read: async (path) => to_base64(await open_file("app:" + path)),
+        Write: ({ path, base64 }) => write_file(path, from_base64(base64)),
+        Import: async ({ address, path }) => write_file(path, await (await open_file(address)).arrayBuffer()),
+        async List(path) {
+          const [parent, name] = await place(path);
+          const folder = name ? await parent.getDirectoryHandle(name) : parent;
+          const names = [];
+          for await (const [name, { kind }] of folder) names.push(kind === "directory" ? name + "/" : name);
+          return JSON.stringify(names.sort());
+        },
+        async Move({ from, to }) {
+          const file = await open_file("app:" + from);
+          if (from === to) return;
+          await write_file(to, await file.arrayBuffer());
+          await actions.Delete(from);
+        },
+        async Delete(path) {
+          const [folder, name] = await place(path);
+          await folder.removeEntry(name, { recursive: true });
+        },
+      };
+
+      const calls = new Map();
+      const content = async (body) => {
+        const [[kind, value]] = Object.entries(body);
+        return kind === "File" ? open_file(value) : kind === "Base64" ? from_base64(value) : value;
+      };
+      const form = async (files, body) => {
+        const boundary = "natif-" + Date.now();
+        const quoted = (text) => '"' + text.replace(/["\r\n]/g, encodeURIComponent) + '"';
+        const part = (name, type, content) =>
+          ["--" + boundary + "\r\nContent-Disposition: form-data; name=" + name + "\r\nContent-Type: " + type + "\r\n\r\n", content, "\r\n"];
+        const parts = await Promise.all(files.map(async ({ field, address, name, kind }) =>
+          part(quoted(field) + "; filename=" + quoted(name), kind, await open_file(address))));
+        if (body) parts.push(part('"data"', "application/json", await content(body)));
+        return new Blob([...parts.flat(), "--" + boundary + "--\r\n"], { type: "multipart/form-data; boundary=" + boundary });
+      };
+      const permissions = { Camera: "camera", Microphone: "microphone", Location: "geolocation", Notifications: "notifications" };
 
       const worker = URL.createObjectURL(new Blob([
         'import { initSync, work } from "' + location.origin + '{{script}}";',
@@ -72,17 +182,78 @@
         },
 
         async photo(source) {
-          const image = new Image();
-          image.src = URL.createObjectURL(await pick(source));
-          await image.decode();
-          const scale = Math.min(1, 2048 / Math.max(image.width, image.height));
-          const canvas = Object.assign(document.createElement("canvas"), { width: image.width * scale, height: image.height * scale });
-          const context = canvas.getContext("2d");
-          context.fillStyle = "white";
-          context.fillRect(0, 0, canvas.width, canvas.height);
-          context.drawImage(image, 0, 0, canvas.width, canvas.height);
-          URL.revokeObjectURL(image.src);
-          return URL.createObjectURL(await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9)));
+          const capture = source === "Camera" ? { capture: "environment" } : {};
+          const [file] = await pick({ accept: "image/*", ...capture });
+          return give(await draw(file, "image/jpeg", 2048));
+        },
+
+        async check(permission) {
+          const status = await navigator.permissions.query({ name: permissions[permission] }).catch(() => null);
+          return { granted: "granted", denied: "blocked" }[status?.state] ?? "unasked";
+        },
+
+        async disk(action) {
+          const [[name, input]] = Object.entries(JSON.parse(action));
+          try {
+            return await actions[name](input) ?? "";
+          } catch (error) {
+            throw error.name === "NotFoundError" ? "missing" : message(error);
+          }
+        },
+
+        async choose(wanted) {
+          const { kinds, many } = JSON.parse(wanted);
+          const files = await pick({ accept: kinds.join(","), multiple: many });
+          return JSON.stringify(files.map((file) => (
+            { name: file.name, address: give(file), kind: file.type || "application/octet-stream", size: file.size }
+          )));
+        },
+
+        async share(wanted) {
+          const { text, link, files } = JSON.parse(wanted);
+          const named = async (address) => {
+            const file = await open_file(address);
+            return file instanceof File ? file : new File([file], "photo.jpg", { type: file.type });
+          };
+          const content = {
+            ...(text !== null && { text }),
+            ...(link !== null && { url: link }),
+            ...(files.length > 0 && { files: await Promise.all(files.map(named)) }),
+          };
+          if (!navigator.canShare?.(content)) throw "unavailable";
+          await navigator.share(content).catch((error) => {
+            throw error.name === "AbortError" ? "cancelled" : "unavailable";
+          });
+          return "";
+        },
+
+        async copy(clip) {
+          const { Text, Image } = JSON.parse(clip);
+          if (Text !== undefined) {
+            await navigator.clipboard.writeText(Text);
+          } else {
+            const image = open_file(Image).then((file) => draw(file, "image/png"));
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
+          }
+          return "";
+        },
+
+        async paste() {
+          const items = await navigator.clipboard.read().catch(async () => { throw await refused("clipboard-read"); });
+          const find = async (wanted) => {
+            for (const item of items) {
+              const type = item.types.find((type) => type.startsWith(wanted));
+              if (type) return item.getType(type);
+            }
+          };
+          const text = await (await find("text/plain"))?.text();
+          const image = text ? undefined : await find("image/");
+          return JSON.stringify(text ? { Text: text } : image ? { Image: give(image) } : null);
+        },
+
+        network() {
+          if (!navigator.onLine) return "Offline";
+          return { wifi: "Wifi", cellular: "Mobile" }[navigator.connection?.type] ?? "Other";
         },
 
         locate: () => new Promise((resolve, reject) => {
@@ -106,14 +277,52 @@
           return "";
         },
 
-        async form(names, addresses, body) {
-          const boundary = "natif-" + Date.now();
-          const part = (name, type, content) =>
-            ["--" + boundary + '\r\nContent-Disposition: form-data; name="' + name + "\r\nContent-Type: " + type + "\r\n\r\n", content, "\r\n"];
-          const files = await Promise.all(addresses.map(async (address) => (await fetch(address)).blob()));
-          const parts = files.flatMap((file, index) => part(names[index] + '"; filename="photo.jpg"', "image/jpeg", file));
-          if (body !== undefined) parts.push(...part('data"', "application/json", body));
-          return new Blob([...parts, "--" + boundary + "--\r\n"], { type: "multipart/form-data; boundary=" + boundary });
+        async load(id, request) {
+          const { method, url, headers, body, files, timeout } = JSON.parse(request);
+          const call = new XMLHttpRequest();
+          calls.set(id, call);
+          const has_files = files.length > 0;
+          let timer;
+          try {
+            const data = has_files ? await form(files, body) : body && await content(body);
+            if (!calls.has(id)) throw "cancelled";
+            return await new Promise((resolve, reject) => {
+              const moving = () => {
+                clearTimeout(timer);
+                timer = setTimeout(() => {
+                  reject("timeout");
+                  call.abort();
+                }, Math.min(timeout, 2 ** 31 - 1));
+              };
+              call.open(method, url);
+              call.responseType = "arraybuffer";
+              for (const [name, value] of headers) {
+                if (!has_files || name.toLowerCase() !== "content-type") call.setRequestHeader(name, value);
+              }
+              call.onreadystatechange = call.onprogress = moving;
+              if (has_files || (body && body.Text === undefined)) call.upload.onprogress = moving;
+              call.onerror = () => reject("Network error");
+              call.onabort = () => reject("cancelled");
+              call.onload = () => {
+                const lines = call.getAllResponseHeaders().split("\r\n").filter(Boolean);
+                const received = lines.map((line) => [line.slice(0, line.indexOf(":")).toLowerCase(), line.slice(line.indexOf(":") + 2)]);
+                resolve({ status: call.status, headers: JSON.stringify(received), body: new Uint8Array(call.response) });
+              };
+              call.send(data);
+              moving();
+            });
+          } catch (error) {
+            throw message(error);
+          } finally {
+            clearTimeout(timer);
+            calls.delete(id);
+          }
+        },
+
+        abort(id) {
+          const call = calls.get(id);
+          calls.delete(id);
+          call?.abort();
         },
 
         wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
@@ -172,6 +381,18 @@
 
         show_image,
 
+        async show_file(image, address) {
+          image.dataset.file = address;
+          try {
+            const source = URL.createObjectURL(await open_file(address));
+            if (image.dataset.file !== address) return URL.revokeObjectURL(source);
+            image.src = source;
+            image.addEventListener("load", () => URL.revokeObjectURL(source), { once: true });
+          } catch (error) {
+            console.error("The image " + address + " cannot be shown: " + message(error));
+          }
+        },
+
         limit(field, composing) {
           const { max, whole } = field.dataset;
           const allowed = (text) => [...(whole === undefined ? text : text.replace(/[^0-9]/g, ""))];
@@ -188,6 +409,16 @@
           return true;
         },
       };
+
+      let network = natif.network();
+      const follow_network = () => {
+        if (natif.network() === network) return;
+        network = natif.network();
+        dispatchEvent(new Event("network"));
+      };
+      addEventListener("online", follow_network);
+      addEventListener("offline", follow_network);
+      navigator.connection?.addEventListener("change", follow_network);
 
       addEventListener("touchstart", ({ target, touches }) => {
         const page = target.closest("[data-refreshable]:not([data-refreshing])");

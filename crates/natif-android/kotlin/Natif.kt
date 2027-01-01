@@ -44,14 +44,18 @@ object Natif {
     @JvmStatic private external fun selected(tab: Int)
     @JvmStatic external fun open(path: ByteArray)
     @JvmStatic external fun resized(width: Float)
-    @JvmStatic private external fun fetched(id: Int, status: Int, body: ByteArray)
+    @JvmStatic external fun network(kind: Int)
+    @JvmStatic external fun active(on: Boolean)
+    @JvmStatic private external fun fetched(id: Int, status: Int, headers: ByteArray, body: ByteArray)
     @JvmStatic private external fun answered(alert: Int, button: Int)
 
     fun launch(app: Application): Boolean {
         if (Storage.app != null) return false
         Storage.app = app
         Device.photos.deleteRecursively()
+        Files.picked.deleteRecursively()
         start()
+        Device.watchNetwork()
         return true
     }
 
@@ -154,6 +158,13 @@ object Natif {
             "ClosePanel" -> panel = null
             "Alert" -> alerts.add(fields)
             "Ask" -> Device.ask(items[0] as Int, items[1] as String)
+            "Check" -> Device.check(items[0] as Int, items[1] as String)
+            "Settings" -> Device.settings(data as Int)
+            "Disk" -> (items[1] as JSONObject).entry { action, it -> Files.disk(items[0] as Int, action, it) }
+            "Pick" -> Files.pick(items[0] as Int, items[1] as JSONObject)
+            "Share" -> Files.share(items[0] as Int, items[1] as JSONObject)
+            "Copy" -> (items[1] as JSONObject).entry { kind, it -> Files.copy(items[0] as Int, kind, it as String) }
+            "Paste" -> Files.paste(data as Int)
             "Photo" -> Device.photo(items[0] as Int, items[1] as String)
             "Locate" -> Device.locate(data as Int)
             "Link" -> Device.link(items[0] as Int, items[1] as String)
@@ -169,9 +180,10 @@ object Natif {
             "Call" -> Native.call(items[0] as Int, items[1] as String, items[2] as String)
             "Listen" -> Native.listen(items[0] as Int, items[1] as String, items[2] as String)
             "Unlisten" -> Native.stop(data as Int)
-            "Fetch" -> Network.fetch(items[1] as JSONObject) { status, body ->
-                main.post { fetched(items[0] as Int, status, body) }
+            "Fetch" -> Network.fetch(items[0] as Int, items[1] as JSONObject) { status, headers, body ->
+                main.post { fetched(items[0] as Int, status, headers, body) }
             }
+            "Abort" -> Network.abort(data as Int)
         }
     }
 
@@ -189,4 +201,4 @@ internal fun <T> JSONArray.items() = List(length()) { get(it) as T }
 
 internal fun JSONObject.text(name: String) = if (isNull(name)) null else getString(name)
 
-private fun JSONObject.entry(action: (String, Any) -> Unit) = keys().next().let { action(it, get(it)) }
+internal fun JSONObject.entry(action: (String, Any) -> Unit) = keys().next().let { action(it, get(it)) }

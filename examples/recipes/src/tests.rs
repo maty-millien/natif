@@ -90,6 +90,9 @@ fn a_recipe_is_sent_with_its_photo() {
     app.slide("Time", 20.0);
     app.tap("Send");
     let request = app.answer("/recipes/add", 201, json!({ "id": 51 }));
-    assert_eq!(request.files, [("photo".into(), "photo.jpg".into())]);
+    let [photo] = &request.files[..] else {
+        panic!("one photo is expected");
+    };
+    assert_eq!((&*photo.field, &*photo.address), ("photo", "photo.jpg"));
     app.expect("The server gave it number 51.");
 }

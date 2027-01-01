@@ -1,3 +1,5 @@
 <paths>
     <cache-path name="photos" path="photos/" />
+    <cache-path name="picked" path="picked/" />
+    <files-path name="files" path="files/" />
 </paths>

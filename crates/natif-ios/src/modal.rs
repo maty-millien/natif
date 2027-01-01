@@ -95,7 +95,7 @@ impl App {
         self.add_modal(controller.into_super());
     }
 
-    fn add_modal(&'static self, modal: Retained<UIViewController>) {
+    pub fn add_modal(&'static self, modal: Retained<UIViewController>) {
         self.modals.borrow_mut().push_back(modal);
         later(|| self.show_modals());
     }
@@ -131,9 +131,13 @@ impl App {
         modal.dismissViewControllerAnimated_completion(true, Some(&done));
     }
 
-    fn show_modals(&'static self) {
+    pub fn show_modals(&'static self) {
         later(|| self.focus_waiting());
         let top = self.top();
+        if let Some(moving) = top.transitionCoordinator() {
+            let done = RcBlock::new(|_| later(|| self.show_modals()));
+            moving.animateAlongsideTransition_completion(None, Some(&done));
+        }
         if self.modal.borrow().is_some() || top.isBeingPresented() || top.isBeingDismissed() {
             return;
         }

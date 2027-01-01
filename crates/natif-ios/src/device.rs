@@ -25,7 +25,7 @@ const LOCATION_TIMEOUT: f64 = 15.0;
 const PHOTO_SIDE: f64 = 2048.0;
 const PHOTO_QUALITY: f64 = 0.85;
 
-type Answer = Result<String, &'static str>;
+pub type Answer<T = String> = Result<T, &'static str>;
 
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -33,7 +33,7 @@ unsafe extern "C" {
     static AVMediaTypeAudio: &'static NSString;
 }
 
-fn reply(id: Id, answer: Answer) {
+pub fn reply(id: Id, answer: Answer) {
     later(move || natif_core::replied(id, answer.map_err(String::from)));
 }
 
@@ -62,10 +62,44 @@ pub fn ask(id: Id, permission: Permission) {
     }
 }
 
+pub fn check(id: Id, permission: Permission) {
+    let media = |media| match capture_status(media) {
+        0 => "unasked",
+        3 => "granted",
+        _ => "blocked",
+    };
+    let state = match permission {
+        Permission::Camera if CAMERA => media(unsafe { AVMediaTypeVideo }),
+        Permission::Microphone if MICROPHONE => media(unsafe { AVMediaTypeAudio }),
+        Permission::Location if LOCATION => {
+            match unsafe { CLLocationManager::new().authorizationStatus() } {
+                CLAuthorizationStatus::NotDetermined => "unasked",
+                CLAuthorizationStatus::Denied | CLAuthorizationStatus::Restricted => "blocked",
+                _ => "granted",
+            }
+        }
+        Permission::Notifications if NOTIFICATIONS => {
+            return notification_status(move |status| {
+                let state = match status {
+                    UNAuthorizationStatus::NotDetermined => "unasked",
+                    UNAuthorizationStatus::Denied => "blocked",
+                    _ => "granted",
+                };
+                reply(id, Ok(state.into()));
+            });
+        }
+        _ => "undeclared",
+    };
+    reply(id, Ok(state.into()));
+}
+
+fn capture_status(media: &NSString) -> NSInteger {
+    unsafe { msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: media] }
+}
+
 fn capture(media: &NSString, done: impl Fn(Answer) + 'static) {
     let device = class!(AVCaptureDevice);
-    let status: NSInteger = unsafe { msg_send![device, authorizationStatusForMediaType: media] };
-    match status {
+    match capture_status(media) {
         0 => {
             let block = RcBlock::new(move |answer: Bool| done(granted(answer)));
             unsafe {
@@ -78,26 +112,28 @@ fn capture(media: &NSString, done: impl Fn(Answer) + 'static) {
 }
 
 fn notifications(id: Id) {
-    let center = UNUserNotificationCenter::currentNotificationCenter();
     let request = RcBlock::new(move |answer, _| reply(id, granted(answer)));
-    let asked = center.clone();
-    center.getNotificationSettingsWithCompletionHandler(&RcBlock::new(
-        move |settings: std::ptr::NonNull<UNNotificationSettings>| match unsafe {
-            settings.as_ref()
-        }
-        .authorizationStatus()
-        {
-            UNAuthorizationStatus::NotDetermined => asked
+    notification_status(move |status| match status {
+        UNAuthorizationStatus::NotDetermined => {
+            UNUserNotificationCenter::currentNotificationCenter()
                 .requestAuthorizationWithOptions_completionHandler(
                     UNAuthorizationOptions::Alert
                         | UNAuthorizationOptions::Badge
                         | UNAuthorizationOptions::Sound,
                     &request,
-                ),
-            UNAuthorizationStatus::Denied => reply(id, Err("blocked")),
-            _ => reply(id, Ok(String::new())),
-        },
-    ));
+                )
+        }
+        UNAuthorizationStatus::Denied => reply(id, Err("blocked")),
+        _ => reply(id, Ok(String::new())),
+    });
+}
+
+fn notification_status(done: impl Fn(UNAuthorizationStatus) + 'static) {
+    let read = RcBlock::new(move |settings: std::ptr::NonNull<UNNotificationSettings>| {
+        done(unsafe { settings.as_ref() }.authorizationStatus())
+    });
+    UNUserNotificationCenter::currentNotificationCenter()
+        .getNotificationSettingsWithCompletionHandler(&read);
 }
 
 pub fn locate(id: Id) {

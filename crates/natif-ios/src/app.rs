@@ -11,7 +11,7 @@ use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{
     NSArray, NSCache, NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes,
-    NSString, NSTimer, NSURLSession, ns_string,
+    NSString, NSTimer, NSURLSession, NSURLSessionDataTask, ns_string,
 };
 use objc2_ui_kit::*;
 
@@ -19,12 +19,13 @@ use natif_core::{Host, Id, Op, Store, Tab, Theme, Weight};
 
 use crate::events::Events;
 use crate::node::Node;
-use crate::{device, native, net, storage, style};
+use crate::{device, disk, native, net, share, storage, style};
 
 pub struct App {
     pub mtm: MainThreadMarker,
     pub events: Retained<Events>,
     pub session: Retained<NSURLSession>,
+    pub loads: RefCell<HashMap<Id, Option<Retained<NSURLSessionDataTask>>>>,
     pub images: Retained<NSCache<NSString, UIImage>>,
     window: RefCell<Option<Retained<UIWindow>>>,
     pub tabs: Retained<UITabBarController>,
@@ -173,6 +174,7 @@ impl App {
             mtm,
             events,
             session: net::session(),
+            loads: RefCell::default(),
             images: net::image_cache(),
             window: RefCell::default(),
             tabs,
@@ -239,7 +241,18 @@ impl App {
             Op::ClosePanel => self.set_panel(None),
             Op::Alert(alert) => self.alert(alert),
             Op::Fetch(id, request) => net::fetch(id, request),
+            Op::Abort(id) => net::abort(id),
             Op::Ask(id, permission) => device::ask(id, permission),
+            Op::Check(id, permission) => device::check(id, permission),
+            Op::Settings(id) => {
+                let address = unsafe { UIApplicationOpenSettingsURLString };
+                device::open_link(id, &address.to_string());
+            }
+            Op::Disk(id, disk) => disk::run(id, disk),
+            Op::Pick(id, pick) => self.pick_files(id, pick),
+            Op::Share(id, share) => self.share(id, share),
+            Op::Copy(id, clip) => share::copy(id, clip),
+            Op::Paste(id) => share::paste(id),
             Op::Photo(id, source) => device::photo(id, source),
             Op::Locate(id) => device::locate(id),
             Op::Link(id, address) => device::open_link(id, &address),

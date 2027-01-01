@@ -38,7 +38,15 @@ pub enum Op {
     ClosePanel,
     Alert(Alert),
     Fetch(Id, Request),
+    Abort(Id),
     Ask(Id, Permission),
+    Check(Id, Permission),
+    Settings(Id),
+    Disk(Id, Disk),
+    Pick(Id, Pick),
+    Share(Id, Share),
+    Copy(Id, Clip),
+    Paste(Id),
     Photo(Id, PhotoSource),
     Locate(Id),
     Link(Id, String),
@@ -192,14 +200,69 @@ pub struct Request {
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub body: Option<String>,
-    pub files: Vec<(String, String)>,
+    pub body: Option<Body>,
+    pub files: Vec<Upload>,
+    pub timeout: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum Body {
+    Text(String),
+    Base64(String),
+    File(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Upload {
+    pub field: String,
+    pub address: String,
+    pub name: String,
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
-    pub body: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Disk {
+    Read(String),
+    Write { path: String, base64: String },
+    Import { address: String, path: String },
+    List(String),
+    Move { from: String, to: String },
+    Delete(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Pick {
+    pub kinds: Vec<String>,
+    pub many: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Share {
+    pub text: Option<String>,
+    pub link: Option<String>,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Clip {
+    Text(String),
+    Image(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Network {
+    #[default]
+    Wifi,
+    Mobile,
+    Other,
+    Offline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

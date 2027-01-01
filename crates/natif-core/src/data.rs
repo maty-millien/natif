@@ -2,34 +2,56 @@ use std::any::{Any, type_name};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
+use std::future::poll_fn;
 use std::hash::{Hash, Hasher};
-use std::marker::PhantomData;
 use std::mem::take;
+use std::pin::Pin;
 use std::rc::Rc;
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use fnv::FnvHasher;
 use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
-use crate::device::Photo;
+use crate::files::File;
 use crate::list::{List, hash, list};
+use crate::native::{Bytes, decode, encode};
 use crate::nav::{alert, confirm};
 use crate::runtime::{self, State, batch, current_scope, detached, dispose, effect, state};
+use crate::task::answer;
 use crate::view::{AnyView, View, button, col, spinner, text};
-use crate::{Align, Id, Op, Request, Response, Role, Store, style::colors::Muted};
+use crate::{Align, Body, Id, Op, Request, Response, Role, Store, Upload, style::colors::Muted};
 
 pub trait Data: DeserializeOwned + Clone + PartialEq + 'static {}
 impl<T: DeserializeOwned + Clone + PartialEq + 'static> Data for T {}
 
-type Done = Box<dyn FnOnce(Result<Response, String>)>;
+pub trait Loaded: Clone + PartialEq + 'static {}
+impl<T: Clone + PartialEq + 'static> Loaded for T {}
+
+type Done = Box<dyn FnOnce(Result<Response, Error>)>;
 type Change = Rc<dyn Fn(&mut Request)>;
+type Reader<T> = Rc<dyn Fn(&Response) -> Result<T, Error>>;
+type Renewal = Pin<Box<dyn Future<Output = bool>>>;
 
 #[derive(Default)]
 struct Memory {
-    fetches: HashMap<Id, Done>,
+    fetches: HashMap<Id, Fetching>,
+    parked: Option<Vec<(Fetching, Result<Response, String>)>>,
+    renew: Option<Rc<dyn Fn() -> Renewal>>,
+    renewals: u32,
+    in_renewal: bool,
     queries: HashMap<u64, Entry>,
     stored: HashMap<(Store, String), Rc<dyn Any>>,
     before_request: Option<Change>,
     states: States,
+}
+
+struct Fetching {
+    call: Id,
+    request: Request,
+    renewals: u32,
+    is_last: bool,
+    done: Done,
 }
 
 struct Entry {
@@ -58,13 +80,20 @@ pub fn before_request(change: impl Fn(&mut Request) + 'static) {
     with(|memory| memory.before_request = Some(Rc::new(change)));
 }
 
+pub fn renew_login<F: Future<Output = bool> + 'static>(renew: impl Fn() -> F + 'static) {
+    with(|memory| memory.renew = Some(Rc::new(move || Box::pin(renew()))));
+}
+
 #[derive(Clone)]
 pub struct Call<T> {
     request: Request,
-    answer: PhantomData<T>,
+    read: Reader<T>,
+    uses_headers: bool,
 }
 
-fn call<T>(method: &str, url: impl Into<String>) -> Call<T> {
+const TIMEOUT: u32 = 30_000;
+
+pub fn request<T: Data>(method: &str, url: impl Into<String>) -> Call<T> {
     Call {
         request: Request {
             method: method.into(),
@@ -72,48 +101,105 @@ fn call<T>(method: &str, url: impl Into<String>) -> Call<T> {
             headers: vec![],
             body: None,
             files: vec![],
+            timeout: TIMEOUT,
         },
-        answer: PhantomData,
+        read: Rc::new(read),
+        uses_headers: false,
     }
 }
 
-pub fn get<T>(url: impl Into<String>) -> Call<T> {
-    call("GET", url)
+pub fn get<T: Data>(url: impl Into<String>) -> Call<T> {
+    request("GET", url)
 }
 
-pub fn post<T>(url: impl Into<String>) -> Call<T> {
-    call("POST", url)
+pub fn post<T: Data>(url: impl Into<String>) -> Call<T> {
+    request("POST", url)
 }
 
-pub fn put<T>(url: impl Into<String>) -> Call<T> {
-    call("PUT", url)
+pub fn put<T: Data>(url: impl Into<String>) -> Call<T> {
+    request("PUT", url)
 }
 
-pub fn delete<T>(url: impl Into<String>) -> Call<T> {
-    call("DELETE", url)
+pub fn patch<T: Data>(url: impl Into<String>) -> Call<T> {
+    request("PATCH", url)
 }
 
-impl<T> Call<T> {
+pub fn delete<T: Data>(url: impl Into<String>) -> Call<T> {
+    request("DELETE", url)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer<T> {
+    pub data: T,
+    pub status: u16,
+    headers: Vec<(String, String)>,
+}
+
+impl<T> Answer<T> {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let mut headers = self.headers.iter();
+        let (_, value) = headers.find(|(known, _)| known.eq_ignore_ascii_case(name))?;
+        Some(value)
+    }
+}
+
+impl<T: 'static> Call<T> {
+    pub fn response(self) -> Call<Answer<T>> {
+        let Self { request, read, .. } = self;
+        let read = move |response: &Response| {
+            Ok(Answer {
+                data: read(response)?,
+                status: response.status,
+                headers: response.headers.clone(),
+            })
+        };
+        Call {
+            request,
+            read: Rc::new(read),
+            uses_headers: true,
+        }
+    }
+
+    pub fn timeout(mut self, milliseconds: u32) -> Self {
+        self.request.timeout = milliseconds;
+        self
+    }
+
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.request.headers.push((name.into(), value.into()));
         self
     }
 
-    pub fn file(mut self, name: impl Into<String>, photo: Photo) -> Self {
-        self.request.files.push((name.into(), photo.into()));
+    pub fn file(mut self, field: impl Into<String>, file: impl Into<File>) -> Self {
+        self.request.files.push(file.into().upload(field.into()));
         self
     }
 
-    pub fn json(mut self, body: &impl Serialize) -> Self {
+    pub fn json(self, body: &impl Serialize) -> Self {
         let body = serde_json::to_string(body).expect("the body cannot be written in JSON");
+        self.body(Body::Text(body), "application/json")
+    }
+
+    pub fn bytes(self, bytes: Bytes, kind: &str) -> Self {
+        self.body(Body::Base64(BASE64_STANDARD.encode(bytes.0)), kind)
+    }
+
+    pub fn body_file(self, file: impl Into<File>) -> Self {
+        let file = file.into();
+        let kind = file.kind().to_string();
+        self.body(Body::File(file.into()), &kind)
+    }
+
+    fn body(mut self, body: Body, kind: &str) -> Self {
         self.request.body = Some(body);
-        self.header("Content-Type", "application/json")
+        self.header("Content-Type", kind)
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     Offline,
+    Timeout,
     Status(u16, String),
     Unreadable(String),
 }
@@ -122,15 +208,24 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Offline => write!(f, "The server cannot be reached. Check your connection."),
+            Self::Timeout => write!(f, "The server took too long to answer."),
             Self::Status(status, _) => write!(f, "The server answered with an error ({status})."),
             Self::Unreadable(_) => write!(f, "The answer of the server could not be read."),
         }
     }
 }
 
-fn decode<T: Data>(body: &str) -> Result<T, Error> {
-    let body = if body.is_empty() { "null" } else { body };
-    serde_json::from_str(body).map_err(|error| Error::Unreadable(error.to_string()))
+fn read<T: Data>(response: &Response) -> Result<T, Error> {
+    let mut raw = None::<T>;
+    if let Some(raw) = (&mut raw as &mut dyn Any).downcast_mut::<Option<Bytes>>() {
+        *raw = Some(Bytes(response.body.clone()));
+    }
+    let body: &[u8] = match response.body.as_slice() {
+        b"" => b"null",
+        body => body,
+    };
+    let data = raw.map_or_else(|| serde_json::from_slice(body), Ok);
+    data.map_err(|error| Error::Unreadable(error.to_string()))
 }
 
 fn prepared(mut request: Request) -> Request {
@@ -140,22 +235,114 @@ fn prepared(mut request: Request) -> Request {
     request
 }
 
-fn fetch(request: Request, done: impl FnOnce(Result<String, Error>) + 'static) {
+fn launch(request: Request, done: impl FnOnce(Result<Response, Error>) + 'static) -> Id {
+    let call = runtime::new_id();
+    dispatch(Fetching {
+        call,
+        request,
+        renewals: 0,
+        is_last: with(|memory| memory.in_renewal),
+        done: Box::new(done),
+    });
+    call
+}
+
+fn dispatch(mut fetching: Fetching) {
     let id = runtime::new_id();
-    let done = move |result: Result<Response, String>| {
-        done(match result {
-            Ok(Response { status, body }) if (200..300).contains(&status) => Ok(body),
-            Ok(Response { status, body }) => Err(Error::Status(status, body)),
-            Err(_) => Err(Error::Offline),
-        })
-    };
-    with(|memory| memory.fetches.insert(id, Box::new(done)));
-    batch(|| runtime::send(Op::Fetch(id, prepared(request))));
+    let request = prepared(fetching.request.clone());
+    with(|memory| {
+        fetching.renewals = memory.renewals;
+        memory.fetches.insert(id, fetching);
+    });
+    batch(|| runtime::send(Op::Fetch(id, request)));
+}
+
+fn abort(call: Id) {
+    let (fetching, _parked) = with(|memory| {
+        let mut fetches = memory.fetches.iter();
+        let id = fetches.find_map(|(id, fetching)| (fetching.call == call).then_some(*id));
+        let fetching = id.and_then(|id| Some((id, memory.fetches.remove(&id)?)));
+        let parked = memory.parked.as_mut().and_then(|parked| {
+            let index = parked
+                .iter()
+                .position(|(fetching, _)| fetching.call == call)?;
+            Some(parked.remove(index))
+        });
+        (fetching, parked)
+    });
+    if let Some((id, _)) = fetching {
+        batch(|| runtime::send(Op::Abort(id)));
+    }
+}
+
+pub async fn fetch<T: 'static>(call: Call<T>) -> Result<T, Error> {
+    let Call { request, read, .. } = call;
+    let response = answer(|done| {
+        let call = launch(request, done);
+        runtime::on_cleanup(move || abort(call));
+    })
+    .await;
+    read(&response?)
 }
 
 pub fn fetched(id: Id, result: Result<Response, String>) {
-    if let Some(done) = with(|memory| memory.fetches.remove(&id)) {
-        done(result);
+    let Some(mut fetching) = with(|memory| memory.fetches.remove(&id)) else {
+        return;
+    };
+    let is_refused = matches!(&result, Ok(response) if response.status == 401);
+    let renew = with(|memory| memory.renew.clone());
+    let Some(renew) = renew.filter(|_| is_refused && !fetching.is_last) else {
+        return (fetching.done)(outcome(result));
+    };
+    fetching.is_last = true;
+    if with(|memory| memory.renewals) > fetching.renewals {
+        return dispatch(fetching);
+    }
+    let is_first = with(|memory| {
+        let is_first = memory.parked.is_none();
+        let parked = memory.parked.get_or_insert_default();
+        parked.push((fetching, result));
+        is_first
+    });
+    if is_first {
+        detached(|| {
+            runtime::spawn(async move {
+                let mut renewal = None::<Renewal>;
+                let is_renewed = poll_fn(move |context| {
+                    with(|memory| memory.in_renewal = true);
+                    let renewal = renewal.get_or_insert_with(|| renew());
+                    let step = renewal.as_mut().poll(context);
+                    with(|memory| memory.in_renewal = false);
+                    step
+                });
+                resume(is_renewed.await);
+            })
+        });
+    }
+}
+
+fn resume(is_renewed: bool) {
+    let parked = with(|memory| {
+        memory.renewals += u32::from(is_renewed);
+        memory.parked.take()
+    });
+    for (fetching, refusal) in parked.into_iter().flatten() {
+        match is_renewed {
+            true => dispatch(fetching),
+            false => (fetching.done)(outcome(refusal)),
+        }
+    }
+}
+
+fn outcome(result: Result<Response, String>) -> Result<Response, Error> {
+    match result {
+        Ok(response) if (200..300).contains(&response.status) => Ok(response),
+        Ok(Response { status, body, .. }) => {
+            let body = String::from_utf8_lossy(&body).into_owned();
+            Err(Error::Status(status, body))
+        }
+        Err(error) if error == "timeout" => Err(Error::Timeout),
+        Err(_) => Err(Error::Offline),
     }
 }
 
@@ -232,6 +419,8 @@ struct Shared<T> {
     load: State<Load<()>>,
     data: State<Option<T>>,
     kept: State<bool>,
+    read: State<Reader<T>>,
+    uses_headers: bool,
 }
 
 impl<T> Copy for Shared<T> {}
@@ -254,12 +443,11 @@ impl<T> Clone for Query<T> {
     }
 }
 
-pub fn query<T: Data>(call: Call<T>) -> Query<T> {
-    let request = call.request;
-    let file = file(&prepared(request.clone()));
+pub fn query<T: Loaded>(call: Call<T>) -> Query<T> {
+    let file = file(&prepared(call.request.clone()));
     let key = hash((type_name::<T>(), &file));
     if !with(|memory| memory.queries.contains_key(&key)) {
-        detached(|| runtime::scoped(|| start::<T>(key, file, request)));
+        detached(|| runtime::scoped(|| start(key, file, call)));
     }
     let shared = with(|memory| {
         let entry = memory.queries.get_mut(&key)?;
@@ -274,29 +462,36 @@ pub fn query<T: Data>(call: Call<T>) -> Query<T> {
     }
 }
 
-fn start<T: Data>(key: u64, file: String, request: Request) {
+fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
+    let Call {
+        request,
+        read,
+        uses_headers,
+    } = call;
     let shared = Shared {
         load: state(Load::Loading),
         data: state(None::<T>),
         kept: state(false),
+        read: state(read),
+        uses_headers,
     };
     let address = address(&request.url);
     let name = file.clone();
-    let latest = Rc::new(Cell::new(0));
+    let running = Rc::new(Cell::new(None));
+    let last = running.clone();
+    runtime::on_cleanup(move || last.take().into_iter().for_each(abort));
     let reload = Rc::new(move || {
-        let turn = latest.get() + 1;
-        latest.set(turn);
+        running.take().into_iter().for_each(abort);
         if shared.load.peek() != Load::Ready(()) {
             shared.load.set(Load::Loading);
         }
-        let (latest, name) = (latest.clone(), name.clone());
-        fetch(request.clone(), move |result| {
-            if latest.get() == turn && shared.load.is_alive() {
-                receive(&name, shared, result);
-                let waiting = with(|memory| Some(take(&mut memory.queries.get_mut(&key)?.waiting)));
-                waiting.into_iter().flatten().for_each(|done| done());
-            }
+        let name = name.clone();
+        let call = launch(request.clone(), move |result| {
+            receive(&name, shared, result);
+            let waiting = with(|memory| Some(take(&mut memory.queries.get_mut(&key)?.waiting)));
+            waiting.into_iter().flatten().for_each(|done| done());
         });
+        running.set(Some(call));
     });
     let entry = Entry {
         shared: Rc::new(shared),
@@ -311,13 +506,14 @@ fn start<T: Data>(key: u64, file: String, request: Request) {
     reload();
 }
 
-fn receive<T: Data>(file: &str, shared: Shared<T>, result: Result<String, Error>) {
-    match result.and_then(|body| Ok((decode(&body)?, body))) {
-        Ok((data, body)) => {
+fn receive<T: Loaded>(file: &str, shared: Shared<T>, result: Result<Response, Error>) {
+    let read = shared.read.peek();
+    match result.and_then(|response| Ok((read(&response)?, response))) {
+        Ok((data, response)) => {
             shared.data.set(Some(data));
             shared.load.set(Load::Ready(()));
             if shared.kept.peek() {
-                keep_copy(file, &body);
+                keep_copy(file, response, shared.uses_headers);
             }
         }
         Err(error) => {
@@ -336,13 +532,50 @@ fn copies() -> State<Vec<String>> {
 }
 
 fn file(request: &Request) -> String {
+    #[derive(Serialize)]
+    struct Key<'a> {
+        method: &'a str,
+        url: &'a str,
+        headers: &'a [(String, String)],
+        body: Option<Value>,
+        files: &'a [Upload],
+    }
+    let body = request.body.as_ref().map(|body| match body {
+        Body::Text(text) => json!(text),
+        body => json!(body),
+    });
+    let key = Key {
+        method: &request.method,
+        url: &request.url,
+        headers: &request.headers,
+        body,
+        files: &request.files,
+    };
     let mut hasher = FnvHasher::default();
-    hasher.write(&serde_json::to_vec(request).unwrap_or_default());
+    hasher.write(encode(&key).as_bytes());
     format!("natif-copy-{:x}", hasher.finish())
 }
 
-fn keep_copy(file: &str, body: &str) {
-    runtime::save(Store::Plain, file, Some(body));
+const FULL_COPY: &str = "natif-full-copy:";
+
+type FullCopy = (u16, Vec<(String, String)>, Result<String, Bytes>);
+
+fn keep_copy(file: &str, response: Response, uses_headers: bool) {
+    let Response {
+        status,
+        mut headers,
+        body,
+    } = response;
+    let copy = match String::from_utf8(body) {
+        Ok(text) if !uses_headers => text,
+        body => {
+            headers.retain(|(name, _)| uses_headers && !is_private(name));
+            let body = body.map_err(|error| Bytes(error.into_bytes()));
+            let copy: FullCopy = (status, headers, body);
+            format!("{FULL_COPY}{}", encode(&copy))
+        }
+    };
+    runtime::save(Store::Plain, file, Some(&copy));
     copies().update(|copies| {
         copies.retain(|copy| copy != file);
         copies.push(file.into());
@@ -350,6 +583,24 @@ fn keep_copy(file: &str, body: &str) {
             runtime::save(Store::Plain, &copies.remove(0), None);
         }
     });
+}
+
+fn is_private(header: &str) -> bool {
+    let name = header.to_lowercase();
+    name == "set-cookie" || name == "authorization" || name.contains("token")
+}
+
+fn read_copy(file: &str) -> Option<Response> {
+    let copy = runtime::load(Store::Plain, file)?;
+    let (status, headers, body) = match copy.strip_prefix(FULL_COPY) {
+        Some(copy) => decode::<FullCopy>(copy).ok()?,
+        None => (200, vec![], Ok(copy)),
+    };
+    Some(Response {
+        status,
+        headers,
+        body: body.map_or_else(|bytes| bytes.0, String::into_bytes),
+    })
 }
 
 pub fn delete_offline_copies() {
@@ -387,14 +638,20 @@ impl<T> Query<T> {
     }
 }
 
-impl<T: Data> Query<T> {
+impl<T: Loaded> Query<T> {
     pub fn keep_offline(self) -> Self {
-        let Shared { load, data, kept } = self.shared;
+        let Shared {
+            load,
+            data,
+            kept,
+            read,
+            ..
+        } = self.shared;
         kept.set(true);
         if load.peek() == Load::Loading
             && let Some(file) = with(|memory| Some(memory.queries.get(&self.key)?.file.clone()))
-            && let Some(body) = runtime::load(Store::Plain, &file)
-            && let Ok(copy) = decode(&body)
+            && let Some(copy) = read_copy(&file)
+            && let Ok(copy) = (read.peek())(&copy)
         {
             data.set(Some(copy));
             load.set(Load::Ready(()));
@@ -473,7 +730,7 @@ struct Plan<T> {
 
 pub struct Sender<T> {
     plan: State<Plan<T>>,
-    sending: State<bool>,
+    running: State<Option<Id>>,
 }
 
 impl<T> Copy for Sender<T> {}
@@ -483,7 +740,7 @@ impl<T> Clone for Sender<T> {
     }
 }
 
-pub fn send<T: Data>(call: impl Fn() -> Call<T> + 'static) -> Sender<T> {
+pub fn send<T: Loaded>(call: impl Fn() -> Call<T> + 'static) -> Sender<T> {
     let plan = state(Plan {
         call: Rc::new(call),
         refreshes: vec![],
@@ -492,19 +749,21 @@ pub fn send<T: Data>(call: impl Fn() -> Call<T> + 'static) -> Sender<T> {
     });
     let sender = Sender {
         plan,
-        sending: state(false),
+        running: state(None),
     };
     sender.failed(move |error| {
         let message = error.to_string();
-        if let Error::Unreadable(_) = error {
-            return alert("Sent, with a problem", message);
-        }
+        let title = match error {
+            Error::Unreadable(_) => return alert("Sent, with a problem", message),
+            Error::Timeout => "No answer",
+            _ => "Not sent",
+        };
         let retry = move || sender.start();
-        confirm("Not sent", message, "Try again", Role::Normal, retry);
+        confirm(title, message, "Try again", Role::Normal, retry);
     })
 }
 
-impl<T: Data> Sender<T> {
+impl<T: Loaded> Sender<T> {
     fn change(self, change: impl FnOnce(&mut Plan<T>)) -> Self {
         self.plan.update(change);
         self
@@ -523,28 +782,38 @@ impl<T: Data> Sender<T> {
     }
 
     pub fn sending(self) -> bool {
-        self.sending.get()
+        self.running.get().is_some()
+    }
+
+    pub fn cancel(self) {
+        if self.running.is_alive()
+            && let Some(call) = self.running.peek()
+        {
+            abort(call);
+            self.running.set(None);
+        }
     }
 
     pub fn start(self) {
-        if !self.sending.is_alive() || self.sending.peek() {
+        if !self.running.is_alive() || self.running.peek().is_some() {
             return;
         }
-        self.sending.set(true);
         let plan = self.plan.peek();
-        fetch((plan.call)().request, move |result| {
-            let result = result.and_then(|body| decode(&body));
+        let Call { request, read, .. } = (plan.call)();
+        let call = launch(request, move |result| {
+            let result = result.and_then(|response| read(&response));
             if !matches!(result, Err(Error::Offline | Error::Status(..))) {
                 refresh(&plan.refreshes);
             }
-            if self.sending.is_alive() {
-                self.sending.set(false);
+            if self.running.is_alive() {
+                self.running.set(None);
                 match result {
                     Ok(data) => (plan.then)(data),
                     Err(error) => (plan.failed)(error),
                 }
             }
         });
+        self.running.set(Some(call));
     }
 }
 

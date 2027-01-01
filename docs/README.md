@@ -313,15 +313,37 @@ fn recipe(id: u64) -> Call<Recipe> {
 
 | Need | Code |
 |---|---|
-| Describe a request | `get`, `post`, `put` or `delete`, then `.json(&body)` and `.header(name, value)` |
+| Describe a request | `get`, `post`, `put`, `patch`, `delete` or `request("PURGE", url)`, then `.json(&body)` and `.header(name, value)` |
+| Send files or raw data | `.file("photo", file)` for a form, `.body_file(file)` or `.bytes(Bytes(data), "image/png")` for the whole body |
+| Receive raw data | A `Call<Bytes>` |
+| Read the headers of the answer | `call.response()` gives an `Answer`, with `data`, `status` and `header("ETag")` |
+| Change the time limit | `.timeout(5000)`, in milliseconds. By default, 30 seconds without any data |
 | Load and show | `query(call).show(view)` or `.list(items, key, row)` |
 | Keep a copy for offline use | `query(call).keep_offline()` |
 | Replace the loading or error screen | `.loading(view)`, `.error(view)`, or `.states(States::new()...)` for the whole app |
 | Handle each case yourself | `.state()` gives `Loading`, `Failed(error)` or `Ready(data)` |
 | Reload by pulling the page down | `screen(...).refreshes(query)`, once per query, or `.on_refresh(\|\| async { ... })` for other work |
 | Send | `send(move \|\| call).refreshes(call).then(...).failed(...)`, then `.start()` |
+| Stop a send | `.cancel()`. Neither `then` nor `failed` runs |
+| Wait for an answer in async code | `fetch(call).await`, inside `spawn` |
 | Add a login token | `before_request(\|request\| ...)` |
+| Renew a login token | `renew_login(\|\| async { ... })`, which gives `true` if it worked |
+| Know if the device is online | `is_online()`, or `network()` for `Wifi`, `Mobile`, `Other` or `Offline` |
 
+```rust
+renew_login(move || async move {
+    match fetch(post::<String>("https://example.com/renew")).await {
+        Ok(new) => {
+            token.set(Some(new));
+            true
+        }
+        Err(_) => false,
+    }
+});
+```
+
+- When the server answers 401, natif renews the token once, even if several requests fail together, then sends each request once more. If that fails too, the app receives the 401.
+- A request stops by itself when no page needs its data any more.
 - The data type needs `Clone`, `PartialEq` and `Deserialize`.
 - Create the query outside `move ||`.
 - In `before_request`, check `request.url` first, so that the token only goes to your own server.
@@ -356,11 +378,14 @@ button("Calculate", move || {
 | Run once later, or repeat | `after(500, \|\| ...)`, `every(1000, \|\| ...)` |
 | React to a change | `effect(move \|\| ...)` runs now, then each time a value it reads with `get` changes |
 | Run code when a view appears or leaves | `.on_open(\|\| ...)` and `.on_close(\|\| ...)`, after the other settings |
+| Run code when the page is shown or hidden | `on_page_shown(\|\| ...)` and `on_page_hidden(\|\| ...)`, inside the page |
+| Know if the app is in the background | `app_state()`, or `on_app_state(\|state\| ...)` to run code at each change |
 
 - Times are in milliseconds.
 - Everything stops when its page or view closes. A calculation already started finishes, but its result is dropped.
 - `background` takes a function, or a closure that uses no outside value. Its input and result need `Serialize` and `Deserialize`.
 - All sections open at launch, and a page stays open while another one is above it.
+- A page is hidden when another page or section covers it, when the app goes to the background, and when it closes. A panel does not hide it.
 - In tests, `app.wait(500)` moves the clock forward.
 
 </details>
@@ -565,7 +590,37 @@ An extension is an ordinary Rust package, added to `[dependencies]`. It has the 
 </details>
 
 <details>
-<summary><b>Camera, location, notifications and links</b></summary>
+<summary><b>Files</b></summary>
+
+An app has its own folder of files. Paths are relative, such as `"notes/first.txt"`, and missing folders are created.
+
+```rust
+spawn(async move {
+    match write_text("notes/first.txt", "Hello").await {
+        Ok(()) => saved.set(true),
+        Err(error) => alert("Not saved", error.to_string()),
+    }
+});
+```
+
+| Need | Code |
+|---|---|
+| Read | `read_text(path)`, or `read_file(path)` for `Bytes` |
+| Write | `write_text(path, text)`, `write_file(path, bytes)` |
+| Organize | `list_files(folder)`, `move_file(from, to)`, `delete_file(path)` |
+| Choose a file of the device | `choose_file(&["application/pdf"], \|result\| ...)`, or `choose_files` for several. An empty list accepts every kind |
+| Keep a chosen file or a photo | `keep_file(file, "photos/cat.jpg")` |
+| Show, send or share a file of the app | `app_file(path)`, for example `image(app_file("photos/cat.jpg"))` |
+
+- Except for `choose_file`, `choose_files` and `app_file`, these functions need `.await`, and their result can be a `FileError`.
+- In `list_files`, the name of a folder ends with `/`. `list_files("")` lists the main folder.
+- `delete_file` on a folder also deletes what it contains.
+- A chosen file has a `name()`, a `kind()` and a `size()`, which can be unknown. Keep it in the app if you need it after the app closes.
+
+</details>
+
+<details>
+<summary><b>Camera, location, notifications, sharing and links</b></summary>
 
 Declare what the app needs, with the reason shown to users.
 
@@ -582,6 +637,11 @@ location = "Show the shops near you"
 | Get the position | `location(\|result\| ...)` | `location` |
 | Only ask the user | `ask(Permission::Notifications, \|result\| ...)` | `camera`, `microphone`, `location` or `notifications` |
 | Open a website, a mail, a call, a map or another app | `open_link("tel:+33123456789", \|result\| ...)` | None |
+| Share | `share(Share::text("Hello").link(url).file(file), \|result\| ...)`. Without text, start with `Share::new()` | None |
+| Copy | `copy_text("Hello")`, `copy_image(file)` | None |
+| Paste | `paste(\|result\| ...)` gives `Some(Clip::Text(text))`, `Some(Clip::Image(file))` or `None` | None |
+| Read a permission without asking | `permission(Permission::Camera, \|state\| ...)` gives `Granted`, `Refused`, `Blocked`, `NotAsked` or `Undeclared` | None |
+| Open the settings of the app | `open_settings()`. It does nothing on the web | None |
 
 - natif asks the user when needed. A refusal is `Denied`, `Blocked` (only the system settings can change it), `Undeclared`, `Cancelled` or `Unavailable`. `to_string()` gives a message to show.
 - `image(photo)` shows a photo. It is lost when the app is closed, so send it to your server to keep it, with `post(url).file("photo", photo)`. If the request also has a `.json(...)` body, it becomes the part named `data`.
@@ -592,7 +652,7 @@ location = "Show the shops near you"
 <details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position or a link to open. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. Files are kept in memory. See `examples/recipes/src/tests.rs`.
 
 </details>
 
@@ -685,7 +745,10 @@ location /.well-known/ {
 }
 ```
 
-Your server must allow requests from the site's domain (CORS).
+Your server must allow requests from the site's domain (CORS). Browsers add two rules for a server on another domain:
+
+- Before files or raw data are sent, the browser first sends an `OPTIONS` request. The server must answer it.
+- The app only sees most headers of an answer if the server lists them in `Access-Control-Expose-Headers`.
 
 </details>
 

@@ -34,6 +34,7 @@ const FILES: &[(&str, &str)] = files! {
     "rules.pro": "../templates/rules.pro",
     "kotlin/Main.kt": "../../natif-android/kotlin/Main.kt",
     "kotlin/Fields.kt": "../../natif-android/kotlin/Fields.kt",
+    "kotlin/Files.kt": "../../natif-android/kotlin/Files.kt",
     "kotlin/Natif.kt": "../../natif-android/kotlin/Natif.kt",
     "kotlin/Network.kt": "../../natif-android/kotlin/Network.kt",
     "kotlin/Node.kt": "../../natif-android/kotlin/Node.kt",
@@ -301,10 +302,6 @@ fn project(
         format!("id({id}) version {version}\n    ")
     });
     let (fonts, icons, images) = resources(app, &project.join("res"))?;
-    let provider = match app.permissions.contains_key(&Permission::Camera) {
-        true => include_str!("../templates/provider.xml"),
-        false => "",
-    };
     let values = [
         ("name", android_text(&app.name)),
         ("icon", icon.into()),
@@ -315,7 +312,6 @@ fn project(
         ("ndk", quoted(&ndk)),
         ("signing", signing.into()),
         ("permissions", permissions(app)),
-        ("provider", provider.into()),
         ("libraries", libraries.collect()),
         ("plugins", plugins.collect()),
         ("packages", packages),
