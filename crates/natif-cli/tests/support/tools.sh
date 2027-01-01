@@ -71,6 +71,13 @@ case "$(basename "$0") ${1:-}" in
   echo script >"$out/app.js"
   echo wasm >"$out/app_bg.wasm"
   ;;
+"npm install")
+  mkdir -p node_modules/.bin
+  ln -sf "$TOOLS" node_modules/.bin/esbuild
+  ;;
+"esbuild server.mjs")
+  echo "$*" | tr ' ' '\n' | sed -n 's/--outfile=//p' | xargs cp server.mjs
+  ;;
 "rustc "*)
   echo /
   ;;

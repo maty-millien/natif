@@ -66,11 +66,7 @@ impl Node {
                 CGSize::new((text.width.ceil() + 10.0).max(height), height)
             }
         };
-        let x = if style::is_rtl(&self.view) {
-            0.0
-        } else {
-            size.width
-        };
+        let x = if style::is_rtl() { 0.0 } else { size.width };
         let origin = CGPoint::new(x - size_of_badge.width / 2.0, -size_of_badge.height / 2.0);
         label.setFrame(CGRect::new(origin, size_of_badge));
         label.layer().setCornerRadius(size_of_badge.height / 2.0);

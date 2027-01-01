@@ -36,6 +36,7 @@ const FILES: &[(&str, &str)] = files! {
     "gradle.properties": "../templates/gradle.properties",
     "res/xml/natif_paths.xml": "../templates/natif_paths.xml",
     "res/drawable/natif_bell.xml": "../templates/bell.xml",
+    "res/xml/natif_languages.xml": "../templates/languages.xml",
     "rules.pro": "../templates/rules.pro",
     "kotlin/Main.kt": "../../natif-android/kotlin/Main.kt",
     "kotlin/Fields.kt": "../../natif-android/kotlin/Fields.kt",
@@ -46,6 +47,7 @@ const FILES: &[(&str, &str)] = files! {
     "kotlin/Panel.kt": "../../natif-android/kotlin/Panel.kt",
     "kotlin/Lists.kt": "../../natif-android/kotlin/Lists.kt",
     "kotlin/Notices.kt": "../../natif-android/kotlin/Notices.kt",
+    "kotlin/Languages.kt": "../../natif-android/kotlin/Languages.kt",
     "kotlin/Natif.kt": "../../natif-android/kotlin/Natif.kt",
     "kotlin/Network.kt": "../../natif-android/kotlin/Network.kt",
     "kotlin/Node.kt": "../../natif-android/kotlin/Node.kt",
@@ -438,6 +440,9 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         true => "",
         false => "implementation(\"com.caverock:androidsvg-aar:1.4\")\n",
     };
+    let languages = app.languages()?.into_iter();
+    let languages =
+        languages.map(|name| format!("<locale android:name=\"{}\" />\n    ", xml(&name)));
     let values = [
         ("name", android_text(&app.name)),
         ("icon", icon.into()),
@@ -451,6 +456,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         ("signing", signing.into()),
         ("permissions", permissions(app)),
         ("push", push.into()),
+        ("languages", languages.collect()),
         ("libraries", libraries.collect::<String>() + drawer),
         ("drawings", drawings),
         ("plugins", plugins.collect()),

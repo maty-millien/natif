@@ -11,9 +11,10 @@ use std::sync::Arc;
 
 use js_sys::{Array, Reflect, Uint8Array};
 use natif_core::{
-    Alert, Autofill, Capitals, Description, Device, DeviceKind, Edges, Group, Host, Icon, Id,
-    Input, Kind, Level, MenuItem, Mode, Moment, MomentKind, Network, Op, Orientation, Part, Prop,
-    Request, Response, Role, SHIPPED, Span, Store, Swipe, System, Toast, Touch, View, Work,
+    Alert, Autofill, Capitals, Description, Device, DeviceKind, Edges, Format, Group, Host, Icon,
+    Id, Input, Kind, Level, Locale, MenuItem, Mode, Moment, MomentKind, Network, Op, Orientation,
+    Part, Prop, Request, Response, Role, SHIPPED, Span, Store, Swipe, System, Toast, Touch, View,
+    Work,
 };
 use serde::Serialize;
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
@@ -29,6 +30,8 @@ thread_local! {
     static WANTED: Cell<Option<Id>> = const { Cell::new(None) };
     static FOCUSED: Cell<Option<Id>> = const { Cell::new(None) };
     static GROUPS: RefCell<HashMap<Id, Vec<Group>>> = RefCell::default();
+    static WORDS: RefCell<HashMap<String, String>> = RefCell::default();
+    static AGE: Cell<f64> = const { Cell::new(0.0) };
     static LEAVING: Cell<Option<bool>> = const { Cell::new(None) };
     static HAPPENED: Closure<dyn Fn(Id, bool, String)> = Closure::new(|id, ok, text| {
         spawn_local(async move { natif_core::happened(id, if ok { Ok(text) } else { Err(text) }) })
@@ -81,6 +84,9 @@ pub fn run<V: View + 'static>(app: fn() -> V) {
     listen(&window, "swiped", |event: CustomEvent| {
         let index = event.detail().as_f64().unwrap() as usize;
         natif_core::swiped(id(&target(&event)), index);
+    });
+    listen(&window, "languagechange", |_: Event| {
+        natif_core::located(Web.locale())
     });
     listen(&window, "dark", |_: Event| shaded());
     listen(&window, "double", |event: Event| {
@@ -136,6 +142,10 @@ extern "C" {
     async fn paste() -> Result<JsValue, JsValue>;
     fn network() -> String;
     fn device() -> JsValue;
+    fn locale() -> JsValue;
+    fn format(language: &str, region: &str, value: String) -> String;
+    fn set_language(language: &str);
+    fn describe_page(details: Option<String>);
     fn safe() -> Vec<f32>;
     fn set_mode(mode: &str);
     fn is_dark() -> bool;
@@ -163,7 +173,12 @@ extern "C" {
     fn set_menu(button: &Element, menu: &Element);
     fn toggle_menu(button: &Element);
     fn close_menu();
-    fn shape_panel(panel: &Element, shape: String);
+    fn shape_panel(panel: &Element, shape: String, resize: Option<String>);
+}
+
+#[wasm_bindgen]
+pub fn is_found(address: &str) -> bool {
+    natif_core::is_found(address)
 }
 
 #[wasm_bindgen]
@@ -186,6 +201,16 @@ impl Host for Web {
                     let root = document().document_element().unwrap();
                     set(&root, "style", &style::theme(&theme));
                     theme.family.map(check_font);
+                }
+                Op::Language(language) => set_language(&language),
+                Op::Words(words) => {
+                    let words = words.into_iter();
+                    WORDS.set(
+                        words
+                            .map(|(word, text)| (format!("{word:?}"), text))
+                            .collect(),
+                    );
+                    speak(&document().document_element().unwrap());
                 }
                 Op::Mode(mode) => set_mode(match mode {
                     Mode::System => "",
@@ -242,6 +267,10 @@ impl Host for Web {
                         }
                     }
                 }
+                Op::Title(tab, title) => {
+                    let link = query("nav").children().item(tab as u32).unwrap();
+                    part(&link, "span").set_text_content(Some(&title));
+                }
                 Op::Badge(tab, badge) => {
                     let link = query("nav").children().item(tab as u32).unwrap();
                     put(&link, "data-badge", badge.as_deref());
@@ -271,7 +300,8 @@ impl Host for Web {
                 Op::Panel(screen, shape) => {
                     let panel = show_panel(&find(screen));
                     mark(&panel, "data-locked", shape.locked);
-                    shape_panel(&panel, json(&shape));
+                    let resize = WORDS.with_borrow(|words| words.get("Resize").cloned());
+                    shape_panel(&panel, json(&shape), resize);
                     pushed = true;
                 }
                 Op::ClosePanel => {
@@ -284,7 +314,10 @@ impl Host for Web {
                 Op::Sheet(alert) => show(alert, "alert sheet"),
                 Op::Toast(new) => toast = Some(new),
                 Op::Fetch(id, request) => spawn_local(async move {
-                    natif_core::fetched(id, fetch(id, request).await);
+                    let (answer, age) = fetch(id, request).await;
+                    AGE.set(age);
+                    natif_core::fetched(id, answer);
+                    AGE.set(0.0);
                 }),
                 Op::Abort(id) => abort(id),
                 Op::Ask(id, permission) => reply(id, ask(format!("{permission:?}"))),
@@ -327,11 +360,9 @@ impl Host for Web {
         follow_focus();
         place_toast();
         toast.inspect(|toast| show_toast(json(toast)));
-        if let Some(title) = document()
-            .query_selector(".active > :last-child h1")
-            .unwrap()
-        {
-            document().set_title(&title.text_content().unwrap());
+        if let Some(page) = document().query_selector(".active > :last-child").unwrap() {
+            document().set_title(&part(&page, "h1").text_content().unwrap());
+            describe_page(page.get_attribute("data-details"));
         }
     }
 
@@ -369,6 +400,24 @@ impl Host for Web {
             app_version: text("app_version"),
             app_build: text("app_build"),
         }
+    }
+
+    fn locale(&self) -> Locale {
+        let locale = locale();
+        let wanted = Array::from(&read(&locale, "wanted"));
+        Locale {
+            language: text(read(&locale, "language")),
+            region: text(read(&locale, "region")),
+            wanted: wanted.iter().map(text).collect(),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        (js_sys::Date::now() - AGE.get()) as u64
+    }
+
+    fn format(&self, language: &str, value: Format) -> String {
+        format(language, &self.locale().region, json(&value))
     }
 
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
@@ -415,6 +464,7 @@ fn create(id: Id, kind: Kind) {
     node.set_id(&id.to_string());
     node.set_class_name(class);
     node.set_inner_html(content);
+    speak(&node);
     match kind {
         Kind::Screen => part(&node, "i").set_inner_html(&icons::svg(Icon::Back)),
         Kind::Toggle => {
@@ -457,7 +507,7 @@ fn create(id: Id, kind: Kind) {
         }
         Kind::Spinner => {
             set(&node, "role", "status");
-            set(&node, "aria-label", "Loading");
+            say(&node, "Loading");
         }
         _ => {}
     }
@@ -466,8 +516,12 @@ fn create(id: Id, kind: Kind) {
 fn update(node: &Element, prop: Prop) {
     let control = &control(node);
     match prop {
-        Prop::Text(text) => part(node, ":scope > header > h1, :scope > span, .check > span")
-            .set_text_content(Some(&text)),
+        Prop::Text(text) => {
+            let selector = ":scope > header > h1, :scope > span, .check > span";
+            let holder = node.query_selector(selector).unwrap();
+            let holder = holder.as_ref().unwrap_or(control);
+            holder.set_text_content(Some(&text));
+        }
         Prop::Value(value) if node.class_name() == "native" => set(node, "value", &value),
         Prop::Value(value) if node.has_attribute("data-moment") => {
             set(node, "data-value", &value);
@@ -509,7 +563,9 @@ fn update(node: &Element, prop: Prop) {
             fill(&part(control, "[type=search]"), value);
             count(node);
         }
-        Prop::Spans(spans) => write_spans(node, spans),
+        Prop::Spans(spans) => write_spans(control, spans),
+        Prop::Link(address) => set(&link(node), "href", &address),
+        Prop::Details(details) => set(node, "data-details", &json(&details)),
         Prop::Capitals(capitals) => set(
             control,
             "autocapitalize",
@@ -639,7 +695,12 @@ fn update(node: &Element, prop: Prop) {
             }
         }
         Prop::On(on) => write(control, "checked", on),
-        Prop::Enabled(enabled) => write(control, "disabled", !enabled),
+        Prop::Enabled(enabled) => {
+            write(control, "disabled", !enabled);
+            if control.tag_name() == "A" {
+                mark(control, "inert", !enabled);
+            }
+        }
         Prop::Source(source) if read(control, "plan").is_truthy() => {
             show_planned(control, &source);
         }
@@ -664,10 +725,13 @@ fn update(node: &Element, prop: Prop) {
         Prop::Label(label) => match control.tag_name().as_str() {
             "IMG" => set(control, "alt", &label),
             "I" => {
-                set(node, "aria-label", &label);
-                describe(node);
+                set(control, "aria-label", &label);
+                describe(control);
             }
-            _ => set(control, "aria-label", &label),
+            _ => {
+                control.remove_attribute("data-word").unwrap();
+                set(control, "aria-label", &label);
+            }
         },
         Prop::Search(placeholder) => {
             let search = part(node, "[type=search]");
@@ -731,7 +795,7 @@ fn update(node: &Element, prop: Prop) {
                 set(node, "style", &around);
                 set(&first, "style", &inside);
             } else {
-                let css = style::css(&style, node.tag_name() == "BUTTON");
+                let css = style::css(&style, is_button(node));
                 set(&part(node, "main"), "style", &css);
             }
             style.family.map(check_font);
@@ -763,6 +827,45 @@ fn control(node: &Element) -> Element {
         "LABEL" => part(&first, "input"),
         _ => first,
     }
+}
+
+fn is_button(node: &Element) -> bool {
+    node.tag_name() == "BUTTON" || node.class_name() == "button"
+}
+
+fn link(node: &Element) -> Element {
+    let node = match node.tag_name().as_str() {
+        "A" => return node.clone(),
+        "IMG" | "INPUT" | "I" | "P" => &frame(node),
+        _ => node,
+    };
+    let link = document().create_element("a").unwrap();
+    for name in node.get_attribute_names() {
+        let name = text(name);
+        put(&link, &name, node.get_attribute(&name).as_deref());
+    }
+    if node.tag_name() == "BUTTON" {
+        link.set_class_name("button");
+    }
+    while let Some(child) = node.first_child() {
+        link.append_child(&child).unwrap();
+    }
+    node.replace_with_with_node_1(&link).unwrap();
+    describe(&link);
+    link
+}
+
+fn speak(root: &Element) {
+    let nodes = root.query_selector_all("[data-word]").unwrap();
+    for index in 0..nodes.length() {
+        let node: Element = nodes.item(index).unwrap().unchecked_into();
+        say(&node, &node.get_attribute("data-word").unwrap());
+    }
+}
+
+fn say(node: &Element, word: &str) {
+    set(node, "data-word", word);
+    WORDS.with_borrow(|words| put(node, "aria-label", words.get(word).map(String::as_str)));
 }
 
 fn frame(node: &Element) -> Element {
@@ -841,7 +944,8 @@ fn set_moment(node: &Element, moment: Moment) {
         control.set_class_name("range");
         is_new = true;
         put(&control, "aria-describedby", notes.as_deref());
-        control.set_inner_html("<input aria-label=Start><input aria-label=End>");
+        control.set_inner_html("<input data-word=Start><input data-word=End>");
+        speak(&control);
     }
     for input in moment_inputs(&control) {
         set(&input, "type", kind);
@@ -956,13 +1060,14 @@ fn describe(node: &Element) {
     let default = match node.tag_name().as_str() {
         "INPUT" if node.matches("[role=switch]").unwrap() => Some("switch"),
         "I" if node.has_attribute("aria-label") => Some("img"),
-        "BUTTON" => None,
+        "BUTTON" | "A" => None,
         _ if node.class_name() == "spinner" => Some("status"),
         _ if node.has_attribute("data-tap") => Some("button"),
         _ if node.has_attribute("data-grouped") => Some("text group"),
         _ => None,
     };
     let default = match node.has_attribute("data-tap") {
+        true if node.tag_name() == "A" => None,
         true => default.filter(|role| *role != "img").or(Some("button")),
         false => default,
     };
@@ -974,8 +1079,12 @@ fn describe(node: &Element) {
         "aria-level",
         role.filter(|role| *role == "heading").map(|_| "2"),
     );
-    let is_button = node.tag_name() == "BUTTON";
-    let state = match role.or(is_button.then_some("button")) {
+    let native = match node.tag_name().as_str() {
+        "BUTTON" => Some("button"),
+        "A" => Some("link"),
+        _ => None,
+    };
+    let state = match role.or(native) {
         Some("button") => "aria-pressed",
         Some("checkbox" | "switch") => "aria-checked",
         Some("link") => "aria-current",
@@ -1140,7 +1249,7 @@ fn swipe_actions(row: &Element, swipes: &[Swipe]) -> Element {
     if !items.is_empty() {
         let more = append(&holder, "button");
         more.set_class_name("more");
-        set(&more, "aria-label", "Actions");
+        say(&more, "Actions");
         set(&more, "aria-haspopup", "menu");
         mark(&more, "data-menu", true);
         more.set_inner_html(&format!("<i>{}</i>", icons::svg(Icon::More)));
@@ -1189,6 +1298,7 @@ fn rows(list: &Element, keys: &[u64]) {
     for row in old.into_values() {
         row.remove();
         if let Some(content) = row.first_element_child() {
+            POOL.with(|pool| pool.append_child(&content)).unwrap();
             spawn_local(async move { natif_core::free_row(id(&content)) });
         }
     }
@@ -1407,7 +1517,7 @@ fn click(event: MouseEvent) {
         return;
     };
     if let Some(link) = target.closest("nav a").unwrap() {
-        if event.ctrl_key() || event.meta_key() || event.shift_key() {
+        if opens_apart(&event) {
             return;
         }
         event.prevent_default();
@@ -1442,12 +1552,22 @@ fn click(event: MouseEvent) {
     } else if let Some(node) = target.closest("button[id], [data-tap]").unwrap() {
         match node.get_attribute("data-span") {
             Some(index) => {
-                let paragraph = node.parent_element().unwrap();
+                let paragraph = node.closest("[id]").unwrap().unwrap();
                 natif_core::chosen(id(&paragraph), index.parse().unwrap());
             }
-            None => natif_core::tap(id(&node)),
+            None if node.tag_name() == "A" && opens_apart(&event) => {}
+            None => {
+                if node.tag_name() == "A" {
+                    event.prevent_default();
+                }
+                natif_core::tap(id(&node));
+            }
         }
     }
+}
+
+fn opens_apart(event: &MouseEvent) -> bool {
+    event.ctrl_key() || event.meta_key() || event.shift_key()
 }
 
 fn keydown(event: KeyboardEvent) {
@@ -1510,7 +1630,7 @@ fn dialog(class: &str, label: &str) -> HtmlDialogElement {
 fn show_panel(screen: &Element) -> Element {
     let dialog = dialog(PANEL, &part(screen, "h1").text_content().unwrap());
     let close = part(screen, ".back");
-    set(&close, "aria-label", "Close");
+    say(&close, "Close");
     part(&close, "i").set_inner_html(&icons::svg(Icon::Close));
     dialog.append_child(screen).unwrap();
     set(&dialog, "closedby", "none");
@@ -1552,14 +1672,19 @@ fn closed(event: Event) {
     natif_core::answered(id(&dialog), choice.or_else(cancel).unwrap());
 }
 
-async fn fetch(id: Id, request: Request) -> Result<Response, String> {
-    let answer = load(id, json(&request)).await.map_err(text)?;
+async fn fetch(id: Id, request: Request) -> (Result<Response, String>, f64) {
+    let answer = match load(id, json(&request)).await {
+        Ok(answer) => answer,
+        Err(error) => return (Err(text(error)), 0.0),
+    };
+    let age = read(&answer, "age").as_f64().unwrap_or_default();
     let headers = text(read(&answer, "headers"));
-    Ok(Response {
+    let response = Response {
         status: read(&answer, "status").as_f64().unwrap() as u16,
         headers: serde_json::from_str(&headers).unwrap(),
         body: Uint8Array::new(&read(&answer, "body")).to_vec(),
-    })
+    };
+    (Ok(response), age)
 }
 
 fn shaded() {

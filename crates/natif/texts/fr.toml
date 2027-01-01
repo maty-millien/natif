@@ -1,0 +1,15 @@
+title = "Panier"
+hello = "Bonjour {name}, {{bienvenue}}"
+type = "{type} sur {count}"
+
+[items]
+one = "{count} article pour {name}"
+other = "{count} articles pour {name}"
+
+[invited]
+by = "gender"
+female = "{name} t'invite à sa fête, elle sera là"
+other = "{name} t'invite à sa fête"
+
+[natif]
+cancel = "Laisser tomber"

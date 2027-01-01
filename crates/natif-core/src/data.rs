@@ -13,13 +13,16 @@ use fnv::FnvHasher;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
+use crate::device::is_online;
 use crate::files::File;
+use crate::language::word;
 use crate::list::{List, hash, list};
 use crate::native::{Bytes, decode, encode};
-use crate::nav::{alert, confirm};
-use crate::runtime::{self, State, batch, current_scope, detached, dispose, effect, state};
-use crate::task::answer;
-use crate::view::{AnyView, View, button, col, spinner, text};
+use crate::nav::{alert, confirm, on_page_hidden, on_page_shown};
+use crate::runtime::{self, State, batch, current_scope, detached, dispose, effect, state, within};
+use crate::task::{after, answer, every};
+use crate::view::{AnyView, Button, Element, View, button, col, spinner, text};
+use crate::words;
 use crate::{Align, Body, Id, Op, Request, Response, Role, Store, Upload, style::colors::Muted};
 
 pub trait Data: DeserializeOwned + Clone + PartialEq + 'static {}
@@ -62,6 +65,23 @@ struct Entry {
     users: usize,
     scope: Id,
     waiting: Vec<Box<dyn FnOnce()>>,
+    loaded_at: State<Option<u64>>,
+    fresh_for: u32,
+}
+
+impl Entry {
+    fn fresh_time(&self) -> u32 {
+        let end = self
+            .loaded_at
+            .peek()
+            .map(|at| at + u64::from(self.fresh_for));
+        let left = end.map_or(0, |end| end.saturating_sub(now()));
+        left.min(self.fresh_for.into()) as u32
+    }
+}
+
+fn now() -> u64 {
+    runtime::host().map_or(0, |host| host.now())
 }
 
 thread_local! {
@@ -207,10 +227,13 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Offline => write!(f, "The server cannot be reached. Check your connection."),
-            Self::Timeout => write!(f, "The server took too long to answer."),
-            Self::Status(status, _) => write!(f, "The server answered with an error ({status})."),
-            Self::Unreadable(_) => write!(f, "The answer of the server could not be read."),
+            Self::Offline => f.write_str(&word(&words::offline)),
+            Self::Timeout => f.write_str(&word(&words::too_slow)),
+            Self::Status(status, _) => {
+                let text = word(&words::server_error);
+                f.write_str(&text.replace("{status}", &status.to_string()))
+            }
+            Self::Unreadable(_) => f.write_str(&word(&words::unreadable)),
         }
     }
 }
@@ -369,6 +392,35 @@ pub struct States {
     loading: Rc<dyn Fn() -> AnyView>,
     error: Rc<dyn Fn(Error, Retry) -> AnyView>,
     empty: Rc<dyn Fn() -> AnyView>,
+    freshness: Freshness,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Freshness {
+    fresh_for: u32,
+    on_return: bool,
+    on_network: bool,
+    every: u32,
+}
+
+macro_rules! freshness {
+    () => {
+        pub fn fresh_for(self, milliseconds: u32) -> Self {
+            self.freshen(|freshness| freshness.fresh_for = milliseconds)
+        }
+
+        pub fn reload_on_return(self) -> Self {
+            self.freshen(|freshness| freshness.on_return = true)
+        }
+
+        pub fn reload_on_network(self) -> Self {
+            self.freshen(|freshness| freshness.on_network = true)
+        }
+
+        pub fn reload_every(self, milliseconds: u32) -> Self {
+            self.freshen(|freshness| freshness.every = milliseconds)
+        }
+    };
 }
 
 impl Default for States {
@@ -377,17 +429,31 @@ impl Default for States {
         Self {
             loading: Rc::new(move || centered(spinner().any()).any()),
             error: Rc::new(move |error, retry| {
-                let message = text(error.to_string()).text_align(Align::Center);
-                centered((message, button("Try again", move || retry.run())).any()).any()
+                let message = text(move || error.to_string()).text_align(Align::Center);
+                centered((message, retry_button(move || retry.run())).any()).any()
             }),
-            empty: Rc::new(move || centered(text("Nothing here yet").color(Muted).any()).any()),
+            empty: Rc::new(move || {
+                centered(text(|| word(&words::nothing_here)).color(Muted).any()).any()
+            }),
+            freshness: Freshness::default(),
         }
     }
+}
+
+pub fn retry_button(retry: impl Fn() + 'static) -> Element<Button> {
+    button(|| word(&words::try_again), retry)
 }
 
 impl States {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    freshness!();
+
+    fn freshen(mut self, change: impl FnOnce(&mut Freshness)) -> Self {
+        change(&mut self.freshness);
+        self
     }
 
     pub fn loading<V: View>(mut self, view: impl Fn() -> V + 'static) -> Self {
@@ -421,6 +487,7 @@ struct Shared<T> {
     kept: State<bool>,
     read: State<Reader<T>>,
     uses_headers: bool,
+    loaded_at: State<Option<u64>>,
 }
 
 impl<T> Copy for Shared<T> {}
@@ -434,6 +501,7 @@ pub struct Query<T> {
     key: u64,
     shared: Shared<T>,
     states: State<States>,
+    freshness: State<Freshness>,
 }
 
 impl<T> Copy for Query<T> {}
@@ -455,11 +523,15 @@ pub fn query<T: Loaded>(call: Call<T>) -> Query<T> {
         entry.shared.downcast_ref::<Shared<T>>().copied()
     });
     runtime::on_cleanup(move || leave(key));
-    Query {
+    let states = with(|memory| memory.states.clone());
+    let query = Query {
         key,
         shared: shared.expect("two types share the same data"),
-        states: state(with(|memory| memory.states.clone())),
-    }
+        freshness: state(states.freshness),
+        states: state(states),
+    };
+    query.follow_page();
+    query.freshen(|_| {})
 }
 
 fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
@@ -474,6 +546,7 @@ fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
         kept: state(false),
         read: state(read),
         uses_headers,
+        loaded_at: state(None),
     };
     let address = address(&request.url);
     let name = file.clone();
@@ -501,6 +574,8 @@ fn start<T: Loaded>(key: u64, file: String, call: Call<T>) {
         users: 0,
         scope: current_scope(),
         waiting: vec![],
+        loaded_at: shared.loaded_at,
+        fresh_for: 0,
     };
     #[cfg(feature = "live")]
     let known = crate::live::answer(&entry.file).map(|answer| (entry.file.clone(), answer));
@@ -518,6 +593,7 @@ fn receive<T: Loaded>(file: &str, shared: Shared<T>, result: Result<Response, Er
         Ok((data, response)) => {
             shared.data.set(Some(data));
             shared.load.set(Load::Ready(()));
+            shared.loaded_at.update(|at| *at = Some(now()));
             #[cfg(feature = "live")]
             crate::live::answered(file, &response);
             if shared.kept.peek() {
@@ -619,19 +695,39 @@ pub fn delete_offline_copies() {
 }
 
 fn leave(key: u64) {
-    let unused = with(|memory| {
-        let entry = memory.queries.get_mut(&key)?;
-        entry.users -= 1;
-        (entry.users == 0).then(|| memory.queries.remove(&key))?
+    with(|memory| {
+        let entry = memory.queries.get_mut(&key);
+        entry.into_iter().for_each(|entry| entry.users -= 1);
     });
-    if let Some(entry) = unused {
+    release(key);
+}
+
+fn release(key: u64) {
+    let time = with(|memory| {
+        let entry = memory.queries.get(&key)?;
+        (entry.users == 0).then(|| entry.fresh_time())
+    });
+    match time {
+        Some(0) => forget(key),
+        Some(time) => detached(|| after(time, move || release(key))),
+        None => {}
+    }
+}
+
+fn forget(key: u64) {
+    if let Some(entry) = with(|memory| memory.queries.remove(&key)) {
         dispose(entry.scope);
         entry.waiting.into_iter().for_each(|done| done());
     }
 }
 
-impl<T> Query<T> {
-    pub(crate) fn refresh(self, done: Box<dyn FnOnce()>) {
+pub trait Refreshable: Copy + 'static {
+    #[doc(hidden)]
+    fn refresh(self, done: Box<dyn FnOnce()>);
+}
+
+impl<T: 'static> Refreshable for Query<T> {
+    fn refresh(self, done: Box<dyn FnOnce()>) {
         let unused = with(|memory| match memory.queries.get_mut(&self.key) {
             Some(entry) => {
                 entry.waiting.push(done);
@@ -647,6 +743,64 @@ impl<T> Query<T> {
 }
 
 impl<T: Loaded> Query<T> {
+    freshness!();
+
+    fn freshen(self, change: impl FnOnce(&mut Freshness)) -> Self {
+        self.freshness.update(change);
+        let fresh_for = self.freshness.peek().fresh_for;
+        if fresh_for > 0 {
+            with(|memory| {
+                let entry = memory.queries.get_mut(&self.key);
+                entry
+                    .into_iter()
+                    .for_each(|entry| entry.fresh_for = fresh_for);
+            });
+            if self.shared.loaded_at.peek().is_some() {
+                self.reload_old();
+            }
+        }
+        self
+    }
+
+    fn reload_old(self) {
+        let is_old = |entry: &Entry| entry.fresh_time() == 0;
+        if with(|memory| memory.queries.get(&self.key).is_some_and(is_old)) {
+            self.reload();
+        }
+    }
+
+    fn follow_page(self) {
+        let (is_shown, was_hidden) = (state(false), state(false));
+        on_page_shown(move || {
+            is_shown.set(true);
+            if was_hidden.peek() && self.freshness.peek().on_return {
+                self.reload_old();
+            }
+        });
+        on_page_hidden(move || {
+            is_shown.set(false);
+            was_hidden.set(true);
+        });
+        let was_online = Cell::new(true);
+        effect(move || {
+            let is_online = is_online();
+            let is_back = !was_online.replace(is_online) && is_online;
+            if is_back && self.freshness.peek().on_network {
+                self.reload_old();
+            }
+        });
+        effect(move || {
+            let period = self.freshness.get().every;
+            if period > 0 && is_shown.get() {
+                every(period, move || self.reload());
+            }
+        });
+    }
+
+    pub(crate) fn loaded_at(self) -> Option<u64> {
+        self.shared.loaded_at.get()
+    }
+
     pub fn keep_offline(self) -> Self {
         let Shared {
             load,
@@ -693,6 +847,10 @@ impl<T: Loaded> Query<T> {
         }
     }
 
+    pub(crate) fn peek(self) -> Load<T> {
+        within(current_scope(), || self.state())
+    }
+
     pub fn show<V: View>(self, view: impl Fn(T) -> V + 'static) -> impl View {
         let view = Rc::new(view);
         self.when_ready(move || {
@@ -706,23 +864,26 @@ impl<T: Loaded> Query<T> {
         items: impl Fn(T) -> Vec<I> + 'static,
         key: impl Fn(&I) -> K + 'static,
         row: impl Fn(I) -> V + 'static,
-    ) -> impl View
+    ) -> List<I>
     where
         I: Clone + PartialEq + 'static,
         K: Hash,
         V: View,
     {
         let items = move || self.shared.data.get().map(&items).unwrap_or_default();
-        let list: List<I> = list(items, key, row);
-        self.when_ready(move || list.clone())
+        list(items, key, row).waits_for(move || self.pending())
+    }
+
+    pub(crate) fn pending(self) -> Option<AnyView> {
+        match self.shared.load.get() {
+            Load::Loading => Some((self.states.get().loading)()),
+            Load::Failed(error) => Some((self.states.get().error)(error, Retry(self.key))),
+            Load::Ready(()) => None,
+        }
     }
 
     fn when_ready<V: View>(self, view: impl Fn() -> V + 'static) -> impl View {
-        move || match self.shared.load.get() {
-            Load::Loading => (self.states.get().loading)(),
-            Load::Failed(error) => (self.states.get().error)(error, Retry(self.key)),
-            Load::Ready(()) => view().any(),
-        }
+        move || self.pending().unwrap_or_else(|| view().any())
     }
 }
 
@@ -762,12 +923,18 @@ pub fn send<T: Loaded>(call: impl Fn() -> Call<T> + 'static) -> Sender<T> {
     sender.failed(move |error| {
         let message = error.to_string();
         let title = match error {
-            Error::Unreadable(_) => return alert("Sent, with a problem", message),
-            Error::Timeout => "No answer",
-            _ => "Not sent",
+            Error::Unreadable(_) => return alert(word(&words::sent_with_problem), message),
+            Error::Timeout => &words::no_answer,
+            _ => &words::not_sent,
         };
         let retry = move || sender.start();
-        confirm(title, message, "Try again", Role::Normal, retry);
+        confirm(
+            word(title),
+            message,
+            word(&words::try_again),
+            Role::Normal,
+            retry,
+        );
     })
 }
 
@@ -830,12 +997,17 @@ fn address(url: &str) -> String {
 }
 
 fn refresh(addresses: &[String]) {
-    let reloads: Vec<_> = with(|memory| {
-        let entries = memory.queries.values();
-        let stale = entries.filter(|entry| addresses.contains(&entry.address));
-        stale.map(|entry| entry.reload.clone()).collect()
+    let old: Vec<_> = with(|memory| {
+        let entries = memory.queries.iter();
+        let old = entries.filter(|(_, entry)| addresses.contains(&entry.address));
+        old.map(|(key, entry)| (*key, entry.users)).collect()
     });
-    reloads.into_iter().for_each(|reload| reload());
+    for (key, users) in old {
+        match users {
+            0 => forget(key),
+            _ => Retry(key).run(),
+        }
+    }
 }
 
 pub fn saved<T: Data + Serialize>(key: &str, default: T) -> State<T> {

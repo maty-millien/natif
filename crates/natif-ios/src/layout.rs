@@ -252,7 +252,7 @@ fn branch(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: Option<&Node>) ->
     let children: Vec<_> = content(&children)
         .enumerate()
         .map(|(index, child)| match node.kind {
-            Kind::Layers if index > 0 => anchor(tree, child, node, sides(node, node.padding())),
+            Kind::Layers if index > 0 => anchor(tree, child, node, sides(node.padding())),
             _ => branch(tree, child, Some(node)),
         })
         .collect();
@@ -323,7 +323,7 @@ fn anchor(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: &Node, around: Re
         Some(_) => AlignSelf::STRETCH,
         None => place,
     };
-    let edges = match style::is_rtl(&node.view) {
+    let edges = match style::is_rtl() {
         true => (style.end, style.start),
         false => (style.start, style.end),
     };
@@ -346,7 +346,7 @@ fn anchor(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: &Node, around: Re
     tree.set_style(child, rules).unwrap();
     let area = Style {
         display: Display::Grid,
-        direction: direction(node),
+        direction: direction(),
         position: Position::Absolute,
         inset: around.map(length),
         ..Style::default()
@@ -354,15 +354,15 @@ fn anchor(tree: &mut TaffyTree<Item>, node: &Rc<Node>, parent: &Node, around: Re
     tree.new_with_children(area, &[child]).unwrap()
 }
 
-fn direction(node: &Node) -> taffy::Direction {
-    match style::is_rtl(&node.view) {
+fn direction() -> taffy::Direction {
+    match style::is_rtl() {
         true => taffy::Direction::Rtl,
         false => taffy::Direction::Ltr,
     }
 }
 
-fn sides(node: &Node, edges: Edges) -> Rect<f32> {
-    let rtl = style::is_rtl(&node.view);
+fn sides(edges: Edges) -> Rect<f32> {
+    let rtl = style::is_rtl();
     Rect {
         left: if rtl { edges.end } else { edges.start },
         right: if rtl { edges.start } else { edges.end },
@@ -425,7 +425,7 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
             Kind::Grid => evenly_sized_tracks(style.columns.unwrap_or(1) as u16),
             _ => vec![],
         },
-        direction: direction(node),
+        direction: direction(),
         position: Position::Relative,
         margin: match flows {
             true => Rect {
@@ -448,7 +448,7 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
             false => AlignContent::STRETCH,
         },
         gap: length(style.gap),
-        padding: sides(node, padding).map(length),
+        padding: sides(padding).map(length),
         size: Size {
             width: match style.width {
                 Some(Length::Points(points)) => length(points),

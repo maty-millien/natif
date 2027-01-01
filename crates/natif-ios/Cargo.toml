@@ -17,6 +17,7 @@ objc2-core-graphics = "0.3"
 objc2-core-image = { version = "0.3", default-features = false, features = ["std", "CIImage", "objc2-core-foundation"] }
 objc2-core-location = "0.3"
 objc2-foundation = "0.3"
+objc2-javascript-core = { version = "0.3", default-features = false, features = ["std", "JSContext", "JSValue", "objc2", "objc2-foundation"] }
 objc2-photos-ui = "0.3"
 objc2-quartz-core = "0.3"
 objc2-security = "0.3"

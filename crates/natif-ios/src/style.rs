@@ -244,6 +244,13 @@ pub fn apply(node: &Node, style: Style) {
         let _: () = unsafe { msg_send![inner, setFont: &*font] };
         let _: () = unsafe { msg_send![inner, setTextColor: &*foreground] };
         let _: () = unsafe { msg_send![inner, setAdjustsFontForContentSizeCategory: true] };
+        if node.kind == Kind::Field {
+            let side = match is_rtl() {
+                true => NSTextAlignment::Right,
+                false => NSTextAlignment::Natural,
+            };
+            let _: () = unsafe { msg_send![inner, setTextAlignment: side] };
+        }
         if let Some(label) = inner.downcast_ref::<UILabel>() {
             label.setNumberOfLines(style.max_lines.unwrap_or(0) as isize);
             let title = node.title.borrow();
@@ -254,7 +261,7 @@ pub fn apply(node: &Node, style: Style) {
                 label.setText(Some(&NSString::from_str(&title)));
             }
             label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            label.setTextAlignment(alignment(style.text_align, &node.view));
+            label.setTextAlignment(alignment(style.text_align));
         } else if let Some(field) = inner.downcast_ref::<UITextField>()
             && style.letter_spacing.is_some()
         {
@@ -351,18 +358,16 @@ fn apply_button(node: &Node, button: &UIButton, style: Style) {
     button.setConfiguration(Some(&configuration));
 }
 
-pub fn alignment(align: Option<Align>, view: &UIView) -> NSTextAlignment {
-    let rtl = is_rtl(view);
+pub fn alignment(align: Option<Align>) -> NSTextAlignment {
     match align {
         Some(Align::Center) => NSTextAlignment::Center,
-        Some(Align::End) if rtl => NSTextAlignment::Left,
-        Some(Align::End) => NSTextAlignment::Right,
-        _ => NSTextAlignment::Natural,
+        _ if is_rtl() != (align == Some(Align::End)) => NSTextAlignment::Right,
+        _ => NSTextAlignment::Left,
     }
 }
 
-pub fn is_rtl(view: &UIView) -> bool {
-    view.effectiveUserInterfaceLayoutDirection() == UIUserInterfaceLayoutDirection::RightToLeft
+pub fn is_rtl() -> bool {
+    app().is_rtl.get()
 }
 
 define_class!(
@@ -380,7 +385,7 @@ define_class!(
 
 pub fn decorate(node: &Node, style: Style) {
     let layer = node.view.layer();
-    let rtl = is_rtl(&node.view);
+    let rtl = is_rtl();
     let resolve = |rgb| {
         let color = color(rgb).resolvedColorWithTraitCollection(&node.view.traitCollection());
         unsafe { color.CGColor() }
@@ -434,8 +439,8 @@ pub fn decorate(node: &Node, style: Style) {
         if !is_even {
             node.view.setBackgroundColor(None);
         }
-        let line = (color.as_deref().filter(|_| !is_full))
-            .map(|color| (shape::turned(node, widths), color));
+        let line =
+            (color.as_deref().filter(|_| !is_full)).map(|color| (shape::turned(widths), color));
         let shapes = node.shapes.get_or_init(|| Shapes::new(node));
         shapes.show(size, &corners, fill.as_deref(), line);
     }

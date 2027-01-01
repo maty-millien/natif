@@ -174,6 +174,7 @@ impl Node {
 
     pub fn set(self: &Rc<Self>, prop: Prop) {
         match prop {
+            Prop::Link(_) | Prop::Details(_) => {}
             Prop::Text(text) => self.set_text(text),
             Prop::Spans(spans) => {
                 self.spans.replace(spans);
@@ -433,7 +434,7 @@ impl Node {
         }
     }
 
-    fn set_value(&self, text: String) {
+    pub fn set_value(&self, text: String) {
         let value = &*NSString::from_str(&text);
         if self.kind == Kind::Date {
             self.show_choice(date::title(self.moment.borrow().kind, &text));

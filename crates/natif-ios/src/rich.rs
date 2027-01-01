@@ -93,7 +93,7 @@ impl RichText {
             }
         }
         self.setAttributedText(Some(&whole));
-        self.setTextAlignment(style::alignment(base.text_align, self));
+        self.setTextAlignment(style::alignment(base.text_align));
         let container = self.textContainer();
         container.setMaximumNumberOfLines(base.max_lines.unwrap_or(0) as usize);
         container.setLineBreakMode(match base.max_lines {

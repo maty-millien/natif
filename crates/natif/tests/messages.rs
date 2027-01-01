@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use natif::*;
-use natif_core::{Host, Id, Kind, Level, Op, Store, report, start, tap};
+use natif_core::{Format, Host, Id, Kind, Level, Locale, Op, Store, report, start, tap};
 
 static MESSAGES: Mutex<Vec<(Level, String)>> = Mutex::new(vec![]);
 static BUTTONS: Mutex<Vec<Id>> = Mutex::new(vec![]);
@@ -25,6 +25,18 @@ impl Host for Phone {
 
     fn device(&self) -> Device {
         natif::test::device()
+    }
+
+    fn now(&self) -> u64 {
+        0
+    }
+
+    fn locale(&self) -> Locale {
+        Locale::default()
+    }
+
+    fn format(&self, _: &str, _: Format) -> String {
+        String::new()
     }
 
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {

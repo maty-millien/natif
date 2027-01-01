@@ -61,11 +61,7 @@ impl Corners {
             (given.bottom_start, given.bottom_end),
         );
         let turn = |(start, end)| {
-            if is_rtl(&node.view) {
-                (end, start)
-            } else {
-                (start, end)
-            }
+            if is_rtl() { (end, start) } else { (start, end) }
         };
         let (top, bottom) = (turn(top), turn(bottom));
         let mut corners = [top.0, top.1, bottom.1, bottom.0].map(f64::from);
@@ -150,8 +146,8 @@ impl Corners {
     }
 }
 
-pub fn turned(node: &Node, widths: Edges) -> Edges {
-    match is_rtl(&node.view) {
+pub fn turned(widths: Edges) -> Edges {
+    match is_rtl() {
         true => Edges {
             start: widths.end,
             end: widths.start,

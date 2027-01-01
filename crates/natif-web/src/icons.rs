@@ -53,7 +53,11 @@ pub fn svg(icon: Icon) -> String {
         Icon::HeartFilled | Icon::StarFilled => "currentColor",
         _ => "none",
     };
+    let way = match icon {
+        Icon::Back | Icon::Next | Icon::Send | Icon::List => r#" class="way""#,
+        _ => "",
+    };
     format!(
-        r#"<svg viewBox="0 0 24 24" fill="{fill}" aria-hidden="true"><path d="{shape}"/></svg>"#
+        r#"<svg{way} viewBox="0 0 24 24" fill="{fill}" aria-hidden="true"><path d="{shape}"/></svg>"#
     )
 }

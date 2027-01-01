@@ -6,12 +6,14 @@ use std::rc::Rc;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 use crate::device::{AppState, app_state};
+use crate::language::word;
 use crate::node::{Action, create, free, read};
 use crate::runtime::{
     batch, current_scope, detached, effect, in_scope, later, nearest, new_id, on_cleanup, scoped,
     send, state, within,
 };
 use crate::view::{AnyView, Value, View, screen, text};
+use crate::words;
 use crate::{
     Alert, AlertButton, Icon, Id, Kind, Op, PanelShape, PanelSize, Prop, Role, Tab, Toast,
 };
@@ -245,7 +247,7 @@ pub fn leaving() {
     }
     let (stay, accept) = (visit.is_asking.clone(), visit.is_asking);
     let choices = vec![
-        choice("Cancel", Role::Cancel, move || stay.set(false)),
+        choice(word(&words::cancel), Role::Cancel, move || stay.set(false)),
         choice(guard.button.clone(), Role::Danger, move || {
             accept.set(false);
             leave();
@@ -322,7 +324,7 @@ pub fn encode(value: impl Display) -> String {
 }
 
 pub struct Section {
-    title: String,
+    title: Rc<dyn Fn() -> String>,
     icon: Icon,
     page: Page,
     badge: Option<Rc<dyn Fn() -> Option<String>>>,
@@ -337,8 +339,8 @@ impl Section {
     }
 }
 
-pub fn section(title: impl Into<String>, icon: Icon, page: Page) -> Section {
-    let title = title.into();
+pub fn section(title: impl Value<String>, icon: Icon, page: Page) -> Section {
+    let title = Rc::new(move || title.read());
     Section {
         title,
         icon,
@@ -401,7 +403,7 @@ fn with<R>(f: impl FnOnce(&mut Nav) -> R) -> R {
 
 pub fn launch(sections: Vec<Section>) {
     let mut tabs = vec![];
-    let mut badges = vec![];
+    let (mut titles, mut badges) = (vec![], vec![]);
     for section in sections {
         let Section {
             title,
@@ -410,6 +412,8 @@ pub fn launch(sections: Vec<Section>) {
             badge,
         } = section;
         badges.extend(badge.map(|badge| (tabs.len(), badge)));
+        titles.push(title.clone());
+        let title = title();
         let page = page.build();
         let (path, screen) = (page.path.clone(), page.screen);
         with(|nav| nav.tabs.push(vec![page]));
@@ -431,16 +435,27 @@ pub fn launch(sections: Vec<Section>) {
         }
     });
     send(Op::Tabs(tabs));
+    for (tab, title) in titles.into_iter().enumerate() {
+        follow(title(), move || title(), move |title| Op::Title(tab, title));
+    }
     for (tab, badge) in badges {
-        let shown = RefCell::new(None);
-        effect(move || {
-            let badge = badge();
-            if shown.replace(badge.clone()) != badge {
-                send(Op::Badge(tab, badge));
-            }
-        });
+        follow(None, move || badge(), move |badge| Op::Badge(tab, badge));
     }
     update_shown();
+}
+
+fn follow<T: Clone + PartialEq + 'static>(
+    sent: T,
+    value: impl Fn() -> T + 'static,
+    op: impl Fn(T) -> Op + 'static,
+) {
+    let sent = RefCell::new(sent);
+    effect(move || {
+        let value = value();
+        if sent.replace(value.clone()) != value {
+            send(op(value));
+        }
+    });
 }
 
 #[cfg(feature = "live")]
@@ -646,9 +661,19 @@ fn find(address: &str) -> Option<Page> {
     (route.open)(&arguments)
 }
 
+pub fn is_found(address: &str) -> bool {
+    let address = address.split('#').next().unwrap_or_default();
+    let base: fn(&str) -> Vec<&str> = |address| parts(split(address).0).collect();
+    let is_section = |nav: &mut Nav| {
+        let mut sections = nav.tabs.iter().filter_map(|tab| tab.first());
+        sections.any(|page| base(&page.path) == base(address))
+    };
+    with(is_section) || find(address).is_some()
+}
+
 fn not_found(path: &str) -> Page {
     Page::new(path.into(), &[], || {
-        screen("Page not found").content(text("This address does not lead anywhere."))
+        screen(|| word(&words::page_not_found)).content(text(|| word(&words::leads_nowhere)))
     })
 }
 
@@ -716,7 +741,7 @@ pub fn alert(title: impl Into<String>, message: impl Into<String>) {
         Op::Alert,
         title,
         message,
-        vec![choice("OK", Role::Normal, || {})],
+        vec![choice(word(&words::ok), Role::Normal, || {})],
     );
 }
 
@@ -747,7 +772,7 @@ pub fn choice(title: impl Into<String>, role: Role, action: impl Fn() + 'static)
 }
 
 fn cancel() -> Choice {
-    choice("Cancel", Role::Cancel, || {})
+    choice(word(&words::cancel), Role::Cancel, || {})
 }
 
 pub fn toast(text: impl Into<String>) {

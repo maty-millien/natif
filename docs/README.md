@@ -157,6 +157,8 @@ A screen function runs once. After that, only what reads a changed value is upda
 - `toast("Saved")` shows a message that goes away alone. `toast_action("Deleted", "Undo", action)` adds a button.
 - `action_sheet(title, message, [choice("Delete", Role::Danger, action)])` shows a list of choices. Cancel is added for you.
 - `.badge(state)` puts a small number on any view, a section, or the header button written just before. It takes an `Option<String>`, and an empty text shows a dot. `count_badge("3")` is the same pill alone, to put in a `row`.
+- On the web, `.opens(page)` makes a real link, which can open in a new tab.
+- A `screen` also accepts `.description(text)`, `.share_image(source)` and `.canonical(address)`, for search engines and shared links. Only the web uses them.
 - A `screen` also accepts `.large_title()`, `.no_header()`, `.title_view(view)`, `.start_action(icon, label, action)` for a button on the other side, and `.menu(icon, label, items)`.
 - While an image loads, `.placeholder("grey")` shows an image of the app, and `.preview(address)` shows a tiny image, blurred. `.failed("broken")` is shown if it cannot be loaded, and `.fade()` makes it appear softly.
 - `.header("Authorization", token)` loads a private image. If the value changes, the image loads again. An empty value is not sent.
@@ -417,7 +419,9 @@ fn recipe(id: u64) -> Call<Recipe> {
 | Receive raw data | A `Call<Bytes>` |
 | Read the headers of the answer | `call.response()` gives an `Answer`, with `data`, `status` and `header("ETag")` |
 | Change the time limit | `.timeout(5000)`, in milliseconds. By default, 30 seconds without any data |
-| Load and show | `query(call).show(view)` or `.list(items, key, row)` |
+| Load and show | `query(call).show(view)` or `.list(items, key, row)`, which accepts the same settings as `list` |
+| Load a long list page by page | `pages(call, next)`, see below |
+| Keep data fresh | `.fresh_for(60_000)`, `.reload_on_return()`, `.reload_on_network()`, `.reload_every(5000)`, see below |
 | Keep a copy for offline use | `query(call).keep_offline()` |
 | Replace the loading or error screen | `.loading(view)`, `.error(view)`, or `.states(States::new()...)` for the whole app |
 | Handle each case yourself | `.state()` gives `Loading`, `Failed(error)` or `Ready(data)` |
@@ -441,6 +445,19 @@ renew_login(move || async move {
 });
 ```
 
+```rust
+fn notes(cursor: Option<String>) -> Call<Notes> {
+    get(format!("https://example.com/notes?after={}", cursor.unwrap_or_default()))
+}
+
+let notes = pages(notes, |notes: &Notes| notes.next.clone());
+
+notes.list(|notes| notes.items, |note| note.id, note_row)
+```
+
+- `pages` loads the next page near the end of the list. The second function gives what to ask for the next page, or `None` at the end. Rows with a key already shown are left out. `notes.is_done()` is true when everything is loaded.
+- `keep_offline` only keeps the first page.
+- `fresh_for` keeps an answer for that time, in milliseconds. The page can close and open again without a new request. `reload_on_return` loads again when the page or the app is shown again, and `reload_on_network` when the network is back, unless the answer is still fresh. `reload_every` only works while the page is shown. To use them in the whole app, add them to `States::new()`.
 - When the server answers 401, natif renews the token once, even if several requests fail together, then sends each request once more. If that fails too, the app receives the 401.
 - A request stops by itself when no page needs its data any more.
 - The data type needs `Clone`, `PartialEq` and `Deserialize`.
@@ -767,6 +784,54 @@ location = "Show the shops near you"
 </details>
 
 <details>
+<summary><b>Languages</b></summary>
+
+Write one file per language, such as `texts/en.toml` and `texts/fr.toml`.
+
+```toml
+title = "Basket"
+hello = "Hello {name}"
+
+[items]
+zero = "Nothing"
+one = "{count} item"
+other = "{count} items"
+
+[invited]
+by = "gender"
+female = "{name} invited you to her party"
+other = "{name} invited you to their party"
+```
+
+```rust
+natif::texts!("texts", default = "en");
+
+screen(texts::title).content((
+    text(|| texts::hello("Ana")),
+    text(move || texts::items(count.get())),
+    text(|| texts::invited("female", "Zoe")),
+))
+```
+
+- Each key becomes a function. Its arguments are the names between braces. Write `{{` or `}}` to show a brace.
+- If a key or an argument is missing in one language, the app is not built, and the message gives the file and the key.
+- A table follows the number `count`, with the forms `zero`, `one`, `two`, `few`, `many` and `other`. Each language only writes the forms it needs, and `other` is always needed. With `by`, it follows another argument, and the forms have the names you want.
+- Put `||` or `move ||` in front of a text with arguments, so that it changes with the language. A text without arguments can be given alone, as in `screen(texts::title)` or `section(texts::title, ...)`.
+- After adding a file for a new language, save the file that contains `texts!` once.
+
+| Need | Code |
+|---|---|
+| Know the language and the region | `language()`, `region()` |
+| Change the language in the app, and keep it | `set_language(Some("fr"))`. `None` follows the device again |
+| Write a number | `number(12.5)`, `number(12.5).decimals(2)`, `percent(0.25)`, `money(12.5, "EUR")` |
+| Write a date | `format_date("2027-01-31")`, `format_time("18:30")`, `format_date_time("2027-01-31T18:30")`, with `.short()` or `.long()` for the dates |
+| Write how long ago | `ago(300)`, in seconds. A negative number is in the future |
+
+The app uses the first language wanted by the user that it has, otherwise the default one. The words of natif, such as "Try again", exist in English, French, Spanish, German, Italian, Portuguese, Dutch, Arabic, Japanese and simplified Chinese. To add a language or change a word, write a `[natif]` table in your files, such as `try_again = "Once more"`. The names are in `crates/natif-core/src/words.rs`.
+
+</details>
+
+<details>
 <summary><b>Notifications</b></summary>
 
 ```rust
@@ -818,7 +883,7 @@ files = { "google-services.json" = "google-services.json" }
 <details>
 <summary><b>Tests</b></summary>
 
-`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select` or a `menu`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. `badge` gives the badge of a section or a view. `swipe("Mail 2", "Delete")` runs the action of a row, `scrolled` gives the last place asked, `notifications` lists those that were sent, and `orientation` gives the one asked. Files are kept in memory. See `examples/recipes/src/tests.rs`.
+`natif::test::App` runs the app without a screen. It has `tap`, `type_in`, `choose` for a `select` or a `menu`, `select` for a section, `back`, `answer` and `disconnect` for requests, `expect`, `expect_none` and `relaunch`. `slide` moves a slider, `focus`, `blur` and `expect_focus` work on a field, `pull` and `is_refreshing` on the page, and `reply` answers a question to the device, such as a photo, a position, a chosen file or a link to open. `answer_raw` answers with headers and raw data, `time_out` ends a request without an answer, `requests` lists those that wait, `copied` gives the copied text, and `set_network` and `set_active` change the state of the device. `double_tap` and `long_press` work like `tap`. `set_window` and `set_dark` change the screen, `set_languages(&["fr-FR"])` changes the languages of the device, and `App::launch_on(device, app)` chooses the device, starting from `natif::test::device()`. A view with `.test_id("save")` is also found by this id. `badge` gives the badge of a section or a view. `swipe("Mail 2", "Delete")` runs the action of a row, `scrolled` gives the last place asked, `notifications` lists those that were sent, and `orientation` gives the one asked. Files are kept in memory. See `examples/recipes/src/tests.rs`.
 
 </details>
 
@@ -975,7 +1040,6 @@ Your server must allow requests from the site's domain (CORS). Browsers add two 
 
 ## Current limits
 
-- The built-in words, such as "Try again", are in English.
 - The site has no page prepared by a server, so search engines may read it poorly.
 
 ## Repository

@@ -143,6 +143,11 @@ define_class!(
             with_node(slider.tag() as usize, |node| node.slid(slider));
         }
 
+        #[unsafe(method(located:))]
+        fn located(&self, _: &NSNotification) {
+            crate::app::later(|| natif_core::located(crate::language::device()));
+        }
+
         #[unsafe(method(keyboard:))]
         fn keyboard(&self, notification: &NSNotification) {
             let frame = notification.userInfo().and_then(|info| {

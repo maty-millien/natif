@@ -11,9 +11,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Alert, Clip, Device, DeviceKind, Disk, Group, Host, Id, Kind, MenuItem, Mode, Network,
-    Notification, Op, Orientation, Prop, Request, Response, Span, Store, Swipe, System, Tab, Toast,
-    View, Window,
+    Alert, Clip, Device, DeviceKind, Disk, Format, Group, Host, Id, Kind, Locale, MenuItem, Mode,
+    Network, Notification, Op, Orientation, Prop, Request, Response, Span, Store, Swipe, System,
+    Tab, Toast, View, Window,
 };
 
 #[derive(Default)]
@@ -114,16 +114,61 @@ impl Host for TestHost {
         self.1.clone()
     }
 
+    fn now(&self) -> u64 {
+        self.0.borrow().time
+    }
+
+    fn locale(&self) -> Locale {
+        Locale {
+            language: "en-US".into(),
+            region: "US".into(),
+            wanted: vec!["en-US".into()],
+        }
+    }
+
+    fn format(&self, language: &str, value: Format) -> String {
+        let decimals = |value: f64, count: usize| format!("{value:.count$}");
+        match value {
+            Format::Number {
+                value,
+                decimals: None,
+            } => value.to_string(),
+            Format::Number {
+                value,
+                decimals: Some(count),
+            } => decimals(value, count.into()),
+            Format::Percent(share) => format!("{}%", share * 100.0),
+            Format::Money { value, currency } => format!("{} {currency}", decimals(value, 2)),
+            Format::Date { value, .. } | Format::DateTime { value, .. } | Format::Time(value) => {
+                value
+            }
+            Format::Ago(seconds) => format!("{seconds} seconds ago"),
+            Format::Plural(count) => plural_form(language, count).into(),
+        }
+    }
+
     fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
         let woken = self.0.borrow().woken.clone();
         Arc::new(move |id| woken.lock().unwrap().push(id))
     }
 }
 
+fn plural_form(language: &str, count: f64) -> &'static str {
+    match (language, count) {
+        ("ja" | "zh", _) => "other",
+        ("ar", 0.0) => "zero",
+        ("ar", 2.0) => "two",
+        ("ar", 3.0..=10.0) => "few",
+        ("ar", 11.0..=99.0) => "many",
+        ("fr" | "pt", 0.0..2.0) | (_, 1.0) => "one",
+        _ => "other",
+    }
+}
+
 impl Model {
     fn apply(&mut self, op: Op) {
         match op {
-            Op::Theme(_) => {}
+            Op::Theme(_) | Op::Words(_) | Op::Language(_) => {}
             Op::Mode(mode) => self.mode = mode,
             Op::Orientation(orientation) => self.orientation = orientation,
             Op::Channels(_) => {}
@@ -214,6 +259,7 @@ impl Model {
                 let seconds = if toast.button.is_some() { 8 } else { 4 };
                 self.toast = Some((self.time + seconds * 1000, toast));
             }
+            Op::Title(tab, title) => self.tabs[tab].title = title,
             Op::Badge(tab, badge) => drop(self.badges.insert(tab, badge)),
             Op::Fetch(id, request) => self.fetches.push((id, request)),
             Op::Abort(id) => self.fetches.retain(|(fetch, _)| *fetch != id),
@@ -650,6 +696,20 @@ impl<V: View> App<V> {
 
     pub fn set_window(&self, window: Window) {
         crate::resized(window);
+    }
+
+    pub fn set_languages(&self, languages: &[&str]) {
+        let wanted: Vec<String> = languages
+            .iter()
+            .map(|language| language.to_string())
+            .collect();
+        let first = wanted.first().cloned().unwrap_or_default();
+        let region = first.split_once('-').map_or("", |(_, region)| region);
+        crate::located(Locale {
+            region: region.into(),
+            language: first.clone(),
+            wanted,
+        });
     }
 
     pub fn set_dark(&self, dark: bool) {

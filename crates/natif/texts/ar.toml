@@ -1,0 +1,12 @@
+title = "السلة"
+hello = "مرحبا {name}"
+type = "{type} من {count}"
+
+[items]
+two = "عنصران لـ {name}"
+few = "{count} عناصر لـ {name}"
+other = "{count} عنصر لـ {name}"
+
+[invited]
+by = "gender"
+other = "دعاك {name}"

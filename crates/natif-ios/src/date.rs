@@ -8,6 +8,7 @@ use objc2_ui_kit::*;
 use natif_core::{Moment, MomentKind};
 
 use crate::app::{app, node};
+use crate::language;
 use crate::node::Node;
 
 const NOON: isize = 12;
@@ -26,10 +27,19 @@ pub fn title(kind: MomentKind, value: &str) -> Option<String> {
         let (start, end) = (read(MomentKind::Date, start)?, read(MomentKind::Date, end)?);
         return Some(formatter.stringFromDate_toDate(&start, &end).to_string());
     }
+    text(&locale(), kind, NSDateFormatterStyle::MediumStyle, value)
+}
+
+pub fn text(
+    locale: &NSLocale,
+    kind: MomentKind,
+    style: NSDateFormatterStyle,
+    value: &str,
+) -> Option<String> {
     let formatter = NSDateFormatter::new();
-    formatter.setLocale(Some(&locale()));
+    formatter.setLocale(Some(locale));
     if kind != MomentKind::Time {
-        formatter.setDateStyle(NSDateFormatterStyle::MediumStyle);
+        formatter.setDateStyle(style);
     }
     if kind != MomentKind::Date {
         formatter.setTimeStyle(NSDateFormatterStyle::ShortStyle);
@@ -94,14 +104,14 @@ fn write(kind: MomentKind, date: &NSDate) -> String {
 }
 
 fn calendar() -> Retained<NSCalendar> {
-    unsafe { NSCalendar::calendarWithIdentifier(NSCalendarIdentifierGregorian) }.unwrap()
+    let calendar =
+        unsafe { NSCalendar::calendarWithIdentifier(NSCalendarIdentifierGregorian) }.unwrap();
+    calendar.setLocale(Some(&locale()));
+    calendar
 }
 
 fn locale() -> Retained<NSLocale> {
-    let language = NSLocale::preferredLanguages().firstObject();
-    language.map_or_else(NSLocale::currentLocale, |language| {
-        NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &language)
-    })
+    language::locale(&app().language.borrow())
 }
 
 pub fn open(node: &Node) {

@@ -1,4 +1,5 @@
 mod env;
+mod texts;
 
 use proc_macro::TokenStream;
 use quote::quote;
@@ -27,6 +28,14 @@ impl Parse for Address {
 pub fn env_value(name: TokenStream) -> TokenStream {
     let name = parse_macro_input!(name as LitStr);
     env::value(&name)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+#[proc_macro]
+pub fn texts(folder: TokenStream) -> TokenStream {
+    let folder = parse_macro_input!(folder as texts::Folder);
+    texts::module(folder)
         .unwrap_or_else(Error::into_compile_error)
         .into()
 }

@@ -26,6 +26,7 @@ const PHOTO_SIDE: f64 = 2048.0;
 const PHOTO_QUALITY: f64 = 0.85;
 
 pub type Answer<T = String> = Result<T, &'static str>;
+pub type Waiting = Box<dyn FnOnce(Answer)>;
 
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -115,12 +116,16 @@ fn notifications(id: Id) {
     allow_notifications(id, move |answer| reply(id, answer));
 }
 
-pub fn allow_notifications(id: Id, done: impl Fn(Answer) + Clone + 'static) {
+pub fn allow_notifications(id: Id, done: impl FnOnce(Answer) + 'static) {
     if !NOTIFICATIONS {
         return undeclared(id, Permission::Notifications);
     }
-    let asked = done.clone();
-    let request = RcBlock::new(move |answer, _| asked(granted(answer)));
+    let mut asking = app().asking.borrow_mut();
+    asking.push(Box::new(done));
+    if asking.len() > 1 {
+        return;
+    }
+    let request = RcBlock::new(|answer, _| notifications_allowed(granted(answer)));
     notification_status(move |status| match status {
         UNAuthorizationStatus::NotDetermined => {
             UNUserNotificationCenter::currentNotificationCenter()
@@ -131,8 +136,16 @@ pub fn allow_notifications(id: Id, done: impl Fn(Answer) + Clone + 'static) {
                     &request,
                 )
         }
-        UNAuthorizationStatus::Denied => done(Err("blocked")),
-        _ => done(Ok(String::new())),
+        UNAuthorizationStatus::Denied => notifications_allowed(Err("blocked")),
+        _ => notifications_allowed(Ok(String::new())),
+    });
+}
+
+fn notifications_allowed(answer: Answer) {
+    later(move || {
+        for done in app().asking.take() {
+            done(answer.clone());
+        }
     });
 }
 

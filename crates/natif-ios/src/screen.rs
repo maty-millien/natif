@@ -108,7 +108,7 @@ pub fn report_size() {
         return;
     };
     let (size, safe) = (UIView::bounds(&window).size, window.safeAreaInsets());
-    let (start, end) = match style::is_rtl(&window) {
+    let (start, end) = match style::is_rtl() {
         true => (safe.right, safe.left),
         false => (safe.left, safe.right),
     };

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::data::{Query, States, set_states};
+use crate::data::{Refreshable, States, set_states};
 use crate::device::Photo;
 use crate::files::File;
 use crate::list::Scroller;
@@ -15,7 +15,7 @@ use crate::nav::{Page, Section, go, section, set_login};
 use crate::node::{attach, bind, create, edit, read, screen_of, undo, wrap_input};
 use crate::protocol::{
     Align, Autofill, Capitals, Description, Header, Icon, Id, ImageLoading, Input, Kind, Mode,
-    Moment, MomentKind, Op, Part, Prop, ReturnKey, SHIPPED, Theme,
+    Moment, MomentKind, Op, PageDetails, Part, Prop, ReturnKey, SHIPPED, Theme,
 };
 use crate::runtime::{State, current_scope, effect, in_scope, on_close, send, spawn, within};
 use crate::style::colors::{Accent, Danger};
@@ -275,7 +275,8 @@ impl<K: 'static> Element<K> {
     }
 
     pub fn opens(self, page: Page) -> Self {
-        self.on_tap(move || go(page.clone()))
+        let link = Prop::Link(page.path.clone());
+        self.on_tap(move || go(page.clone())).sets(link)
     }
 
     pub fn on_double_tap(self, action: impl Fn() + 'static) -> Self {
@@ -763,6 +764,7 @@ pub struct Screen<C> {
     refreshes: Vec<Refresh>,
     header: Header,
     title: Option<Element<Plain>>,
+    details: Vec<Change<PageDetails>>,
     content: C,
 }
 
@@ -773,6 +775,7 @@ pub fn screen(title: impl Value<String>) -> Screen<()> {
         refreshes: vec![],
         header: Header::default(),
         title: None,
+        details: vec![],
         content: (),
     }
 }
@@ -789,7 +792,7 @@ impl<C> Screen<C> {
         self
     }
 
-    pub fn refreshes<T: 'static>(mut self, query: Query<T>) -> Self {
+    pub fn refreshes(mut self, query: impl Refreshable) -> Self {
         self.refreshes
             .push(Rc::new(move |done| query.refresh(done)));
         self
@@ -854,6 +857,23 @@ impl<C> Screen<C> {
         self
     }
 
+    fn detail(mut self, change: impl Fn(&mut PageDetails) + 'static) -> Self {
+        self.details.push(Box::new(change));
+        self
+    }
+
+    pub fn description(self, text: impl Value<String>) -> Self {
+        self.detail(move |details| details.description = Some(text.read()))
+    }
+
+    pub fn share_image(self, source: impl Value<String>) -> Self {
+        self.detail(move |details| details.image = Some(image_address(source.read())))
+    }
+
+    pub fn canonical(self, address: impl Value<String>) -> Self {
+        self.detail(move |details| details.address = Some(address.read()))
+    }
+
     pub fn large_title(mut self) -> Self {
         self.header.large = true;
         self
@@ -876,6 +896,7 @@ impl<C> Screen<C> {
             refreshes: self.refreshes,
             header: self.header,
             title: self.title,
+            details: self.details,
             content,
         }
     }
@@ -895,6 +916,11 @@ impl<C: View> View for Screen<C> {
         if self.header != Header::default() {
             send(Op::Set(screen, Prop::Header(self.header)));
             undo(screen, Prop::Header(Header::default()));
+        }
+        if !self.details.is_empty() {
+            let details = all_of(PageDetails::default(), self.details);
+            bind(screen, details, Prop::Details);
+            undo(screen, Prop::Details(PageDetails::default()));
         }
         self.title.build(parent);
         self.actions.build(parent);

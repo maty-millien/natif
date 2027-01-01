@@ -5,13 +5,14 @@ mod live;
 
 use std::ffi::{CString, c_char, c_int};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use jni::objects::{Global, JByteArray, JClass, JObject};
 use jni::{Env, EnvUnowned, JavaVM, errors::Error, errors::ThrowRuntimeExAndDefault};
 use jni::{jni_sig, jni_str};
 use natif_core::{
-    Device, DeviceKind, Edges, Host, Id, Level, Network, Op, Response, Store, System, Touch, View,
-    Window, Work,
+    Device, DeviceKind, Edges, Format, Host, Id, Level, Locale, Network, Op, Response, Store,
+    System, Touch, View, Window, Work,
 };
 use serde_json::{Value, json};
 
@@ -30,6 +31,23 @@ struct Android(JavaVM, Arc<Global<JClass<'static>>>);
 impl Android {
     fn with<T>(&self, action: impl FnOnce(&mut Env) -> Result<T, Error>) -> T {
         self.0.attach_current_thread(action).unwrap()
+    }
+
+    fn ask(&self, language: &str, question: &str) -> String {
+        self.with(|env| {
+            let language = env.byte_array_from_slice(language.as_bytes())?;
+            let question = env.byte_array_from_slice(question.as_bytes())?;
+            let text = env
+                .call_static_method(
+                    &*self.1,
+                    jni_str!("format"),
+                    jni_sig!("([B[B)[B"),
+                    &[(&language).into(), (&question).into()],
+                )?
+                .l()?;
+            let text = env.cast_local::<JByteArray>(text)?;
+            read(env, &text)
+        })
     }
 
     fn write(&self, level: Level, text: &str) {
@@ -142,6 +160,28 @@ impl Host for Android {
             app_build: text("app_build"),
         }
     }
+
+    fn locale(&self) -> Locale {
+        locale(&self.ask("", "\"Locale\""))
+    }
+
+    fn format(&self, language: &str, value: Format) -> String {
+        self.ask(language, &serde_json::to_string(&value).unwrap())
+    }
+
+    fn now(&self) -> u64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        now.unwrap_or_default().as_millis() as u64
+    }
+}
+
+fn locale(text: &str) -> Locale {
+    let (region, wanted): (String, Vec<String>) = serde_json::from_str(text).unwrap();
+    Locale {
+        language: wanted[0].clone(),
+        region,
+        wanted,
+    }
 }
 
 fn encode(op: Op) -> Value {
@@ -253,6 +293,9 @@ export! {
         })
     }
     Java_dev_natif_Natif_active(_env, on: bool) { natif_core::active(on) }
+    Java_dev_natif_Natif_located(env, text: JByteArray<'a>) {
+        natif_core::located(locale(&read(env, &text)?))
+    }
     Java_dev_natif_Natif_fetched(env, id: i32, status: i32, headers: JByteArray<'a>, body: JByteArray<'a>) {
         let result = match status {
             0 => Err(read(env, &body)?),

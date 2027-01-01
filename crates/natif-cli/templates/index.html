@@ -4,8 +4,27 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, viewport-fit=cover, interactive-widget=resizes-content">
     <title>{{name}}</title>
+    <!--natif-data-->
     <script>
-      try { document.documentElement.dataset.mode = localStorage.getItem("natif:mode") ?? ""; } catch {}
+      {
+        const root = document.documentElement;
+        const early = window.natif_early = { data: JSON.parse(document.getElementById("natif-data")?.textContent ?? "null"), taps: [] };
+        const { data, taps } = early;
+        try {
+          root.dataset.mode = localStorage.getItem("natif:mode") ?? root.dataset.mode ?? "";
+          const has = (storage, keys) => keys.some((key) => storage.getItem(key) !== null);
+          if (data && (has(localStorage, data.plain) || has(sessionStorage, data.secret))) root.dataset.own = "";
+        } catch {}
+        if (data) {
+          for (const name of ["click", "input", "keydown", "pointerdown", "pointerover", "contextmenu", "focusin", "focusout", "touchstart"]) {
+            addEventListener(name, (event) => {
+              if (!event.target.closest?.("#prepared")) return;
+              event.stopImmediatePropagation();
+              if (name === "click" && !event.target.closest("a, label, select")) taps.push(event.target);
+            }, { capture: true, passive: true });
+          }
+        }
+      }
     </script>
     {{head}}
     <script type="module">
@@ -211,6 +230,49 @@
       };
       let toast;
       let shut;
+      const early = window.natif_early ?? {};
+      const prepared = document.getElementById("prepared");
+      if ("own" in document.documentElement.dataset) prepared?.remove();
+      const [visit] = performance.getEntriesByType("navigation");
+      if (early.data && visit?.type === "back_forward" && visit.transferSize === 0) early.data.answers = {};
+      const take_over = async () => {
+        const wait = (...promises) => Promise.race([Promise.allSettled(promises), new Promise((resolve) => setTimeout(resolve, 500))]);
+        const frame = () => wait(new Promise(requestAnimationFrame));
+        const twin = (node) => {
+          const path = [];
+          for (let at = node; at !== prepared; at = at.parentElement) path.unshift([...at.parentElement.children].indexOf(at));
+          const [first, ...rest] = path;
+          const root = document.querySelector(["nav", "#pages"][first]);
+          return rest.reduce((at, index) => at?.children[index], root);
+        };
+        await frame();
+        await frame();
+        const images = [...document.querySelectorAll("#pages .active img")].filter((image) => image.getBoundingClientRect().top < innerHeight && image.src + image.srcset);
+        await wait(document.fonts.ready, ...images.map((image) => image.decode()));
+        for (const node of prepared.querySelectorAll("main, ul, .scrolls")) {
+          const same = twin(node);
+          if (same && (node.scrollTop || node.scrollLeft)) same.scrollTo(node.scrollLeft, node.scrollTop);
+        }
+        for (const node of prepared.querySelectorAll("input, textarea, select")) {
+          const same = twin(node);
+          if (!same) continue;
+          const is_choice = ["checkbox", "radio"].includes(node.type);
+          if (is_choice && node.checked !== same.checked && node.checked !== node.defaultChecked) same.click();
+          const first = node.tagName === "SELECT" ? [...node.options].find((option) => option.defaultSelected)?.value : node.defaultValue;
+          if (is_choice || node.value === first) continue;
+          same.value = node.value;
+          same.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const focused = prepared.contains(document.activeElement) ? twin(document.activeElement) : undefined;
+        const taps = early.taps.map(twin);
+        prepared.remove();
+        early.data.answers = {};
+        focused?.focus({ preventScroll: true });
+        taps.forEach((node) => node?.click());
+      };
+      const { version, build, domain } = {{app}};
+      const site = domain ? "https://" + domain : location.origin;
+      const formatters = new Map();
       const shade = () => {
         document.querySelectorAll("img[data-image]").forEach(show_image);
         dispatchEvent(new Event("dark"));
@@ -466,7 +528,7 @@
 
         close_menu: () => document.querySelector(".menu:popover-open")?.hidePopover(),
 
-        shape_panel(panel, shape) {
+        shape_panel(panel, shape, resize) {
           const { sizes, locked } = JSON.parse(shape);
           if (sizes.length === 0) return;
           panel.dataset.sized = "";
@@ -484,7 +546,7 @@
           const dismiss = () => panel.dispatchEvent(new CustomEvent("dismiss"));
           const next = () => settle((at + 1) % sizes.length);
           if (sizes.length > 1) {
-            Object.assign(grip, { role: "button", tabIndex: 0, ariaLabel: "Change the size" });
+            Object.assign(grip, { role: "button", tabIndex: 0, ariaLabel: resize });
             grip.onkeydown = ({ key }) => { if (key === "Enter" || key === " ") next(); };
           }
           grip.onpointerdown = ({ pointerId, clientY }) => {
@@ -514,6 +576,87 @@
               if (!locked && wanted < Math.min(...heights) - 80) dismiss();
             };
           };
+        },
+
+        locale() {
+          const { region, language } = new Intl.Locale(navigator.language).maximize();
+          return { language, region: region ?? "", wanted: [...navigator.languages] };
+        },
+
+        set_language(language) {
+          const root = document.documentElement;
+          root.setAttribute("lang", language);
+          const { script } = new Intl.Locale(language).maximize();
+          const is_rtl = ["Arab", "Hebr", "Thaa", "Syrc", "Nkoo", "Adlm", "Rohg"].includes(script);
+          root.setAttribute("dir", is_rtl ? "rtl" : "ltr");
+        },
+
+        format(language, region, wanted) {
+          const [[kind, value]] = Object.entries(JSON.parse(wanted));
+          const locale = new Intl.Locale(language);
+          const place = locale.region || !region ? language : new Intl.Locale(language, { region }).toString();
+          const use = (Maker, options) => {
+            const key = Maker.name + place + JSON.stringify(options);
+            if (!formatters.has(key)) formatters.set(key, new Maker(place, options));
+            return formatters.get(key);
+          };
+          const moment = (text, options) => {
+            const [day, time = "00:00"] = text.includes(":") && !text.includes("T") ? ["2000-01-01", text] : text.split("T");
+            const date = new Date(day + "T" + time);
+            return isNaN(date) ? text : use(Intl.DateTimeFormat, options).format(date);
+          };
+          switch (kind) {
+            case "Number": {
+              const { value: number, decimals } = value;
+              const digits = decimals === null ? {} : { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
+              return use(Intl.NumberFormat, digits).format(number);
+            }
+            case "Percent": return use(Intl.NumberFormat, { style: "percent" }).format(value);
+            case "Money":
+              try {
+                return use(Intl.NumberFormat, { style: "currency", currency: value.currency }).format(value.value);
+              } catch {
+                return value.value + " " + value.currency;
+              }
+            case "Date": return moment(value.value, { dateStyle: value.style.toLowerCase() });
+            case "Time": return moment(value, { timeStyle: "short" });
+            case "DateTime": return moment(value.value, { dateStyle: value.style.toLowerCase(), timeStyle: "short" });
+            case "Ago": {
+              const steps = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]];
+              const [unit, size] = steps.find(([, size]) => Math.abs(value) >= size) ?? steps.at(-1);
+              return use(Intl.RelativeTimeFormat, { numeric: "auto" }).format(-Math.trunc(value / size), unit);
+            }
+            case "Plural": return use(Intl.PluralRules, {}).select(value);
+          }
+        },
+
+        describe_page(wanted) {
+          const { description, image, address } = JSON.parse(wanted ?? "{}");
+          const shipped = (name) => Object.entries(images[name]?.light ?? {}).at(-1)?.[1];
+          const absolute = (source) => {
+            const path = source?.startsWith("asset:") ? shipped(source.slice(6)) : source;
+            return path && URL.canParse(path, site) ? new URL(path, site).href : undefined;
+          };
+          const tag = (selector, name, value, holder) => {
+            let node = document.head.querySelector(selector);
+            if (!value) return node?.remove();
+            if (!node) {
+              node = document.createElement(holder);
+              const [, key, kind] = selector.match(/\[(\w+)="(.+)"\]/);
+              node.setAttribute(key, kind);
+              document.head.append(node);
+            }
+            node.setAttribute(name, value);
+          };
+          const meta = (key, kind, value) => tag("meta[" + key + '="' + kind + '"]', "content", value, "meta");
+          const [link, picture] = [absolute(address), absolute(image)];
+          meta("name", "description", description);
+          meta("property", "og:title", document.title);
+          meta("property", "og:description", description);
+          meta("property", "og:image", picture);
+          meta("property", "og:url", link);
+          meta("name", "twitter:card", picture && "summary_large_image");
+          tag('link[rel="canonical"]', "href", link, "link");
         },
 
         set_mode(mode) {
@@ -555,7 +698,6 @@
             id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
             try { localStorage.setItem("natif:device", id); } catch {}
           }
-          const { version, build } = {{app}};
           return {
             version: browser ? browser + " " + userAgent.match(pattern)[1] : userAgent,
             model: model ?? "Unknown",
@@ -594,6 +736,13 @@
         },
 
         async load(id, request) {
+          const ready = early.data?.answers[request];
+          if (ready) {
+            delete early.data.answers[request];
+            const { status, headers, text, base64, age } = ready;
+            const body = text === undefined ? from_base64(base64) : new TextEncoder().encode(text);
+            return { status, headers: JSON.stringify(headers), body, age: age + performance.now() };
+          }
           const { method, url, headers, body, files, timeout } = JSON.parse(request);
           const call = new XMLHttpRequest();
           calls.set(id, call);
@@ -1012,11 +1161,14 @@
       for (const address of {{starts}}) {
         await (await import(address)).default({ function: add(functions), events: add(sources) });
       }
-      start({ module_or_path: wasm });
+      export const started = start({ module_or_path: wasm });
+      if (prepared?.isConnected) started.then(take_over);
     </script>
     <style>
       @property --from { syntax: "<color>"; inherits: false; initial-value: transparent; }
       @property --to { syntax: "<color>"; inherits: false; initial-value: transparent; }
+      [dir=rtl] { --end: left; }
+      [dir=rtl] .way { scale: -1 1; }
       :root[data-mode=light] { color-scheme: light; }
       :root[data-mode=dark] { color-scheme: dark; }
       :root { color-scheme: light dark; font: 1rem/1.4 system-ui, sans-serif; }
@@ -1024,14 +1176,16 @@
       [hidden], :is(i, p:not([style*="background-color"]), h2, .actions, .starts, .title):empty { display: none !important; }
       :focus-visible:not(h1) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-      body { display: flex; flex-direction: column-reverse; height: 100dvh; background: var(--background); color: var(--foreground); }
+      body, #prepared { display: flex; flex-direction: column-reverse; height: 100dvh; background: var(--background); color: var(--foreground); }
       nav { display: flex; padding: 4px 4px max(4px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface); }
       nav:not(:has(a + a)), body:has(.active > [data-full]) nav { display: none; }
       nav a { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 4px; border-radius: 8px; color: var(--muted); font-size: .75rem; text-decoration: none; }
       nav a[aria-current=page] { color: var(--accent); }
 
-      #pages { flex: 1; position: relative; min-height: 0; }
-      body:has(.active > [data-full]) #pages, nav:not(:has(a + a)) + #pages { margin-bottom: env(safe-area-inset-bottom); }
+      #prepared { position: fixed; inset: 0; z-index: 3; }
+      [data-own] #prepared { display: none; }
+      .pages { flex: 1; position: relative; min-height: 0; }
+      body:has(.active > [data-full]) .pages, nav:not(:has(a + a)) + .pages { margin-bottom: env(safe-area-inset-bottom); }
       .stack { visibility: hidden; }
       .stack.active > :last-child { visibility: visible; animation: appear .15s; }
       .stack > :first-child .back { display: none; }
@@ -1066,7 +1220,9 @@
       p i { display: inline-flex; width: 1.25em; height: 1.25em; vertical-align: -.25em; }
       svg { width: 100%; height: 100%; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
       b { width: 100%; height: 100%; background: currentColor; mask: center / contain no-repeat; }
-      button { display: flex; align-items: center; justify-content: center; gap: 8px; width: fit-content; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 500; }
+      :is(button, .button) { display: flex; align-items: center; justify-content: center; gap: 8px; width: fit-content; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 500; }
+      a { color: inherit; text-decoration: none; }
+      a[inert] { opacity: .5; }
       button, [data-tap], [type=checkbox], .check { cursor: pointer; }
       button, [data-tap], [data-double], [data-long] { touch-action: manipulation; }
       [data-long] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -1116,21 +1272,23 @@
       [data-wrong] > :first-child { border-color: var(--danger) !important; }
       [data-wrong] .message { color: var(--danger); }
       select { appearance: none; padding-right: 32px; background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 18px center / 6px 6px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 12px center / 6px 6px no-repeat, var(--surface); }
+      [dir=rtl] select { padding-right: 12px; padding-left: 32px; background-position: left 12px center, left 18px center, 0 0; }
       ::placeholder { color: var(--muted); opacity: 1; }
       [type=search] { flex: 1 0 100%; }
       [role=switch] { flex: none; appearance: none; width: 44px; min-height: 26px; padding: 2px; border: 0; border-radius: 13px; background: var(--muted); transition: background .15s; }
       [role=switch]::before { content: ""; display: block; width: 22px; height: 22px; border-radius: 50%; background: white; transition: translate .15s; }
       [role=switch]:checked { background: var(--accent); }
       [role=switch]:checked::before { translate: 18px; }
+      [dir=rtl] [role=switch]:checked::before { translate: -18px; }
       [type=range] { padding: 0; border: 0; background: none; accent-color: var(--accent); }
       .spinner { place-self: center; width: 28px; height: 28px; border: 3px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 
       .grid { display: grid; grid-template-columns: minmax(0, 1fr); place-items: stretch; }
-      .grid > button { width: auto; }
+      .grid > :is(button, .button) { width: auto; }
       .scrolls.row { overflow-x: auto; }
       .scrolls.row > * { flex: none !important; }
       .layers { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: stretch; position: relative; }
-      .layers:has(> :is(button, [style*=";width:"]:not([style*="%;"])):first-child) { width: fit-content; }
+      .layers:has(> :is(button, .button, [style*=";width:"]:not([style*="%;"])):first-child) { width: fit-content; }
       .layers > :not(:first-child), main > [data-pinned] { position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0; width: 100%; height: 100%; }
       :is(.layers > :not(:first-child), main > [data-pinned])[data-x] { width: fit-content; height: fit-content; margin: auto; }
       :is(.layers > :not(:first-child), main > [data-pinned])[data-x=start] { margin-inline-start: 0; }
@@ -1188,7 +1346,7 @@
       @keyframes rise { from { translate: 0 40px; opacity: 0; } }
       @keyframes spin { to { rotate: 1turn; } }
       @media (width >= 768px) {
-        body { flex-direction: row; }
+        body, #prepared { flex-direction: row; }
         nav { flex-direction: column; gap: 4px; width: 220px; padding: 16px 12px; border-top: 0; border-inline-end: 1px solid var(--border); }
         nav a { flex: none; flex-direction: row; gap: 12px; padding: 10px 12px; font-size: 1rem; }
         .panel { width: 560px; max-height: 80dvh; margin: auto; border-radius: 16px; }
@@ -1211,8 +1369,9 @@
     </style>
   </head>
   <body>
-    <nav aria-label="Menu"></nav>
-    <div id="pages"></div>
+    <nav></nav>
+    <div id="pages" class="pages"></div>
+    <!--natif-page-->
     {{launch}}
   </body>
 </html>

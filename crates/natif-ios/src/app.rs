@@ -10,20 +10,22 @@ use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{
-    NSArray, NSCache, NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes,
-    NSString, NSTimer, NSURLSession, NSURLSessionDataTask, ns_string,
+    NSArray, NSCache, NSCurrentLocaleDidChangeNotification, NSDate, NSNotificationCenter,
+    NSOperationQueue, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer, NSURLSession,
+    NSURLSessionDataTask, ns_string,
 };
 use objc2_ui_kit::*;
 
 use natif_core::{
-    Device, Host, Id, Mode, Op, Orientation, PanelShape, ScrollTo, Store, Tab, Theme, Weight,
-    Window,
+    Device, Format, Host, Id, Locale, Mode, Op, Orientation, PanelShape, ScrollTo, Store, Tab,
+    Theme, Weight, Window, Word,
 };
 
+use crate::device::Waiting;
 use crate::events::Events;
 use crate::node::Node;
 use crate::toast::Shown;
-use crate::{device, disk, native, net, notify, screen, share, storage, style};
+use crate::{device, disk, language, native, net, notify, screen, share, storage, style};
 
 pub struct App {
     pub mtm: MainThreadMarker,
@@ -51,10 +53,14 @@ pub struct App {
     pub stacks: RefCell<Vec<Stack>>,
     nodes: RefCell<HashMap<Id, Rc<Node>>>,
     theme: Cell<Option<Theme>>,
+    pub language: RefCell<String>,
+    pub is_rtl: Cell<bool>,
+    pub words: RefCell<Vec<(Word, String)>>,
     pub mode: Cell<Mode>,
     pub orientation: Cell<Orientation>,
     pub aims: RefCell<HashMap<Id, (ScrollTo, bool)>>,
     pub addresses: RefCell<Vec<Id>>,
+    pub asking: RefCell<Vec<Waiting>>,
     pub shown: Cell<Option<Window>>,
     pub dark: Cell<Option<bool>>,
 }
@@ -130,6 +136,19 @@ impl Host for Ios {
     fn device(&self) -> Device {
         screen::device()
     }
+
+    fn now(&self) -> u64 {
+        let now = NSDate::now().timeIntervalSince1970();
+        (now * 1000.0) as u64
+    }
+
+    fn locale(&self) -> Locale {
+        language::device()
+    }
+
+    fn format(&self, language: &str, value: Format) -> String {
+        language::format(language, value)
+    }
 }
 
 impl App {
@@ -142,7 +161,12 @@ impl App {
         app().window.replace(Some(window));
         app().tint();
         screen::apply_mode();
+        language::apply_direction();
         first
+    }
+
+    pub fn nodes(&self) -> Vec<Rc<Node>> {
+        self.nodes.borrow().values().cloned().collect()
     }
 
     pub fn window(&self) -> Option<Retained<UIWindow>> {
@@ -194,7 +218,13 @@ impl App {
                 sel!(keyboard:),
                 Some(UIKeyboardWillChangeFrameNotification),
                 None,
-            )
+            );
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &events,
+                sel!(located:),
+                Some(NSCurrentLocaleDidChangeNotification),
+                None,
+            );
         };
         Self {
             mtm,
@@ -222,10 +252,14 @@ impl App {
             stacks: RefCell::default(),
             nodes: RefCell::default(),
             theme: Cell::default(),
+            language: RefCell::default(),
+            is_rtl: Cell::default(),
+            words: RefCell::default(),
             mode: Cell::default(),
             orientation: Cell::default(),
             aims: RefCell::default(),
             addresses: RefCell::default(),
+            asking: RefCell::default(),
             shown: Cell::default(),
             dark: Cell::default(),
         }
@@ -237,6 +271,11 @@ impl App {
                 self.mode.set(mode);
                 screen::apply_mode();
                 later(screen::report);
+            }
+            Op::Language(language) => language::change(language),
+            Op::Words(words) => {
+                self.words.replace(words);
+                later(|| self.refresh_bars());
             }
             Op::Orientation(orientation) => screen::turn(orientation),
             Op::Channels(_) => {}
@@ -272,6 +311,15 @@ impl App {
             Op::Select(tab) => {
                 self.selected.set(tab);
                 later(|| self.show_pages());
+            }
+            Op::Title(tab, title) => {
+                if let Some(stack) = self.stacks.borrow().get(tab)
+                    && let Some(item) = stack.navigation.tabBarItem()
+                {
+                    let title = NSString::from_str(&title);
+                    item.setTitle(Some(&title));
+                    item.setAccessibilityLabel(Some(&title), self.mtm);
+                }
             }
             Op::Badge(tab, text) => {
                 if let Some(stack) = self.stacks.borrow().get(tab)

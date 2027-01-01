@@ -36,6 +36,7 @@ features = [
     "KeyboardEvent",
     "Location",
     "MouseEvent",
+    "NodeList",
     "Storage",
     "Window",
 ]

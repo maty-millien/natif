@@ -147,7 +147,7 @@ impl App {
             bottom - size.height - MARGIN / 2.0,
         );
         toast.view.setFrame(CGRect::new(origin, size));
-        let rtl = style::is_rtl(&window);
+        let rtl = style::is_rtl();
         let place = |view: &UIView, x: f64, part: CGSize| {
             let x = if rtl { size.width - x - part.width } else { x };
             let y = (size.height - part.height) / 2.0;

@@ -56,6 +56,7 @@ object Natif {
     @JvmStatic external fun resized(width: Float, height: Float, top: Float, end: Float, bottom: Float, start: Float, density: Float)
     @JvmStatic external fun network(kind: Int)
     @JvmStatic external fun active(on: Boolean)
+    @JvmStatic external fun located(locale: ByteArray)
     @JvmStatic private external fun fetched(id: Int, status: Int, headers: ByteArray, body: ByteArray)
     @JvmStatic private external fun answered(alert: Int, button: Int)
 
@@ -142,6 +143,9 @@ object Natif {
 
     @JvmStatic fun device() = Device.describe().toString().encodeToByteArray()
 
+    @JvmStatic fun format(language: ByteArray, question: ByteArray) =
+        Languages.format(language.decodeToString(), question.decodeToString()).encodeToByteArray()
+
     @JvmStatic fun wake(id: Int) {
         main.post { woken(id) }
     }
@@ -158,6 +162,9 @@ object Natif {
         val node = nodes[items.firstOrNull() ?: data]
         when (name) {
             "Theme" -> theme = fields
+            "Language" -> Languages.speak(data as String)
+            "Words" -> Languages.learn((data as JSONArray).items())
+            "Title" -> tabs[items[0] as Int].title = items[1] as String
             "Mode" -> if (mode != data) {
                 mode = data as String
                 Device.force(mode)

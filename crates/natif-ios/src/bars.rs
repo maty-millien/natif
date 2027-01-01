@@ -6,9 +6,10 @@ use objc2::{MainThreadOnly, sel};
 use objc2_foundation::{NSArray, ns_string};
 use objc2_ui_kit::*;
 
-use natif_core::Kind;
+use natif_core::{Kind, Word};
 
 use crate::app::{App, app, node};
+use crate::language::word;
 use crate::node::Node;
 
 fn page_node(page: &UIViewController) -> Option<Rc<Node>> {
@@ -38,6 +39,9 @@ impl App {
                     item.setHidesBackButton(asks);
                     node.close.replace(asks.then(back_button));
                     node.update_bar();
+                }
+                if let Some(close) = node.close.borrow().as_ref().filter(|_| asks) {
+                    close.setAccessibilityLabel(Some(&word(Word::Back)), self.mtm);
                 }
             }
             if let Some(top) = stack.navigation.topViewController() {
@@ -128,7 +132,7 @@ impl Node {
 
 fn back_button() -> Retained<UIBarButtonItem> {
     let image = UIImage::systemImageNamed(ns_string!("chevron.backward"));
-    let button = unsafe {
+    unsafe {
         UIBarButtonItem::initWithImage_style_target_action(
             UIBarButtonItem::alloc(app().mtm),
             image.as_deref(),
@@ -136,9 +140,7 @@ fn back_button() -> Retained<UIBarButtonItem> {
             Some(&app().events),
             Some(sel!(closePanel:)),
         )
-    };
-    button.setAccessibilityLabel(Some(ns_string!("Back")), app().mtm);
-    button
+    }
 }
 
 pub fn close_button() -> Retained<UIBarButtonItem> {

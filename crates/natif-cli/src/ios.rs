@@ -629,6 +629,13 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
         let link = json!([{ "CFBundleURLSchemes": [scheme] }]);
         info.insert("CFBundleURLTypes".into(), link);
     }
+    let languages = app.languages()?;
+    if let Some(region) = info.get_mut("CFBundleDevelopmentRegion")
+        && !languages.iter().any(|language| language == "en")
+    {
+        *region = languages[0].as_str().into();
+    }
+    info.insert("CFBundleLocalizations".into(), languages.into());
     for (permission, reason) in &app.permissions {
         let key = match permission {
             Permission::Camera => "NSCameraUsageDescription",

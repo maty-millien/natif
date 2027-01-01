@@ -1,0 +1,373 @@
+use crate::language::BuiltIn;
+
+pub const LANGUAGES: [&str; 10] = ["en", "fr", "es", "de", "it", "pt", "nl", "ar", "ja", "zh"];
+
+macro_rules! words {
+    ($($name:ident: $texts:expr;)+) => {
+        $(#[allow(non_upper_case_globals)]
+        pub const $name: BuiltIn = BuiltIn { name: stringify!($name), texts: $texts };)+
+    };
+}
+
+words! {
+    actions: [
+        "Actions",
+        "Actions",
+        "Acciones",
+        "Aktionen",
+        "Azioni",
+        "Ações",
+        "Acties",
+        "إجراءات",
+        "操作",
+        "操作",
+    ];
+    back: [
+        "Back",
+        "Retour",
+        "Atrás",
+        "Zurück",
+        "Indietro",
+        "Voltar",
+        "Terug",
+        "رجوع",
+        "戻る",
+        "返回",
+    ];
+    cancel: [
+        "Cancel",
+        "Annuler",
+        "Cancelar",
+        "Abbrechen",
+        "Annulla",
+        "Cancelar",
+        "Annuleren",
+        "إلغاء",
+        "キャンセル",
+        "取消",
+    ];
+    clear: [
+        "Clear",
+        "Effacer",
+        "Borrar",
+        "Löschen",
+        "Cancella",
+        "Limpar",
+        "Wissen",
+        "مسح",
+        "消去",
+        "清除",
+    ];
+    close: [
+        "Close",
+        "Fermer",
+        "Cerrar",
+        "Schließen",
+        "Chiudi",
+        "Fechar",
+        "Sluiten",
+        "إغلاق",
+        "閉じる",
+        "关闭",
+    ];
+    end: [
+        "End",
+        "Fin",
+        "Fin",
+        "Ende",
+        "Fine",
+        "Fim",
+        "Einde",
+        "النهاية",
+        "終了",
+        "结束",
+    ];
+    loading: [
+        "Loading",
+        "Chargement",
+        "Cargando",
+        "Wird geladen",
+        "Caricamento",
+        "Carregando",
+        "Laden",
+        "جارٍ التحميل",
+        "読み込み中",
+        "正在加载",
+    ];
+    ok: [
+        "OK",
+        "OK",
+        "Aceptar",
+        "OK",
+        "OK",
+        "OK",
+        "OK",
+        "حسنًا",
+        "OK",
+        "好",
+    ];
+    resize: [
+        "Resize",
+        "Redimensionner",
+        "Cambiar tamaño",
+        "Größe ändern",
+        "Ridimensiona",
+        "Redimensionar",
+        "Formaat wijzigen",
+        "تغيير الحجم",
+        "サイズを変更",
+        "调整大小",
+    ];
+    search: [
+        "Search",
+        "Rechercher",
+        "Buscar",
+        "Suchen",
+        "Cerca",
+        "Pesquisar",
+        "Zoeken",
+        "بحث",
+        "検索",
+        "搜索",
+    ];
+    start: [
+        "Start",
+        "Début",
+        "Inicio",
+        "Beginn",
+        "Inizio",
+        "Início",
+        "Begin",
+        "البداية",
+        "開始",
+        "开始",
+    ];
+    try_again: [
+        "Try again",
+        "Réessayer",
+        "Reintentar",
+        "Erneut versuchen",
+        "Riprova",
+        "Tentar novamente",
+        "Opnieuw proberen",
+        "إعادة المحاولة",
+        "再試行",
+        "重试",
+    ];
+    nothing_here: [
+        "Nothing here yet",
+        "Rien pour le moment",
+        "Todavía no hay nada",
+        "Noch nichts vorhanden",
+        "Ancora niente qui",
+        "Ainda não há nada aqui",
+        "Nog niets te zien",
+        "لا يوجد شيء هنا بعد",
+        "まだ何もありません",
+        "这里还没有内容",
+    ];
+    not_sent: [
+        "Not sent",
+        "Non envoyé",
+        "No enviado",
+        "Nicht gesendet",
+        "Non inviato",
+        "Não enviado",
+        "Niet verzonden",
+        "لم يتم الإرسال",
+        "送信できませんでした",
+        "未发送",
+    ];
+    no_answer: [
+        "No answer",
+        "Pas de réponse",
+        "Sin respuesta",
+        "Keine Antwort",
+        "Nessuna risposta",
+        "Sem resposta",
+        "Geen antwoord",
+        "لا توجد استجابة",
+        "応答がありません",
+        "没有响应",
+    ];
+    sent_with_problem: [
+        "Sent, with a problem",
+        "Envoyé, avec un problème",
+        "Enviado, con un problema",
+        "Gesendet, mit einem Problem",
+        "Inviato, con un problema",
+        "Enviado, com um problema",
+        "Verzonden, met een probleem",
+        "تم الإرسال مع وجود مشكلة",
+        "送信しましたが、問題が発生しました",
+        "已发送，但出现问题",
+    ];
+    page_not_found: [
+        "Page not found",
+        "Page introuvable",
+        "Página no encontrada",
+        "Seite nicht gefunden",
+        "Pagina non trovata",
+        "Página não encontrada",
+        "Pagina niet gevonden",
+        "الصفحة غير موجودة",
+        "ページが見つかりません",
+        "找不到页面",
+    ];
+    leads_nowhere: [
+        "This address does not lead anywhere.",
+        "Cette adresse ne mène nulle part.",
+        "Esta dirección no lleva a ninguna parte.",
+        "Diese Adresse führt nirgendwohin.",
+        "Questo indirizzo non porta da nessuna parte.",
+        "Este endereço não leva a lugar nenhum.",
+        "Dit adres leidt nergens heen.",
+        "هذا العنوان لا يؤدي إلى أي مكان.",
+        "このアドレスのページは存在しません。",
+        "此地址没有对应的页面。",
+    ];
+    offline: [
+        "The server cannot be reached. Check your connection.",
+        "Le serveur est injoignable. Vérifie ta connexion.",
+        "No se puede conectar con el servidor. Comprueba tu conexión.",
+        "Der Server ist nicht erreichbar. Prüfe deine Verbindung.",
+        "Impossibile raggiungere il server. Controlla la connessione.",
+        "Não foi possível contactar o servidor. Verifique a sua ligação.",
+        "De server is niet bereikbaar. Controleer je verbinding.",
+        "تعذر الوصول إلى الخادم. تحقق من اتصالك.",
+        "サーバーに接続できません。接続を確認してください。",
+        "无法连接服务器。请检查网络连接。",
+    ];
+    too_slow: [
+        "The server took too long to answer.",
+        "Le serveur a mis trop de temps à répondre.",
+        "El servidor tardó demasiado en responder.",
+        "Der Server hat zu lange für die Antwort gebraucht.",
+        "Il server ha impiegato troppo tempo a rispondere.",
+        "O servidor demorou demasiado a responder.",
+        "De server deed er te lang over om te antwoorden.",
+        "استغرق الخادم وقتًا طويلاً للرد.",
+        "サーバーの応答に時間がかかりすぎました。",
+        "服务器响应时间过长。",
+    ];
+    server_error: [
+        "The server answered with an error ({status}).",
+        "Le serveur a répondu par une erreur ({status}).",
+        "El servidor respondió con un error ({status}).",
+        "Der Server hat mit einem Fehler geantwortet ({status}).",
+        "Il server ha risposto con un errore ({status}).",
+        "O servidor respondeu com um erro ({status}).",
+        "De server antwoordde met een fout ({status}).",
+        "أجاب الخادم بخطأ ({status}).",
+        "サーバーがエラーを返しました（{status}）。",
+        "服务器返回错误（{status}）。",
+    ];
+    unreadable: [
+        "The answer of the server could not be read.",
+        "La réponse du serveur est illisible.",
+        "No se pudo leer la respuesta del servidor.",
+        "Die Antwort des Servers konnte nicht gelesen werden.",
+        "Impossibile leggere la risposta del server.",
+        "Não foi possível ler a resposta do servidor.",
+        "Het antwoord van de server kon niet worden gelezen.",
+        "تعذرت قراءة رد الخادم.",
+        "サーバーの応答を読み取れませんでした。",
+        "无法读取服务器的响应。",
+    ];
+    denied: [
+        "You refused the permission.",
+        "Tu as refusé l'autorisation.",
+        "Has denegado el permiso.",
+        "Du hast die Berechtigung verweigert.",
+        "Hai negato l'autorizzazione.",
+        "Recusou a permissão.",
+        "Je hebt de toestemming geweigerd.",
+        "لقد رفضت الإذن.",
+        "許可されませんでした。",
+        "你拒绝了权限。",
+    ];
+    blocked: [
+        "Allow it in the settings of the device.",
+        "Autorise-le dans les réglages de l'appareil.",
+        "Permítelo en los ajustes del dispositivo.",
+        "Erlaube es in den Einstellungen des Geräts.",
+        "Consentilo nelle impostazioni del dispositivo.",
+        "Permita-o nas definições do dispositivo.",
+        "Sta het toe in de instellingen van het apparaat.",
+        "اسمح بذلك من إعدادات الجهاز.",
+        "デバイスの設定で許可してください。",
+        "请在设备设置中允许。",
+    ];
+    undeclared: [
+        "This app did not declare the permission.",
+        "Cette app n'a pas déclaré l'autorisation.",
+        "Esta app no ha declarado el permiso.",
+        "Diese App hat die Berechtigung nicht angegeben.",
+        "Questa app non ha dichiarato l'autorizzazione.",
+        "Esta app não declarou a permissão.",
+        "Deze app heeft de toestemming niet opgegeven.",
+        "لم يصرح هذا التطبيق بالإذن.",
+        "このアプリは権限を宣言していません。",
+        "此应用未声明该权限。",
+    ];
+    cancelled: [
+        "Cancelled.",
+        "Annulé.",
+        "Cancelado.",
+        "Abgebrochen.",
+        "Annullato.",
+        "Cancelado.",
+        "Geannuleerd.",
+        "تم الإلغاء.",
+        "キャンセルしました。",
+        "已取消。",
+    ];
+    past: [
+        "This time is already past.",
+        "Ce moment est déjà passé.",
+        "Ese momento ya ha pasado.",
+        "Dieser Zeitpunkt ist schon vorbei.",
+        "Questo momento è già passato.",
+        "Esse momento já passou.",
+        "Dit tijdstip is al voorbij.",
+        "هذا الوقت قد مضى.",
+        "この時刻はすでに過ぎています。",
+        "这个时间已经过去。",
+    ];
+    unavailable: [
+        "This is not available right now.",
+        "Ce n'est pas disponible pour le moment.",
+        "No está disponible en este momento.",
+        "Das ist gerade nicht verfügbar.",
+        "Non è disponibile al momento.",
+        "Não está disponível de momento.",
+        "Dit is nu niet beschikbaar.",
+        "هذا غير متاح حاليًا.",
+        "現在は利用できません。",
+        "目前不可用。",
+    ];
+    missing_file: [
+        "This file does not exist.",
+        "Ce fichier n'existe pas.",
+        "Este archivo no existe.",
+        "Diese Datei existiert nicht.",
+        "Questo file non esiste.",
+        "Este ficheiro não existe.",
+        "Dit bestand bestaat niet.",
+        "هذا الملف غير موجود.",
+        "このファイルは存在しません。",
+        "此文件不存在。",
+    ];
+    wrong_path: [
+        "This path is not allowed.",
+        "Ce chemin n'est pas autorisé.",
+        "Esta ruta no está permitida.",
+        "Dieser Pfad ist nicht erlaubt.",
+        "Questo percorso non è consentito.",
+        "Este caminho não é permitido.",
+        "Dit pad is niet toegestaan.",
+        "هذا المسار غير مسموح به.",
+        "このパスは使用できません。",
+        "不允许使用此路径。",
+    ];
+}

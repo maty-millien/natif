@@ -254,8 +254,8 @@ fn family(name: &str) -> String {
 fn direction(direction: Direction) -> String {
     let side = match direction {
         Direction::Down => "bottom",
-        Direction::End => "right",
-        Direction::DownEnd => "bottom right",
+        Direction::End => "var(--end,right)",
+        Direction::DownEnd => "bottom var(--end,right)",
     };
     format!("linear-gradient(to {side},var(--from),var(--to))")
 }

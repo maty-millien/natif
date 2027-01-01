@@ -12,8 +12,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import org.json.JSONObject
 
 private const val DAY = 86_400_000L
@@ -31,17 +29,12 @@ private class Bounds(val min: String?, val max: String?) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DateView(node: Node, style: Style, modifier: Modifier) {
-    val context = LocalContext.current
     val moment = node.props["Moment"] as JSONObject?
     val kind = moment?.getString("kind") ?: "Date"
     val bounds = Bounds(moment?.text("min"), moment?.text("max"))
     val value = node.props["Value"] as String? ?: ""
-    val days = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-    val hours = DateTimeFormatter.ofPattern(
-        DateFormat.getBestDateTimePattern(context.resources.configuration.locales[0], if (DateFormat.is24HourFormat(context)) "Hm" else "hm"),
-    )
     val parts = value.split('/', 'T')
-    val shown = parts.mapNotNull { day(it)?.format(days) ?: time(it)?.format(hours) }
+    val shown = parts.mapNotNull { part -> day(part)?.let { Languages.date(it) } ?: time(part)?.let { Languages.time(it) } }
     val text = shown.joinToString(if (kind == "DateRange") " - " else ", ").ifEmpty { null }
     var step by rememberSaveable { mutableStateOf<String?>(null) }
     var chosen by rememberSaveable { mutableStateOf("") }
