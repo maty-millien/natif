@@ -12,7 +12,7 @@ use natif_core::Touch;
 
 use crate::app::{app, later, node, with_node};
 use crate::list::RowCell;
-use crate::{date, device, share, touch};
+use crate::{date, device, share, toast, touch};
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -109,7 +109,32 @@ define_class!(
 
         #[unsafe(method(closePanel:))]
         fn close_panel(&self, _: &UIBarButtonItem) {
-            app().close_panel();
+            app().close_tapped();
+        }
+
+        #[unsafe(method(dateDone:))]
+        fn date_done(&self, _: &UIBarButtonItem) {
+            date::done();
+        }
+
+        #[unsafe(method(toastTapped:))]
+        fn toast_tapped(&self, button: &UIButton) {
+            toast::tapped(button);
+        }
+
+        #[unsafe(method(checked:))]
+        fn checked(&self, button: &UIButton) {
+            let id = button.tag() as usize;
+            if let Some(on) = node(id).map(|node| node.on.get()) {
+                natif_core::toggled(id, !on);
+            }
+        }
+
+        #[unsafe(method(segment:))]
+        fn segment(&self, segments: &UISegmentedControl) {
+            if let Ok(index) = usize::try_from(segments.selectedSegmentIndex()) {
+                natif_core::chosen(segments.tag() as usize, index);
+            }
         }
 
         #[unsafe(method(slid:))]
@@ -130,6 +155,16 @@ define_class!(
     }
 
     unsafe impl UITabBarControllerDelegate for Events {
+        #[unsafe(method(tabBarController:shouldSelectViewController:))]
+        fn tab_allowed(&self, tabs: &UITabBarController, tab: &UIViewController) -> bool {
+            let is_same = unsafe { tabs.selectedViewController() }.as_deref() == Some(tab);
+            let stays = is_same && app().is_guarded();
+            if stays {
+                natif_core::leaving();
+            }
+            !stays
+        }
+
         #[unsafe(method(tabBarController:didSelectViewController:))]
         fn tab_selected(&self, _: &UITabBarController, _: &UIViewController) {
             app().tab_selected();
@@ -137,13 +172,37 @@ define_class!(
     }
 
     unsafe impl UINavigationControllerDelegate for Events {
+        #[unsafe(method(navigationController:willShowViewController:animated:))]
+        fn page_coming(
+            &self,
+            navigation: &UINavigationController,
+            page: &UIViewController,
+            animated: bool,
+        ) {
+            app().dress(navigation, page, animated);
+        }
+
         #[unsafe(method(navigationController:didShowViewController:animated:))]
         fn page_shown(&self, navigation: &UINavigationController, _: &UIViewController, _: bool) {
             app().page_shown(navigation);
         }
     }
 
+    unsafe impl UIGestureRecognizerDelegate for Events {
+        #[unsafe(method(gestureRecognizerShouldBegin:))]
+        fn can_begin(&self, gesture: &UIGestureRecognizer) -> bool {
+            app().can_swipe_back(gesture)
+        }
+    }
+
     unsafe impl UIAdaptivePresentationControllerDelegate for Events {
+        #[unsafe(method(presentationControllerDidAttemptToDismiss:))]
+        fn panel_kept(&self, _: &UIPresentationController) {
+            if app().is_guarded() {
+                natif_core::leaving();
+            }
+        }
+
         #[unsafe(method(adaptivePresentationStyleForPresentationController:traitCollection:))]
         fn adaptive_style(
             &self,
@@ -167,6 +226,18 @@ define_class!(
             date: Option<&NSDateComponents>,
         ) {
             date::picked(date);
+        }
+    }
+
+    unsafe impl UICalendarSelectionMultiDateDelegate for Events {
+        #[unsafe(method(multiDateSelection:didSelectDate:))]
+        fn range_grown(&self, selection: &UICalendarSelectionMultiDate, date: &NSDateComponents) {
+            date::range_touched(selection, date);
+        }
+
+        #[unsafe(method(multiDateSelection:didDeselectDate:))]
+        fn range_cut(&self, selection: &UICalendarSelectionMultiDate, date: &NSDateComponents) {
+            date::range_touched(selection, date);
         }
     }
 

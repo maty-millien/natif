@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 private const val PRESSED = 0
 private const val HOVERED = 1
 private const val FOCUSED = 2
+private val controls =
+    setOf("Button", "Field", "Toggle", "Slider", "Select", "Date", "Checkbox", "Radio", "Segments", "Menu")
 
 internal fun Modifier.touchable(node: Node): Modifier {
     val target = generateSequence(node) { it.parent }.firstOrNull { it.tappable }
@@ -118,7 +120,7 @@ private fun SemanticsPropertyReceiver.describe(node: Node, about: JSONObject) {
 @Composable
 private fun Modifier.watched(node: Node): Modifier {
     DisposableEffect(node) { onDispose { listOf(PRESSED, HOVERED, FOCUSED).forEach { node.touch(it, false) } } }
-    val takesFocus = node.touchable || node.kind in setOf("Button", "Field", "Toggle", "Slider", "Select", "Date")
+    val takesFocus = node.touchable || node.kind in controls
     return onFocusChanged { node.touch(FOCUSED, takesFocus && it.hasFocus) }
         .pointerInput(node) {
             awaitPointerEventScope {

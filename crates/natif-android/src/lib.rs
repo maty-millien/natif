@@ -216,6 +216,7 @@ export! {
     Java_dev_natif_Natif_freeRow(_env, row: i32) { natif_core::free_row(row as usize) }
     Java_dev_natif_Natif_popped(_env) { natif_core::popped() }
     Java_dev_natif_Natif_panelClosed(_env) { natif_core::panel_closed() }
+    Java_dev_natif_Natif_leaving(_env) { natif_core::leaving() }
     Java_dev_natif_Natif_selected(_env, tab: i32) { natif_core::selected(tab as usize) }
     Java_dev_natif_Natif_open(env, path: JByteArray<'a>) {
         natif_core::open(&read(env, &path)?)

@@ -323,5 +323,5 @@ internal fun FlowingList(list: Node, modifier: Modifier) {
     }
 }
 
-private val rigid = setOf("Button", "Icon", "Spinner", "Toggle")
-private val described = setOf("Field", "Select", "Date")
+private val rigid = setOf("Button", "Icon", "Spinner", "Toggle", "Menu")
+private val described = setOf("Field", "Select", "Date", "Checkbox", "Radio")

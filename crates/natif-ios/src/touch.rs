@@ -6,7 +6,7 @@ use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel
 use objc2_foundation::NSSet;
 use objc2_ui_kit::*;
 
-use natif_core::{Id, Kind, Touch};
+use natif_core::{Id, Touch};
 
 use crate::app::{app, later};
 use crate::node::Node;
@@ -89,7 +89,7 @@ impl Node {
     pub fn set_gestures(&self) {
         let events = Some(&***app().events);
         let alloc = || app().mtm;
-        let is_button = self.kind == Kind::Button;
+        let is_button = self.is_plain_button();
         let (doubles, holds) = (self.doubles.get(), self.holds.get());
         let mut actions: Vec<Retained<UIGestureRecognizer>> = vec![];
         let tap = |action| unsafe {

@@ -29,17 +29,31 @@ pub enum Op {
     Mode(Mode),
     Create(Id, Kind),
     Set(Id, Prop),
-    Insert { parent: Id, child: Id, index: usize },
+    Insert {
+        parent: Id,
+        child: Id,
+        index: usize,
+    },
     Remove(Id),
     Rows(Id, Vec<u64>),
     Tabs(Vec<Tab>),
+    Badge(usize, Option<String>),
     Select(usize),
-    Push { screen: Id, path: String },
-    Replace { screen: Id, path: String },
+    Push {
+        screen: Id,
+        path: String,
+        full: bool,
+    },
+    Replace {
+        screen: Id,
+        path: String,
+    },
     Pop,
-    Panel(Id),
+    Panel(Id, PanelShape),
     ClosePanel,
     Alert(Alert),
+    Sheet(Alert),
+    Toast(Toast),
     Fetch(Id, Request),
     Abort(Id),
     Ask(Id, Permission),
@@ -89,12 +103,18 @@ pub enum Kind {
     Toggle,
     Slider,
     Select,
+    Radio,
+    Segments,
+    Checkbox,
+    Menu,
+    Progress,
     Date,
     Native,
     Image,
     Icon,
     Spinner,
     List,
+    Title,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -132,6 +152,12 @@ pub enum Prop {
     TestId(String),
     Options(Vec<String>),
     Choice(Option<usize>),
+    Items(Vec<MenuItem>),
+    Moment(Moment),
+    Badge(Option<String>),
+    Header(Header),
+    AtStart(bool),
+    Guarded(bool),
     Native(String),
     Style(Style),
     Range { min: f64, max: f64, step: f64 },
@@ -198,6 +224,58 @@ pub struct Alert {
 pub struct AlertButton {
     pub title: String,
     pub role: Role,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Toast {
+    pub id: Id,
+    pub text: String,
+    pub button: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PanelShape {
+    pub sizes: Vec<PanelSize>,
+    pub locked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum PanelSize {
+    Fit,
+    Share(f32),
+    Full,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Header {
+    pub large: bool,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MenuItem {
+    pub index: usize,
+    pub title: String,
+    pub icon: Option<Icon>,
+    pub danger: bool,
+    pub enabled: bool,
+    pub checked: bool,
+    pub items: Vec<MenuItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Moment {
+    pub kind: MomentKind,
+    pub min: Option<String>,
+    pub max: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum MomentKind {
+    Date,
+    Time,
+    DateTime,
+    DateRange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -5,13 +5,13 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{AnyThread, ClassType, Message, define_class, msg_send};
 use objc2_core_foundation::{CGAffineTransform, CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSArray, NSDictionary, NSMutableDictionary, NSNumber, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSMutableDictionary, NSNumber, NSString, ns_string};
 use objc2_quartz_core::{CACornerMask, CAGradientLayer};
 use objc2_ui_kit::*;
 
 use natif_core::{
-    Align, Direction, Edges, Fit, Font, Gradient, Icon, Kind, Line, Rgb, SHIPPED, Shadow, Style,
-    Weight,
+    Align, Direction, Edges, Fit, Font, Gradient, Icon, Kind, Line, MomentKind, Rgb, SHIPPED,
+    Shadow, Style, Weight,
 };
 
 use crate::app::{app, later, theme, with_node};
@@ -211,16 +211,16 @@ fn background(node: &Node, style: &Style) -> Option<Rgb> {
         Kind::Image if fills && !node.value.borrow().starts_with(SHIPPED) => Some(theme.surface),
         _ => None,
     };
-    (style.background.or(default)).filter(|_| node.kind != Kind::Button)
+    (style.background.or(default)).filter(|_| !node.is_plain_button())
 }
 
 pub fn apply(node: &Node, style: Style) {
     let theme = theme();
     let foreground = color(style.color.unwrap_or(match node.kind {
-        Kind::Native | Kind::Slider => theme.accent,
+        Kind::Native | Kind::Slider | Kind::Progress => theme.accent,
         _ => theme.foreground,
     }));
-    if node.kind != Kind::Button {
+    if !node.is_plain_button() {
         let background = background(node, &style);
         node.view
             .setBackgroundColor(background.map(color).as_deref());
@@ -265,6 +265,8 @@ pub fn apply(node: &Node, style: Style) {
         && node.is_button()
     {
         apply_button(node, button, style);
+    } else if matches!(node.kind, Kind::Checkbox | Kind::Radio) {
+        node.show_marks(style);
     } else {
         unsafe { inner.setTintColor(Some(&foreground)) };
     }
@@ -337,10 +339,13 @@ fn apply_button(node: &Node, button: &UIButton, style: Style) {
         }
     }
     if is_box {
-        configuration.setImage(Some(&symbol(match node.kind {
-            Kind::Date => Icon::Calendar,
-            _ => Icon::Down,
-        })));
+        let is_time = node.moment.borrow().kind == MomentKind::Time;
+        let image = match node.kind {
+            Kind::Date if is_time => UIImage::systemImageNamed(ns_string!("clock")).unwrap(),
+            Kind::Date => symbol(Icon::Calendar),
+            _ => symbol(Icon::Down),
+        };
+        configuration.setImage(Some(&image));
         configuration.setImagePlacement(NSDirectionalRectEdge::Trailing);
     }
     button.setConfiguration(Some(&configuration));
@@ -387,7 +392,7 @@ pub fn decorate(node: &Node, style: Style) {
     layer.setCornerRadius(radius);
     layer.setMaskedCorners(places);
     if let Some(inner) = &*node.inner.borrow() {
-        if node.kind != Kind::Button {
+        if !node.is_plain_button() {
             if shape::is_cut(node, &style) {
                 corners.cut(inner);
             }

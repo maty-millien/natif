@@ -7,7 +7,7 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSRange, NSString};
 use objc2_ui_kit::*;
 
-use natif_core::{Autofill, Capitals, Font, ReturnKey, Style};
+use natif_core::{Autofill, Capitals, Font, Kind, ReturnKey, Style};
 
 use crate::app::{app, theme};
 use crate::node::{Node, set_trait};
@@ -152,6 +152,9 @@ impl Node {
         }
         self.entry.error.replace(error);
         self.update_note();
+        if matches!(self.kind, Kind::Checkbox | Kind::Radio) {
+            self.show_marks(self.style.get());
+        }
     }
 
     pub fn has_error(&self) -> bool {

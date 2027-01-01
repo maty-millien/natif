@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::nav::{Page, go};
-use crate::node::{bind, edit};
+use crate::node::{act_on, bind};
 use crate::protocol::{self, Icon, Kind, Prop};
 use crate::style::{Style, colors::Accent, style};
 use crate::view::{Element, Text, Value};
@@ -71,13 +71,7 @@ pub fn rich_text(value: impl Value<Vec<Span>>) -> Element<Text> {
     Element::new(Kind::Text).with(move |id| {
         let spans = move || {
             let spans = value.read();
-            let taps: Vec<_> = spans.iter().map(|span| span.tap.clone()).collect();
-            let choose = move |index: usize| {
-                if let Some(Some(tap)) = taps.get(index) {
-                    tap();
-                }
-            };
-            edit(id, |node| node.choose = Some(Rc::new(choose)));
+            act_on(id, spans.iter().map(|span| span.tap.clone()).collect());
             spans
         };
         bind(id, spans, |spans: Vec<Span>| {

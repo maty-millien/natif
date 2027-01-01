@@ -11,8 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Alert, Clip, Device, DeviceKind, Disk, Host, Id, Kind, Mode, Network, Op, Prop, Request,
-    Response, Span, Store, System, Tab, View, Window,
+    Alert, Clip, Device, DeviceKind, Disk, Host, Id, Kind, MenuItem, Mode, Network, Op, Prop,
+    Request, Response, Span, Store, System, Tab, Toast, View, Window,
 };
 
 #[derive(Default)]
@@ -30,6 +30,9 @@ struct Node {
     double_tappable: bool,
     long_pressable: bool,
     test_id: String,
+    badge: Option<String>,
+    is_guarded: bool,
+    items: Vec<MenuItem>,
     enabled: bool,
     on: bool,
     tappable: bool,
@@ -46,6 +49,9 @@ struct Model {
     current: usize,
     stacks: Vec<Vec<Id>>,
     panel: Option<Id>,
+    is_locked: bool,
+    badges: HashMap<usize, Option<String>>,
+    toast: Option<(u64, Toast)>,
     focused: Option<Id>,
     wanted: Option<Option<Id>>,
     alerts: Vec<Alert>,
@@ -117,7 +123,10 @@ impl Model {
                 let node = Node {
                     kind: Some(kind),
                     enabled: true,
-                    tappable: matches!(kind, Kind::Button | Kind::Action | Kind::Toggle),
+                    tappable: matches!(
+                        kind,
+                        Kind::Button | Kind::Action | Kind::Toggle | Kind::Checkbox
+                    ),
                     ..Default::default()
                 };
                 self.nodes.insert(id, node);
@@ -150,6 +159,9 @@ impl Model {
                         Prop::DoubleTappable(tappable) => node.double_tappable = tappable,
                         Prop::LongPressable(pressable) => node.long_pressable = pressable,
                         Prop::TestId(id) => node.test_id = id,
+                        Prop::Badge(badge) => node.badge = badge,
+                        Prop::Guarded(guarded) => node.is_guarded = guarded,
+                        Prop::Items(items) => node.items = items,
                         _ => {}
                     }
                 }
@@ -175,9 +187,17 @@ impl Model {
                 self.stacks[self.current].push(screen);
             }
             Op::Pop => drop(self.stacks[self.current].pop()),
-            Op::Panel(screen) => self.panel = Some(screen),
+            Op::Panel(screen, shape) => {
+                self.panel = Some(screen);
+                self.is_locked = shape.locked;
+            }
             Op::ClosePanel => self.panel = None,
-            Op::Alert(alert) => self.alerts.push(alert),
+            Op::Alert(alert) | Op::Sheet(alert) => self.alerts.push(alert),
+            Op::Toast(toast) => {
+                let seconds = if toast.button.is_some() { 8 } else { 4 };
+                self.toast = Some((self.time + seconds * 1000, toast));
+            }
+            Op::Badge(tab, badge) => drop(self.badges.insert(tab, badge)),
             Op::Fetch(id, request) => self.fetches.push((id, request)),
             Op::Abort(id) => self.fetches.retain(|(fetch, _)| *fetch != id),
             Op::Ask(id, _)
@@ -287,6 +307,20 @@ impl Model {
     }
 }
 
+impl Node {
+    fn visible_options(&self) -> impl Iterator<Item = &String> {
+        let is_list = matches!(self.kind, Some(Kind::Radio | Kind::Segments));
+        self.options.iter().filter(move |_| is_list)
+    }
+}
+
+fn list_items(items: &[MenuItem], options: &mut Vec<(usize, String)>) {
+    for item in items.iter().filter(|item| item.enabled) {
+        options.push((item.index, item.title.clone()));
+        list_items(&item.items, options);
+    }
+}
+
 fn written(value: Result<Value, &str>) -> Result<String, String> {
     value.map(|value| value.to_string()).map_err(String::from)
 }
@@ -356,6 +390,11 @@ impl<V: View> App<V> {
             let next = due.min_by_key(|(_, due)| due.0).map(|(index, _)| index);
             let Some(index) = next.filter(|index| model.due[*index].0 <= end) else {
                 model.time = end;
+                let gone = model.toast.take_if(|(until, _)| *until <= end);
+                drop(model);
+                if let Some((_, toast)) = gone {
+                    crate::answered(toast.id, 1);
+                }
                 return;
             };
             let (time, id, reply) = model.due.remove(index);
@@ -444,14 +483,18 @@ impl<V: View> App<V> {
         let model = self.model.borrow();
         let alert = model.alerts.last().into_iter();
         let alert = alert.flat_map(|alert| [alert.title.clone(), alert.message.clone()]);
+        let toast = model.toast.iter();
+        let toast = toast.flat_map(|(_, toast)| [Some(toast.text.clone()), toast.button.clone()]);
         let nodes = shown.iter().map(|id| &model.nodes[id]);
         nodes
             .flat_map(|node| {
                 let message = node.error.as_ref().unwrap_or(&node.help);
-                [&node.text, &node.placeholder, &node.value, message]
+                let texts = [&node.text, &node.placeholder, &node.value, message];
+                texts.into_iter().chain(node.visible_options())
             })
             .cloned()
             .chain(alert)
+            .chain(toast.flatten())
             .filter(|text| !text.is_empty())
             .collect()
     }
@@ -499,7 +542,17 @@ impl<V: View> App<V> {
             return crate::answered(alert.id, button);
         }
         let shown = self.shown();
-        let model = self.model.borrow();
+        let mut model = self.model.borrow_mut();
+        let is_button = |(_, toast): &mut (u64, Toast)| toast.button.as_deref() == Some(text);
+        if let Some((_, toast)) = model.toast.take_if(is_button) {
+            drop(model);
+            return crate::answered(toast.id, 0);
+        }
+        let option = shown.iter().find_map(|id| {
+            let node = &model.nodes[id];
+            let mut options = node.visible_options().filter(|_| node.enabled);
+            Some((*id, options.position(|option| option == text)?))
+        });
         let span = shown.iter().find_map(|id| {
             let mut spans = model.nodes[id].spans.iter();
             Some((
@@ -508,12 +561,14 @@ impl<V: View> App<V> {
             ))
         });
         drop(model);
-        if let Some((id, span)) = span {
-            return crate::chosen(id, span);
+        if let Some((id, index)) = span.or(option) {
+            return crate::chosen(id, index);
         }
         let id = self.target(text, |node| node.tappable);
         let switched = match self.model.borrow().nodes.get(&id) {
-            Some(node) if node.kind == Some(Kind::Toggle) => Some(!node.on),
+            Some(node) if matches!(node.kind, Some(Kind::Toggle | Kind::Checkbox)) => {
+                Some(!node.on)
+            }
             _ => None,
         };
         match switched {
@@ -564,9 +619,17 @@ impl<V: View> App<V> {
 
     #[track_caller]
     pub fn choose(&self, label: &str, option: &str) {
-        let id = self.find(label, |node| node.kind == Some(Kind::Select));
-        let options = self.model.borrow().nodes[&id].options.clone();
-        let index = options.iter().position(|text| text == option);
+        let id = self.find(label, |node| {
+            !node.options.is_empty() || !node.items.is_empty()
+        });
+        let mut options = vec![];
+        let model = self.model.borrow();
+        let node = &model.nodes[&id];
+        options.extend(node.options.iter().cloned().enumerate());
+        list_items(&node.items, &mut options);
+        drop(model);
+        let index = options.iter().find(|(_, text)| text == option);
+        let index = index.map(|(index, _)| *index);
         let index = index.unwrap_or_else(|| panic!("{option:?} is not in {options:?}"));
         crate::chosen(id, index);
     }
@@ -619,8 +682,31 @@ impl<V: View> App<V> {
         crate::selected(index);
     }
 
+    #[track_caller]
+    pub fn badge(&self, text: &str) -> Option<String> {
+        self.wait(0);
+        let model = self.model.borrow();
+        let tab = model.tabs.iter().position(|tab| tab.title == text);
+        if let Some(tab) = tab {
+            return model.badges.get(&tab).cloned()?;
+        }
+        drop(model);
+        let id = self.find(text, |_| true);
+        self.model.borrow().nodes[&id].badge.clone()
+    }
+
+    #[track_caller]
     pub fn back(&self) {
+        let screen = self.screen();
         let mut model = self.model.borrow_mut();
+        if model.nodes[&screen].is_guarded {
+            drop(model);
+            return crate::leaving();
+        }
+        assert!(
+            model.panel.is_none() || !model.is_locked,
+            "this panel is locked"
+        );
         if model.panel.take().is_some() {
             drop(model);
             return crate::panel_closed();

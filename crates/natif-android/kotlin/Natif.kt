@@ -3,6 +3,7 @@ package dev.natif
 import android.app.Application
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.*
 import kotlin.concurrent.thread
 import org.json.JSONArray
@@ -14,12 +15,14 @@ object Natif {
     var tab by mutableIntStateOf(0)
     var theme by mutableStateOf(JSONObject())
     var mode by mutableStateOf("System")
-    var panel by mutableStateOf<Node?>(null)
+    var panel by mutableStateOf<Sheet?>(null)
+    var toast by mutableStateOf<JSONObject?>(null)
     var error by mutableStateOf<String?>(null)
     var wanted by mutableStateOf<Node?>(null)
     var blur = {}
     private val nodes = HashMap<Int, Node>()
     private val main = Handler(Looper.getMainLooper())
+    private var asked = 0L
 
     init {
         System.loadLibrary("app")
@@ -46,6 +49,7 @@ object Natif {
     @JvmStatic private external fun freeRow(row: Int)
     @JvmStatic private external fun popped()
     @JvmStatic private external fun panelClosed()
+    @JvmStatic private external fun leaving()
     @JvmStatic private external fun selected(tab: Int)
     @JvmStatic external fun open(path: ByteArray)
     @JvmStatic external fun resized(width: Float, height: Float, top: Float, end: Float, bottom: Float, start: Float, density: Float)
@@ -65,8 +69,15 @@ object Natif {
     }
 
     fun back() {
+        if (tabs[tab].stack.last().node.guarded) return leave()
         tabs[tab].stack.run { if (size > 1) removeAt(lastIndex) else return }
         popped()
+    }
+
+    fun leave() {
+        val now = SystemClock.uptimeMillis()
+        if (now - asked > 500) main.post { leaving() }
+        asked = now
     }
 
     fun select(index: Int) {
@@ -75,7 +86,7 @@ object Natif {
         selected(index)
     }
 
-    fun closePanel(closed: Node) {
+    fun closePanel(closed: Sheet) {
         if (panel !== closed) return
         panel = null
         panelClosed()
@@ -83,6 +94,11 @@ object Natif {
 
     fun answer(alert: JSONObject, button: Int) {
         if (alerts.remove(alert)) answered(alert.getInt("id"), button)
+    }
+
+    fun endToast(ended: JSONObject, button: Int) {
+        if (toast === ended) toast = null
+        answered(ended.getInt("id"), button)
     }
 
     fun focus(node: Node, on: Boolean) {
@@ -162,13 +178,19 @@ object Natif {
             "Tabs" -> (data as JSONArray).items<JSONObject>().mapTo(tabs) {
                 Tab(it.getString("title"), it.get("icon"), page(it))
             }
+            "Badge" -> tabs[items[0] as Int].badge = items[1] as? String
             "Select" -> tab = data as Int
             "Push" -> tabs[tab].stack.add(page(fields))
-            "Replace" -> tabs[tab].stack.run { set(lastIndex, page(fields)) }
+            "Replace" -> tabs[tab].stack.run { set(lastIndex, page(fields, last().full)) }
             "Pop" -> tabs[tab].stack.run { removeAt(lastIndex) }
-            "Panel" -> panel = node
+            "Panel" -> panel = Sheet(node!!, items[1] as JSONObject)
             "ClosePanel" -> panel = null
             "Alert" -> alerts.add(fields)
+            "Sheet" -> alerts.add(fields.put("isSheet", true))
+            "Toast" -> {
+                toast?.let { old -> main.post { endToast(old, 1) } }
+                toast = fields
+            }
             "Ask" -> Device.ask(items[0] as Int, items[1] as String)
             "Check" -> Device.check(items[0] as Int, items[1] as String)
             "Settings" -> Device.settings(data as Int)
@@ -199,7 +221,8 @@ object Natif {
         }
     }
 
-    private fun page(json: JSONObject) = Page(nodes.getValue(json.getInt("screen")), json.getString("path"))
+    private fun page(json: JSONObject, full: Boolean = json.optBoolean("full")) =
+        Page(nodes.getValue(json.getInt("screen")), json.getString("path"), full)
 
     private fun forget(node: Node) {
         nodes.remove(node.id)

@@ -9,7 +9,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusRequester
@@ -22,16 +21,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -95,7 +90,7 @@ private fun Modifier.tracked(node: Node): Modifier {
 }
 
 @Composable
-private fun Described(node: Node, style: Style, modifier: Modifier, box: @Composable (Modifier) -> Unit) {
+internal fun Described(node: Node, style: Style, modifier: Modifier, box: @Composable (Modifier) -> Unit) {
     val inner = Modifier.boundedHeight(style)
         .then(style.height?.let { Modifier.height(it) } ?: Modifier)
         .about(node)
@@ -275,7 +270,7 @@ internal fun FieldView(node: Node, style: Style, modifier: Modifier) {
 private fun BorderStroke.marked(danger: Color?) = if (danger == null) this else copy(brush = SolidColor(danger))
 
 @Composable
-private fun PickerButton(node: Node, style: Style, modifier: Modifier, value: String?, icon: String, open: () -> Unit) {
+internal fun PickerButton(node: Node, style: Style, modifier: Modifier, value: String?, icon: String, open: () -> Unit) {
     val theme = MaterialTheme.colorScheme
     val muted = if (value == null && node.enabled) theme.onSurfaceVariant else Color.Unspecified
     val background = style.background?.now() ?: Color.Transparent
@@ -325,31 +320,6 @@ internal fun SelectView(node: Node, style: Style, modifier: Modifier) {
             }
         }
     }
-}
-
-private const val DAY = 86_400_000L
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun DateView(node: Node, style: Style, modifier: Modifier) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    val date = (node.props["Value"] as String?)?.ifEmpty { null }?.let(LocalDate::parse)
-    val text = date?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-    Described(node, style, modifier) { PickerButton(node, style, it, text, "Calendar") { open = true } }
-    if (!open) return
-    val picker = rememberDatePickerState(date?.let { it.toEpochDay() * DAY })
-    DatePickerDialog(
-        onDismissRequest = { open = false },
-        confirmButton = {
-            TextButton({
-                open = false
-                picker.selectedDateMillis?.let { node.change(LocalDate.ofEpochDay(it.floorDiv(DAY)).toString()) }
-            }) { Text(stringResource(android.R.string.ok)) }
-        },
-        dismissButton = {
-            TextButton({ open = false }) { Text(stringResource(android.R.string.cancel)) }
-        },
-    ) { DatePicker(picker) }
 }
 
 @Composable

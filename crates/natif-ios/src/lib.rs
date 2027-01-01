@@ -2,6 +2,9 @@
 
 mod access;
 mod app;
+mod badge;
+mod bars;
+mod choices;
 mod date;
 mod device;
 mod disk;
@@ -20,6 +23,7 @@ mod shape;
 mod share;
 mod storage;
 mod style;
+mod toast;
 mod touch;
 
 use std::cell::OnceCell;

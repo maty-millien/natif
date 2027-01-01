@@ -33,7 +33,10 @@ define_class!(
         #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             unsafe { msg_send![super(self), layoutSubviews] }
-            later(report);
+            later(|| {
+                report();
+                app().place_toast();
+            });
         }
 
         #[unsafe(method(safeAreaInsetsDidChange))]
