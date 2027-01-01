@@ -39,6 +39,8 @@ impl Project {
             "tools/xcodebuild",
             "tools/sw_vers",
             "tools/open",
+            "tools/brew",
+            "tools/npm",
             "java/bin/java",
             "sdk/platform-tools/adb",
         ] {
@@ -91,6 +93,20 @@ crate-type = ["lib", "cdylib"]
             .env_remove("NATIF_BUILD")
             .env_remove("DEVICE");
         command
+    }
+
+    fn reply(&self, args: &[&str], answer: &str) -> String {
+        let mut process = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = process.stdin.take().unwrap();
+        input.write_all(answer.as_bytes()).unwrap();
+        drop(input);
+        let output = process.wait_with_output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
     }
 
     #[track_caller]
@@ -522,6 +538,30 @@ fn android_is_built_for_the_store_or_for_one_phone() {
     }
     project.expect_error(&["build", "web", "--apk"], "Commands:");
     project.expect_error(&["build", "android", "--apk"], "the signing key");
+}
+
+#[test]
+fn the_doctor_lists_the_tools_and_installs_after_a_yes() {
+    let project = Project::new("doctor", SETTINGS);
+    project.write("no-gradle", "");
+    fs::create_dir_all(project.0.join("sdk/emulator")).unwrap();
+    symlink(tools(), project.0.join("sdk/emulator/emulator")).unwrap();
+    for answer in ["", "\n", "no\n"] {
+        let report = project.reply(&["doctor"], answer);
+        for line in [
+            "ok      Xcode",
+            "missing Gradle",
+            "ok      Node",
+            "brew install gradle",
+        ] {
+            assert!(report.contains(line), "{line:?} is not in {report}");
+        }
+        assert!(report.ends_with("Still missing: Gradle\n"), "{report}");
+        assert!(project.0.join("no-gradle").exists());
+    }
+    let report = project.reply(&["doctor"], "yes\n");
+    assert!(report.ends_with("Everything is ready\n"), "{report}");
+    assert!(project.0.join("installed-gradle").exists());
 }
 
 #[test]

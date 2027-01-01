@@ -26,6 +26,7 @@ To work on natif itself, clone the repository and run its `scripts/new.sh my-app
 | Command | Result |
 |---|---|
 | `cargo run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000, then shows each change you save ([Live changes](#live-changes)). Ctrl+C stops it |
+| `cargo run doctor` | Lists the tools of the three systems and says which ones are missing. It offers to install them, and asks before each one |
 | `cargo run devices` | Lists the simulators, emulators and connected phones |
 | `cargo run ios "iPhone 17e"` | Opens the app on the device with this name. Also works with `android` |
 | `cargo run build <ios, android or web>` | Lists what is missing before publishing, or builds the files in `target/dist/` |
@@ -55,7 +56,7 @@ A complete app is in `examples/recipes`.
 <details>
 <summary><b>What you need</b></summary>
 
-These commands are only tested on a Mac with an Apple chip. If a tool is missing, the command says which one and how to install it.
+These commands are only tested on a Mac with an Apple chip. If a tool is missing, the command says which one and how to install it. `cargo run doctor` checks them all at once.
 
 | System | Tools |
 |---|---|

@@ -5,6 +5,7 @@ mod app;
 mod assets;
 mod check;
 mod device;
+mod doctor;
 mod icons;
 mod ios;
 mod live;
@@ -17,6 +18,7 @@ mod web;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, exit};
 
@@ -27,6 +29,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "Commands:
   cargo run <ios|android|web> [device]            Open the app, and again after each change
+  cargo run doctor                                Check the tools of this computer, and offer to install them
   cargo run devices                               List the simulators, emulators and phones
   cargo run build <ios|android|web> [--unsigned]  Build the files to publish
   cargo run build android --apk                   Build one file to install on a phone
@@ -65,7 +68,7 @@ fn command(args: &[&str]) -> Result {
     let variant = options.get("--variant").copied();
     let has = |name| options.contains_key(name);
     let allowed: &[&str] = match words[..] {
-        ["devices"] => &[],
+        ["devices" | "doctor"] => &[],
         ["build", "android"] => &["--variant", "--unsigned", "--apk"],
         ["build", _] => &["--variant", "--unsigned"],
         _ => &["--variant"],
@@ -75,6 +78,7 @@ fn command(args: &[&str]) -> Result {
     }
     match words[..] {
         ["devices"] => device::list(),
+        ["doctor"] => doctor::examine(),
         [platform] => launch(Platform::parse(platform)?, None, variant),
         [platform @ ("ios" | "android"), device] => {
             launch(Platform::parse(platform)?, Some(device), variant)
@@ -174,6 +178,15 @@ fn build(app: &App, platform: Platform, signed: bool, is_apk: bool) -> Result<Pa
         Platform::Android => android::build(app, signed, is_apk),
         Platform::Web => web::build(app),
     }
+}
+
+fn agrees(question: &str) -> bool {
+    print!("{question} [y/N] ");
+    let mut answer = String::new();
+    let read = std::io::stdout()
+        .flush()
+        .and_then(|()| std::io::stdin().read_line(&mut answer));
+    read.is_ok() && ["y", "yes"].contains(&answer.trim().to_lowercase().as_str())
 }
 
 fn stop_if_any(problems: Vec<String>) -> Result {

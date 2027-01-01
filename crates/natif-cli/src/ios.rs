@@ -39,7 +39,7 @@ pub fn devices() -> Result<Vec<Device>> {
     Ok(devices)
 }
 
-fn simulators() -> Result<Vec<Device>> {
+pub fn simulators() -> Result<Vec<Device>> {
     let list = output(simctl().args(["list", "devices", "available", "--json"]))?;
     let list: serde_json::Value = serde_json::from_str(&list)?;
     let systems = list["devices"].as_object().into_iter().flatten();

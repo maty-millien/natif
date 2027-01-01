@@ -30,6 +30,12 @@ case "$(basename "$0") ${1:-}" in
   done
   echo binary | tee "$built/release/notes" >"$built/debug/notes"
   ;;
+"gradle --version")
+  [ ! -e "$CARGO_MANIFEST_DIR/no-gradle" ]
+  ;;
+"brew install")
+  mv "$CARGO_MANIFEST_DIR/no-$2" "$CARGO_MANIFEST_DIR/installed-$2"
+  ;;
 "gradle "*)
   case "$*" in
   *assembleRelease) for name in app-release app-release-unsigned; do mkdir -p build/outputs/apk/release && echo "$name" >"build/outputs/apk/release/$name.apk"; done ;;
@@ -82,6 +88,9 @@ case "$(basename "$0") ${1:-}" in
   *"cp /data"*) echo "$(echo "$*" | sed "s/.*echo \([0-9]*\) .*/\1/") done" ;;
   *"am start"*) echo "launched on $2" ;;
   esac
+  ;;
+"emulator "*)
+  echo natif
   ;;
 "open "*) ;;
 "xcodebuild -quiet")

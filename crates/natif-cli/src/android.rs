@@ -66,33 +66,53 @@ pub struct Tools {
 
 impl Tools {
     pub fn find() -> Result<Self> {
-        let java = folder("JAVA_HOME", "/opt/homebrew/opt/openjdk@21");
-        if !java.join("bin/java").is_file() {
-            return Err(format!(
+        let (java, sdk, ndk) = (Self::java()?, Self::sdk()?, Self::ndk()?);
+        Ok(Self { java, sdk, ndk })
+    }
+
+    pub fn java_folder() -> PathBuf {
+        folder("JAVA_HOME", "/opt/homebrew/opt/openjdk@21")
+    }
+
+    pub fn sdk_folder() -> PathBuf {
+        folder(
+            "ANDROID_HOME",
+            "/opt/homebrew/share/android-commandlinetools",
+        )
+    }
+
+    pub fn java() -> Result<PathBuf> {
+        let java = Self::java_folder();
+        match java.join("bin/java").is_file() {
+            true => Ok(java),
+            false => Err(format!(
                 "Java 21: not found in {}. Run `brew install openjdk@21` or set JAVA_HOME",
                 java.display()
             )
-            .into());
+            .into()),
         }
-        let sdk = folder(
-            "ANDROID_HOME",
-            "/opt/homebrew/share/android-commandlinetools",
-        );
-        if !sdk.is_dir() {
-            return Err(format!(
+    }
+
+    pub fn sdk() -> Result<PathBuf> {
+        let sdk = Self::sdk_folder();
+        match sdk.is_dir() {
+            true => Ok(sdk),
+            false => Err(format!(
                 "the Android tools: not found in {}. Run `brew install --cask android-commandlinetools` or set ANDROID_HOME",
                 sdk.display()
             )
-            .into());
+            .into()),
         }
-        let ndk = fs::read_dir(sdk.join("ndk"))
+    }
+
+    pub fn ndk() -> Result<PathBuf> {
+        fs::read_dir(Self::sdk_folder().join("ndk"))
             .into_iter()
             .flatten()
             .filter_map(|entry| Some(entry.ok()?.path()))
             .filter(|path| path.join("toolchains").is_dir())
             .max()
-            .ok_or("the Android NDK: run `sdkmanager \"ndk;29.0.14206865\"`")?;
-        Ok(Self { java, sdk, ndk })
+            .ok_or("the Android NDK: run `sdkmanager \"ndk;29.0.14206865\"`".into())
     }
 
     fn adb(&self) -> Command {
