@@ -61,7 +61,7 @@ checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
 
 [[package]]
 name = "blank"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "natif",
 ]
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "natif"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "natif-android",
  "natif-cli",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "natif-android"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "jni",
  "natif-core",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "natif-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "image",
  "mime_guess",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "natif-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64",
  "fnv",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "natif-ios"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "block2",
  "natif-core",
@@ -505,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "natif-macros"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -514,7 +514,7 @@ dependencies = [
 
 [[package]]
 name = "natif-web"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "js-sys",
  "natif-core",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "recipes"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "natif",
  "serde",
