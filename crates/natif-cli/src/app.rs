@@ -25,6 +25,7 @@ pub struct App {
     #[serde(default)]
     pub domains: Vec<String>,
     pub team: Option<String>,
+    pub publish_web: Option<String>,
     #[serde(default)]
     pub fingerprints: Vec<String>,
     #[serde(default)]

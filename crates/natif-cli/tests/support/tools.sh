@@ -30,6 +30,20 @@ case "$(basename "$0") ${1:-}" in
   done
   echo binary | tee "$built/release/notes" >"$built/debug/notes"
   ;;
+"security find-identity")
+  echo '  1) ABC "Apple Distribution: A (TEAM)"'
+  ;;
+"security cms")
+  echo '<plist version="1.0"><dict><key>ExpirationDate</key><date>2100-01-01T00:00:00Z</date><key>Entitlements</key><dict><key>application-identifier</key><string>TEAM.com.a.notes</string></dict></dict></plist>'
+  ;;
+"curl "*)
+  sed "s|https://androidpublisher.googleapis.com|$GOOGLE|" | /usr/bin/curl "$@"
+  ;;
+"xcrun altool")
+  echo "$*" >>"$CARGO_MANIFEST_DIR/sent-to-apple"
+  echo "using $*"
+  [ ! -e "$CARGO_MANIFEST_DIR/refused" ]
+  ;;
 "gradle --version")
   [ ! -e "$CARGO_MANIFEST_DIR/no-gradle" ]
   ;;

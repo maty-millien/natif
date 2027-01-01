@@ -10,6 +10,7 @@ mod icons;
 mod ios;
 mod live;
 mod package;
+mod publish;
 mod server;
 mod template;
 mod watch;
@@ -33,6 +34,8 @@ const USAGE: &str = "Commands:
   cargo run devices                               List the simulators, emulators and phones
   cargo run build <ios|android|web> [--unsigned]  Build the files to publish
   cargo run build android --apk                   Build one file to install on a phone
+  cargo run publish <ios|android|web> [--yes]     Build, show what will be sent, and send it after a yes
+  cargo run publish android --track <name>        Choose the track of Google Play, internal by default
 
 Add --variant <name> to run or build a variant of the app";
 
@@ -69,6 +72,8 @@ fn command(args: &[&str]) -> Result {
     let has = |name| options.contains_key(name);
     let allowed: &[&str] = match words[..] {
         ["devices" | "doctor"] => &[],
+        ["publish", "android"] => &["--variant", "--yes", "--track"],
+        ["publish", _] => &["--variant", "--yes"],
         ["build", "android"] => &["--variant", "--unsigned", "--apk"],
         ["build", _] => &["--variant", "--unsigned"],
         _ => &["--variant"],
@@ -90,6 +95,15 @@ fn command(args: &[&str]) -> Result {
             println!("Ready: {}", output.display());
             Ok(())
         }
+        ["publish", platform] => {
+            let track = options.get("--track").copied().unwrap_or("internal");
+            publish::send(
+                &App::load(variant)?,
+                Platform::parse(platform)?,
+                track,
+                has("--yes"),
+            )
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -100,7 +114,7 @@ fn options<'a>(args: &[&'a str]) -> Result<(Vec<&'a str>, Options<'a>)> {
     let (mut words, mut options) = (vec![], Options::new());
     let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
-        if arg == "--variant" {
+        if ["--variant", "--track"].contains(&arg) {
             options.insert(arg, args.next().ok_or(USAGE)?);
         } else if arg.starts_with("--") {
             options.insert(arg, "");

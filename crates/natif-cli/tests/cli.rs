@@ -1,12 +1,16 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Lines, Read, Write};
+use std::mem::take;
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, sleep};
 use std::time::{Duration, SystemTime};
 
+use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use image::{Rgba, RgbaImage};
 
 const SETTINGS: &str = r#"name = "Notes"
@@ -41,7 +45,11 @@ impl Project {
             "tools/open",
             "tools/brew",
             "tools/npm",
+            "tools/security",
+            "tools/codesign",
+            "tools/curl",
             "java/bin/java",
+            "java/bin/keytool",
             "sdk/platform-tools/adb",
         ] {
             symlink(tools(), root.join(tool)).unwrap();
@@ -96,8 +104,11 @@ crate-type = ["lib", "cdylib"]
     }
 
     fn reply(&self, args: &[&str], answer: &str) -> String {
-        let mut process = self
-            .command(args)
+        Self::answer(&mut self.command(args), answer)
+    }
+
+    fn answer(command: &mut Command, answer: &str) -> String {
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -856,4 +867,215 @@ ios.packages = [{ url = "https://a.com", version = "1.0.0", products = ["A"] }]"
     ] {
         project.expect_error(&["build", "ios", "--unsigned"], message);
     }
+}
+
+struct Google {
+    address: String,
+    requests: Arc<Mutex<Vec<String>>>,
+    refuses: Arc<AtomicBool>,
+}
+
+impl Google {
+    fn start() -> Self {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let requests = Arc::<Mutex<Vec<String>>>::default();
+        let refuses = Arc::<AtomicBool>::default();
+        let (known, refusing) = (requests.clone(), refuses.clone());
+        thread::spawn(move || {
+            for stream in server.incoming() {
+                let request = Self::read(stream.as_ref().unwrap());
+                let (status, body) = match request.split_whitespace().nth(1).unwrap() {
+                    "/token" => (200, r#"{"access_token":"secret-token"}"#),
+                    path if path.ends_with("/edits") => (200, r#"{"id":"7"}"#),
+                    path if path.contains("/bundles") && refusing.load(Ordering::Relaxed) => (
+                        403,
+                        r#"{"error":{"message":"Version code 1 was already used"}}"#,
+                    ),
+                    path if path.contains("/bundles") => (200, r#"{"versionCode":41}"#),
+                    _ => (200, "{}"),
+                };
+                known.lock().unwrap().push(request);
+                write!(
+                    stream.unwrap(),
+                    "HTTP/1.1 {status} A\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        Self {
+            address,
+            requests,
+            refuses,
+        }
+    }
+
+    fn read(stream: &TcpStream) -> String {
+        let mut reader = BufReader::new(stream);
+        let mut request = String::new();
+        while !request.ends_with("\r\n\r\n") {
+            reader.read_line(&mut request).unwrap();
+        }
+        let length = request.lines().find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.parse().unwrap())
+        });
+        let mut body = vec![0; length.unwrap_or(0)];
+        reader.read_exact(&mut body).unwrap();
+        request + &String::from_utf8(body).unwrap()
+    }
+}
+
+fn openssl(args: &[&str]) -> String {
+    let output = Command::new("openssl").args(args).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn android_is_sent_to_the_chosen_track_after_a_yes() {
+    let project = Project::new("play", SETTINGS);
+    project.change_icon();
+    let publish = ["publish", "android", "--track", "beta"];
+    project.expect_error(&publish, "set NATIF_ANDROID_SERVICE_ACCOUNT");
+
+    let google = Google::start();
+    let path = |name: &str| project.0.join(name).to_str().unwrap().to_string();
+    let (private, public) = (path("private.pem"), path("public.pem"));
+    openssl(&["genpkey", "-algorithm", "RSA", "-out", &private]);
+    openssl(&["pkey", "-in", &private, "-pubout", "-out", &public]);
+    let key = fs::read_to_string(&private).unwrap();
+    let account = serde_json::json!({
+        "client_email": "robot@a.com",
+        "private_key": key,
+        "token_uri": format!("{}/token", google.address),
+    });
+    project.write("account.json", &account.to_string());
+    let command = |args: &[&str]| {
+        let mut command = project.command(args);
+        command
+            .env("GOOGLE", &google.address)
+            .env("NATIF_ANDROID_SERVICE_ACCOUNT", path("account.json"))
+            .env("NATIF_ANDROID_KEYSTORE", path("account.json"))
+            .env("NATIF_ANDROID_KEYSTORE_PASSWORD", "hidden-password")
+            .env("NATIF_ANDROID_KEY_ALIAS", "upload");
+        command
+    };
+
+    for answer in ["", "no\n"] {
+        let report = Project::answer(&mut command(&publish), answer);
+        assert!(report.contains("com.a.notes"), "{report}");
+        assert!(report.contains("Google Play, track beta"), "{report}");
+        assert!(report.contains("Nothing was sent"), "{report}");
+        assert!(google.requests.lock().unwrap().is_empty());
+    }
+
+    let report = Project::answer(&mut command(&publish), "y\n");
+    assert!(report.ends_with("Sent\n"), "{report}");
+    let requests = take(&mut *google.requests.lock().unwrap());
+    let edits = "/androidpublisher/v3/applications/com.a.notes/edits";
+    let expected = [
+        ("POST /token ".into(), "assertion="),
+        (format!("POST {edits} "), "Bearer secret-token"),
+        (
+            format!("POST /upload{edits}/7/bundles?uploadType=media "),
+            "bundle\n",
+        ),
+        (
+            format!("PUT {edits}/7/tracks/beta "),
+            r#""versionCodes":["41"]"#,
+        ),
+        (format!("POST {edits}/7:commit "), "Bearer secret-token"),
+    ];
+    assert_eq!(requests.len(), expected.len());
+    for (request, (start, content)) in requests.iter().zip(&expected) {
+        assert!(
+            request.starts_with(start) && request.contains(content),
+            "{request}"
+        );
+    }
+
+    let assertion = requests[0].split("assertion=").nth(1).unwrap();
+    let (signed, signature) = assertion.rsplit_once('.').unwrap();
+    project.write("signed", signed);
+    let signature = BASE64_URL_SAFE_NO_PAD.decode(signature).unwrap();
+    fs::write(path("signature"), signature).unwrap();
+    openssl(&[
+        "dgst",
+        "-sha256",
+        "-verify",
+        &public,
+        "-signature",
+        &path("signature"),
+        &path("signed"),
+    ]);
+    let claims = BASE64_URL_SAFE_NO_PAD
+        .decode(signed.split('.').nth(1).unwrap())
+        .unwrap();
+    let claims: serde_json::Value = serde_json::from_slice(&claims).unwrap();
+    assert_eq!(claims["iss"], "robot@a.com");
+
+    google.refuses.store(true, Ordering::Relaxed);
+    let refused = Project::answer(&mut command(&["publish", "android", "--yes"]), "");
+    assert!(
+        refused.contains("Version code 1 was already used"),
+        "{refused}"
+    );
+    assert!(refused.contains("track internal"), "{refused}");
+    assert_eq!(google.requests.lock().unwrap().len(), 3);
+    for report in [report, refused] {
+        for secret in ["PRIVATE KEY", "secret-token", "hidden-password"] {
+            assert!(!report.contains(secret), "{report}");
+        }
+    }
+}
+
+#[test]
+fn an_iphone_app_is_checked_then_sent_by_the_tool_of_apple() {
+    let project = Project::new("apple", &format!("{SETTINGS}\nteam = \"TEAM\""));
+    project.change_icon();
+    project.write("profile", "");
+    let publish = ["publish", "ios", "--yes"];
+    project.expect_error(&publish, "set NATIF_APPLE_ISSUER");
+    let send = || {
+        let mut command = project.command(&publish);
+        command
+            .env("NATIF_IOS_PROFILE", project.0.join("profile"))
+            .env("NATIF_APPLE_KEY", "/keys/secret.p8")
+            .env("NATIF_APPLE_KEY_ID", "KEYID")
+            .env("NATIF_APPLE_ISSUER", "ISSUER");
+        Project::answer(&mut command, "")
+    };
+    let report = send();
+    assert!(report.ends_with("Sent\n"), "{report}");
+    for secret in ["secret.p8", "KEYID", "ISSUER"] {
+        assert!(!report.contains(secret), "{report}");
+    }
+    project.expect("sent-to-apple", "altool --validate-app");
+    project.expect("sent-to-apple", "altool --upload-package");
+    project.expect(
+        "sent-to-apple",
+        "notes.ipa --api-key KEYID --api-issuer ISSUER --p8-file-path /keys/secret.p8",
+    );
+
+    project.write("refused", "");
+    project.write("sent-to-apple", "");
+    assert!(send().contains("Apple refused the app"));
+    let sent = fs::read_to_string(project.0.join("sent-to-apple")).unwrap();
+    assert!(!sent.contains("--upload-package"), "{sent}");
+}
+
+#[test]
+fn a_site_is_sent_by_the_command_of_the_app() {
+    let project = Project::new("host", SETTINGS);
+    project.change_icon();
+    project.expect_error(&["publish", "web"], "set publish_web");
+    let command = r#"publish_web = 'cp "$NATIF_SITE/index.html" sent.html'"#;
+    project.settings(&format!("{SETTINGS}\n{command}"));
+    project.expect_error(&["publish", "web"], "Nothing was sent");
+    assert!(!project.0.join("sent.html").exists());
+    project.run(&["publish", "web", "--yes"]);
+    project.expect("sent.html", "<title>Notes</title>");
 }

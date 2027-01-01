@@ -30,6 +30,7 @@ To work on natif itself, clone the repository and run its `scripts/new.sh my-app
 | `cargo run devices` | Lists the simulators, emulators and connected phones |
 | `cargo run ios "iPhone 17e"` | Opens the app on the device with this name. Also works with `android` |
 | `cargo run build <ios, android or web>` | Lists what is missing before publishing, or builds the files in `target/dist/` |
+| `cargo run publish <ios, android or web>` | Builds the app, shows what will be sent and where, and sends it after a yes. See [Publish an app](#publish-an-app) |
 | `cargo test` | Runs the app's tests, without a phone |
 
 Run these commands in the folder of the app. The messages and crashes of the app are shown in the same terminal. If the app's Rust code stops on an error (a panic), the app also shows the message, the file and the line. Fix the code and save it to reopen the app. A published app never shows this screen. After an update of natif, stop the command and run it again.
@@ -780,6 +781,7 @@ fingerprints = ["12:34:..."]
 | `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
 | `domains` | Optional. Links to these sites open the app |
 | `team` | Apple team ID. Needed for a real iPhone, to publish on iPhone, and for `domains` |
+| `publish_web` | Command that sends the site. Needed for `cargo run publish web` |
 | `fingerprints` | SHA-256 of the signing key shown by the Play Console. Needed for `domains` |
 
 The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
@@ -807,9 +809,11 @@ icon = "assets/icon-staging.png"
 
 Add `--variant staging` to `cargo run ios` or `cargo run build ios`. With its own `id`, it is installed next to the normal app. In the code, `variant()` gives `Some("staging")`, or `None`. Its files are in `target/dist/my-app-staging/`.
 
-Run `cargo run build` with the system, for example `cargo run build web`. If something is missing, it lists it and stops. Nothing is ever sent to a store. With `--unsigned`, `cargo run build` skips signing, to test the build without a certificate.
+Run `cargo run build` with the system, for example `cargo run build web`. If something is missing, it lists it and stops. `build` never sends anything. With `--unsigned`, `cargo run build` skips signing, to test the build without a certificate.
 
 </details>
+
+`cargo run publish` builds and checks the app, then asks before it sends anything. On a server, where nobody can answer, add `--yes`. Keep the keys in the variables of the server. natif never shows them, and the command of `publish_web` must do the same.
 
 <details>
 <summary><b>iPhone</b></summary>
@@ -817,7 +821,17 @@ Run `cargo run build` with the system, for example `cargo run build web`. If som
 1. In the Apple developer site, create the app identifier, an **Apple Distribution** certificate and an **App Store** profile. Turn on Associated Domains if you use `domains`.
 2. Install the certificate in the Keychain of the Mac.
 3. Set `NATIF_IOS_PROFILE` to the path of the `.mobileprovision` file. Set `NATIF_IOS_CERTIFICATE` only if the certificate has another name.
-4. Run `cargo run build ios`, then send the `.ipa` with Apple's Transporter app.
+4. Run `cargo run build ios`, then send the `.ipa` with Apple's Transporter app. Or let natif send it, see below.
+
+To send it with `cargo run publish ios`, create a key in App Store Connect, under Users and Access, Integrations. Then set three variables.
+
+| Variable | Value |
+|---|---|
+| `NATIF_APPLE_KEY` | Path of the `.p8` file |
+| `NATIF_APPLE_KEY_ID` | ID of the key |
+| `NATIF_APPLE_ISSUER` | Issuer ID, shown above the keys |
+
+After your yes, Apple's own tool checks the app, then sends it. It then appears in TestFlight. You still submit it to the App Store yourself.
 
 Keep the `.dSYM` folder next to it. It makes crash reports readable.
 
@@ -835,16 +849,31 @@ export NATIF_ANDROID_KEY_ALIAS=upload
 cargo run build android
 ```
 
-If the key has its own password, also set `NATIF_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
+If the key has its own password, also set `NATIF_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console, or let natif send it, see below. It covers 64-bit phones, on Android 10 and newer.
 
 `cargo run build android --apk` makes an `.apk` instead, signed with the same key. It is one file that can be installed on a phone without the store, for example with `adb install`. With `--unsigned`, a phone refuses it.
+
+To send the app with `cargo run publish android`:
+
+1. Send the first version by hand in the Play Console. Google requires it.
+2. In Google Cloud, turn on the Google Play Android Developer API and create a service account with a JSON key.
+3. In the Play Console, under Users and permissions, invite the address of this account and let it release your app.
+4. Set `NATIF_ANDROID_SERVICE_ACCOUNT` to the path of the JSON file.
+
+The app goes to the `internal` track, for your testers. Choose another one with `--track beta` or `--track production`. It is released to everyone on that track at once.
 
 </details>
 
 <details>
 <summary><b>Web</b></summary>
 
-Run `cargo run build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
+To send the site with `cargo run publish web`, write the command of your host in `publish_web`. It runs in the folder of the app, and `$NATIF_SITE` is the folder to send.
+
+```toml
+publish_web = "npx netlify deploy --prod --dir $NATIF_SITE"
+```
+
+Or run `cargo run build web`, then put the `web` folder at the root of a domain, over HTTPS. Three rules are needed.
 
 | Address | Rule |
 |---|---|
