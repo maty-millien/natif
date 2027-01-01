@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "examples/*"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/maty-millien/natif"
@@ -11,11 +11,11 @@ keywords = ["ios", "android", "mobile", "web", "gui"]
 categories = ["gui"]
 
 [workspace.dependencies]
-natif = { path = "crates/natif", version = "=0.1.4" }
-natif-android = { path = "crates/natif-android", version = "=0.1.4" }
-natif-cli = { path = "crates/natif-cli", version = "=0.1.4" }
-natif-core = { path = "crates/natif-core", version = "=0.1.4" }
-natif-dylib = { path = "crates/natif-dylib", version = "=0.1.4" }
-natif-ios = { path = "crates/natif-ios", version = "=0.1.4" }
-natif-macros = { path = "crates/natif-macros", version = "=0.1.4" }
-natif-web = { path = "crates/natif-web", version = "=0.1.4" }
+natif = { path = "crates/natif", version = "=0.2.0" }
+natif-android = { path = "crates/natif-android", version = "=0.2.0" }
+natif-cli = { path = "crates/natif-cli", version = "=0.2.0" }
+natif-core = { path = "crates/natif-core", version = "=0.2.0" }
+natif-dylib = { path = "crates/natif-dylib", version = "=0.2.0" }
+natif-ios = { path = "crates/natif-ios", version = "=0.2.0" }
+natif-macros = { path = "crates/natif-macros", version = "=0.2.0" }
+natif-web = { path = "crates/natif-web", version = "=0.2.0" }
