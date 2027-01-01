@@ -105,6 +105,7 @@ case "$(basename "$0") ${1:-}" in
 "adb -s")
   case "$*" in
   *getprop\ ro.product.model) echo "Pixel 9" ;;
+  *boot_completed) echo 1 ;;
   *"avd name") echo "Tablet" ;;
   *"cp /data"*) echo "$(echo "$*" | sed "s/.*echo \([0-9]*\) .*/\1/") done" ;;
   *"am start"*) echo "launched on $2" ;;

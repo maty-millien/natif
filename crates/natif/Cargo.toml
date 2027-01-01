@@ -3,6 +3,12 @@ name = "natif"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Write an app once in Rust and run it on iPhone, Android and the web, with the real components of each system"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "../../docs/README.md"
+exclude = [".env", "tests", "texts"]
 
 [features]
 live = ["natif-core/live", "natif-web/live", "dep:natif-dylib"]
@@ -23,6 +29,9 @@ natif-android.workspace = true
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 natif-dylib = { workspace = true, optional = true }
+
+[target.'cfg(any())'.dependencies]
+natif-dylib.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 natif-web.workspace = true

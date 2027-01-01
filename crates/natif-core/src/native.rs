@@ -44,7 +44,8 @@ impl<'de> Deserialize<'de> for Bytes {
 }
 
 pub fn encode(value: &impl Serialize) -> String {
-    serde_json::to_string(value).expect("the value cannot be written in JSON")
+    serde_json::to_string(value)
+        .expect("the value cannot be written in JSON. The keys of a map must be texts or numbers")
 }
 
 pub fn decode<T: DeserializeOwned>(text: &str) -> Result<T, String> {

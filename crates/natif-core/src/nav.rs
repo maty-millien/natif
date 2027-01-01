@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::rc::Rc;
+use std::str::FromStr;
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
@@ -91,7 +92,7 @@ struct Protected(Rc<dyn Fn() -> AnyView>);
 impl View for Protected {
     fn build(self, screen: Id) {
         let login = LOGIN.with_borrow(Clone::clone);
-        let login = login.expect("a protected page needs .login(...) on what the app returns");
+        let login = login.expect("a protected page needs a login page: add .login(signed_in, login()) to what app() returns");
         let page = login.page.view.clone();
         let signed_in = state(false);
         effect(move || signed_in.set((login.signed_in)()));
@@ -318,6 +319,35 @@ pub struct Route {
 
 inventory::collect!(Route);
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be written in the address of a page",
+    label = "use `String`, a number or `bool`",
+    note = "to use your own type, derive `Clone` for it, and write `Display` and `FromStr`"
+)]
+pub trait PageValue: Sized + 'static {
+    #[doc(hidden)]
+    fn read(text: &str) -> Option<Self>;
+    #[doc(hidden)]
+    fn write(&self) -> String;
+    #[doc(hidden)]
+    fn again(&self) -> Self;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T: FromStr + Display + Clone + 'static> PageValue for T {
+    fn read(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+
+    fn write(&self) -> String {
+        self.to_string()
+    }
+
+    fn again(&self) -> Self {
+        self.clone()
+    }
+}
+
 #[doc(hidden)]
 pub fn encode(value: impl Display) -> String {
     utf8_percent_encode(&value.to_string(), NON_ALPHANUMERIC).to_string()
@@ -357,7 +387,7 @@ pub fn sections(sections: impl IntoIterator<Item = Section>) -> Sections {
 
 impl View for Sections {
     fn build(self, _: Id) {
-        panic!("sections must be returned by the app function");
+        panic!("sections(...) cannot be inside a page: app() must return it");
     }
 
     fn sections(self) -> Vec<Section> {

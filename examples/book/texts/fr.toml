@@ -1,0 +1,11 @@
+title = "Panier"
+hello = "Bonjour {name}"
+
+[items]
+zero = "Rien"
+one = "{count} article"
+other = "{count} articles"
+
+[invited]
+by = "gender"
+other = "{name} t'invite à sa fête"

@@ -25,8 +25,25 @@ use crate::view::{AnyView, Button, Element, View, button, col, spinner, text};
 use crate::words;
 use crate::{Align, Body, Id, Op, Request, Response, Role, Store, Upload, style::colors::Muted};
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be received or saved",
+    label = "this type misses something",
+    note = "write `#[derive(Clone, PartialEq, Serialize, Deserialize)]` above `{Self}`, and above each type inside it",
+    note = "add `serde = {{ version = \"1\", features = [\"derive\"] }}` to `[dependencies]`, and `use serde::{{Deserialize, Serialize}};` to the file"
+)]
 pub trait Data: DeserializeOwned + Clone + PartialEq + 'static {}
+#[diagnostic::do_not_recommend]
 impl<T: DeserializeOwned + Clone + PartialEq + 'static> Data for T {}
+
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be received or saved",
+    label = "this type misses something",
+    note = "write `#[derive(Clone, PartialEq, Serialize, Deserialize)]` above `{Self}`, and above each type inside it",
+    note = "add `serde = {{ version = \"1\", features = [\"derive\"] }}` to `[dependencies]`, and `use serde::{{Deserialize, Serialize}};` to the file"
+)]
+pub trait Kept: Data + Serialize {}
+#[diagnostic::do_not_recommend]
+impl<T: Data + Serialize> Kept for T {}
 
 pub trait Loaded: Clone + PartialEq + 'static {}
 impl<T: Clone + PartialEq + 'static> Loaded for T {}
@@ -196,7 +213,9 @@ impl<T: 'static> Call<T> {
     }
 
     pub fn json(self, body: &impl Serialize) -> Self {
-        let body = serde_json::to_string(body).expect("the body cannot be written in JSON");
+        let body = serde_json::to_string(body).expect(
+            "the body cannot be written in JSON. The keys of a map must be texts or numbers",
+        );
         self.body(Body::Text(body), "application/json")
     }
 
@@ -721,6 +740,11 @@ fn forget(key: u64) {
     }
 }
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be loaded again",
+    label = "this is not a query",
+    note = "give what `query(...)` or `pages(...)` returned"
+)]
 pub trait Refreshable: Copy + 'static {
     #[doc(hidden)]
     fn refresh(self, done: Box<dyn FnOnce()>);
@@ -1010,7 +1034,7 @@ fn refresh(addresses: &[String]) {
     }
 }
 
-pub fn saved<T: Data + Serialize>(key: &str, default: T) -> State<T> {
+pub fn saved<T: Kept>(key: &str, default: T) -> State<T> {
     stored(Store::Plain, key, default)
 }
 

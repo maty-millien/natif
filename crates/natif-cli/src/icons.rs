@@ -30,7 +30,7 @@ pub fn problem(path: &Path) -> Option<String> {
 }
 
 fn default() -> RgbaImage {
-    image::load_from_memory(include_bytes!("../../../examples/blank/assets/icon.png"))
+    image::load_from_memory(include_bytes!("../templates/icon.png"))
         .unwrap()
         .to_rgba8()
 }

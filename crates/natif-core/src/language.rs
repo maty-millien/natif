@@ -157,6 +157,11 @@ fn format(value: Format) -> String {
     host().map_or_else(String::new, |host| host.format(&language, value))
 }
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a number",
+    label = "a number is needed here",
+    note = "if it is a state, read it with `.get()`"
+)]
 pub trait Numeric: Copy {
     fn to_f64(self) -> f64;
 }

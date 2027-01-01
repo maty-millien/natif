@@ -158,10 +158,7 @@ fn tools() -> &'static Path {
 }
 
 fn default_icon() -> RgbaImage {
-    let file = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/blank/assets/icon.png"
-    );
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/templates/icon.png");
     image::open(file).unwrap().to_rgba8()
 }
 

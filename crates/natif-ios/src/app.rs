@@ -51,6 +51,7 @@ pub struct App {
     focus: Cell<Option<Id>>,
     selected: Cell<usize>,
     pub stacks: RefCell<Vec<Stack>>,
+    changing: Cell<bool>,
     nodes: RefCell<HashMap<Id, Rc<Node>>>,
     theme: Cell<Option<Theme>>,
     pub language: RefCell<String>,
@@ -250,6 +251,7 @@ impl App {
             focus: Cell::default(),
             selected: Cell::default(),
             stacks: RefCell::default(),
+            changing: Cell::default(),
             nodes: RefCell::default(),
             theme: Cell::default(),
             language: RefCell::default(),
@@ -440,10 +442,12 @@ impl App {
         if let Some(stack) = self.stacks.borrow_mut().get_mut(self.selected.get()) {
             change(&mut stack.pages);
         }
+        self.changing.set(true);
         later(|| self.show_pages());
     }
 
     fn show_pages(&self) {
+        self.changing.set(false);
         self.refresh_bars();
         let stacks = self.stacks.borrow().clone();
         for Stack { navigation, pages } in stacks {
@@ -466,7 +470,7 @@ impl App {
         let shown = navigation.viewControllers().len();
         let mut popped = 0;
         for stack in self.stacks.borrow_mut().iter_mut() {
-            if &*stack.navigation == navigation {
+            if &*stack.navigation == navigation && !self.changing.get() {
                 popped = stack.pages.len().saturating_sub(shown);
                 stack.pages.truncate(shown);
             }

@@ -30,7 +30,9 @@ pub enum AppState {
 }
 
 fn system() -> (State<Network>, State<AppState>) {
-    SYSTEM.get().expect("the app is not started")
+    SYSTEM
+        .get()
+        .expect("this only works once the app is started: call it in app() or in a page")
 }
 
 pub fn network() -> Network {

@@ -149,8 +149,11 @@ impl Element<Field> {
     }
 }
 
-impl<K: Written> Element<K> {
-    pub fn rules(mut self, form: Form, rules: impl IntoIterator<Item = Rule>) -> Self {
+impl<K: 'static> Element<K> {
+    pub fn rules(mut self, form: Form, rules: impl IntoIterator<Item = Rule>) -> Self
+    where
+        K: Written,
+    {
         let rules: Vec<Rule> = rules.into_iter().collect();
         self.errors.push(Rc::new(move |id| form.message(id)));
         self.with(move |id| {

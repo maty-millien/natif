@@ -16,8 +16,6 @@ use crate::{Console, HasSameTypes, Result, assets, copy_into, empty_folder, icon
 pub const PHONE: (&str, &str) = ("aarch64-linux-android", "arm64-v8a");
 pub const COMPUTER: (&str, &str) = ("x86_64-linux-android", "x86_64");
 
-const WAIT_FOR_BOOT: &str = "until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 1; done";
-
 const MESSAGES: [&str; 4] = ["natif:V", "AndroidRuntime:E", "libc:F", "*:S"];
 
 macro_rules! files {
@@ -38,34 +36,11 @@ const FILES: &[(&str, &str)] = files! {
     "res/drawable/natif_bell.xml": "../templates/bell.xml",
     "res/xml/natif_languages.xml": "../templates/languages.xml",
     "rules.pro": "../templates/rules.pro",
-    "kotlin/Main.kt": "../../natif-android/kotlin/Main.kt",
-    "kotlin/Fields.kt": "../../natif-android/kotlin/Fields.kt",
-    "kotlin/Files.kt": "../../natif-android/kotlin/Files.kt",
-    "kotlin/Touch.kt": "../../natif-android/kotlin/Touch.kt",
-    "kotlin/Controls.kt": "../../natif-android/kotlin/Controls.kt",
-    "kotlin/Dates.kt": "../../natif-android/kotlin/Dates.kt",
-    "kotlin/Panel.kt": "../../natif-android/kotlin/Panel.kt",
-    "kotlin/Lists.kt": "../../natif-android/kotlin/Lists.kt",
-    "kotlin/Notices.kt": "../../natif-android/kotlin/Notices.kt",
-    "kotlin/Languages.kt": "../../natif-android/kotlin/Languages.kt",
-    "kotlin/Natif.kt": "../../natif-android/kotlin/Natif.kt",
-    "kotlin/Network.kt": "../../natif-android/kotlin/Network.kt",
-    "kotlin/Node.kt": "../../natif-android/kotlin/Node.kt",
-    "kotlin/Storage.kt": "../../natif-android/kotlin/Storage.kt",
-    "kotlin/Views.kt": "../../natif-android/kotlin/Views.kt",
-    "kotlin/Motion.kt": "../../natif-android/kotlin/Motion.kt",
-    "kotlin/Layouts.kt": "../../natif-android/kotlin/Layouts.kt",
-    "kotlin/Device.kt": "../../natif-android/kotlin/Device.kt",
-    "kotlin/Icons.kt": "../../natif-android/kotlin/Icons.kt",
-    "kotlin/Native.kt": "../../natif-android/kotlin/Native.kt",
     "kotlin/Assets.kt": "../templates/Assets.kt",
     "kotlin/Packages.kt": "../templates/Packages.kt",
     "res/values/theme.xml": "../templates/theme.xml",
     "res/values-night/theme.xml": "../templates/theme-night.xml",
 };
-
-const DRAWING: &str = include_str!("../../natif-android/kotlin/Drawing.kt");
-const LIVE: &str = include_str!("../../natif-android/kotlin/Live.kt");
 
 pub struct Tools {
     pub java: PathBuf,
@@ -237,23 +212,38 @@ pub fn launcher(wanted: Option<&str>) -> Result<impl FnMut(&App, HasSameTypes) -
 
 fn ready(tools: &Tools, wanted: &str) -> Result<String> {
     let mut device = find(devices()?, wanted)?;
-    if !device.is_ready {
-        let mut emulator = tools
-            .emulator()
-            .args(["-avd", wanted])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
-        while !device.is_ready {
-            if emulator.try_wait()?.is_some() {
-                return Err(format!("the emulator {wanted} could not start").into());
-            }
-            sleep(Duration::from_secs(1));
-            device = find(devices()?, wanted)?;
+    let mut emulator = match device.is_ready {
+        true => None,
+        false => Some(
+            tools
+                .emulator()
+                .args(["-avd", wanted])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()?,
+        ),
+    };
+    let has_started = |id: &str| {
+        let state = tools
+            .adb_on(id)
+            .args(["shell", "getprop", "sys.boot_completed"])
+            .output();
+        state.is_ok_and(|state| state.stdout.starts_with(b"1"))
+    };
+    while !device.is_ready || !has_started(&device.id) {
+        if let Some(emulator) = &mut emulator
+            && emulator.try_wait()?.is_some()
+        {
+            return Err(format!("the emulator {wanted} could not start").into());
         }
+        sleep(Duration::from_secs(1));
+        let found = devices().and_then(|devices| find(devices, wanted));
+        device = match emulator {
+            Some(_) => found.unwrap_or(device),
+            None => found?,
+        };
     }
-    run(tools.adb().args(["-s", &device.id, "shell", WAIT_FOR_BOOT]))?;
     Ok(device.id)
 }
 
@@ -425,8 +415,7 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         libraries.push(PUSH_LIBRARY);
         packages.insert_str(0, "startPush()\n    ");
         push = include_str!("../templates/push.xml");
-        let code = include_str!("../../natif-android/kotlin/Push.kt");
-        fs::write(project.join("kotlin/Push.kt"), code)?;
+        fs::write(project.join("kotlin/Push.kt"), natif_android::PUSH)?;
     }
     let libraries = libraries.into_iter();
     let libraries = libraries.map(|name| format!("implementation({})\n", quoted(name)));
@@ -466,9 +455,9 @@ fn project(app: &App, tools: &Tools, targets: &[(&str, &str)], kind: Build) -> R
         ("icons", icons),
         ("images", images),
     ];
-    let live = [("kotlin/Live.kt", LIVE)];
+    let live = [("kotlin/Live.kt", natif_android::LIVE)];
     let live = live.iter().filter(|_| kind == Build::Emulator);
-    for (path, template) in FILES.iter().chain(live) {
+    for (path, template) in FILES.iter().chain(natif_android::FILES).chain(live) {
         fs::write(project.join(path), fill(template, &values)?)?;
     }
     add_files(
@@ -522,7 +511,7 @@ fn copy_packages(app: &App, project: &Path) -> Result<(String, String)> {
 fn drawings(app: &App, project: &Path) -> Result<String> {
     let drawings = assets::drawings(app)?;
     if !drawings.is_empty() {
-        fs::write(project.join("kotlin/Drawing.kt"), DRAWING)?;
+        fs::write(project.join("kotlin/Drawing.kt"), natif_android::DRAWING)?;
     }
     let mut names = vec![];
     for drawing in &drawings {

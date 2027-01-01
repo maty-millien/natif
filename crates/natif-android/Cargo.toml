@@ -3,6 +3,10 @@ name = "natif-android"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Android side of natif"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [features]
 live = ["natif-core/live"]

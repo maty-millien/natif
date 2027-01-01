@@ -465,12 +465,11 @@ fn modules(app: &App, folder: &Path) -> Result<Vec<Module>> {
         files: written("Start.swift", &start)?,
         uses: uses.chain([support.clone()]).collect(),
     });
-    let native = include_str!("../../natif-ios/swift/Native.swift");
     modules.insert(
         0,
         Module {
             name: support,
-            files: written("Native.swift", native)?,
+            files: written("Native.swift", include_str!("../templates/Native.swift"))?,
             uses: vec![],
         },
     );

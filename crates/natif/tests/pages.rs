@@ -87,7 +87,7 @@ fn a_protected_page_shows_the_login_first() {
 }
 
 #[test]
-#[should_panic(expected = "needs .login(...)")]
+#[should_panic(expected = "add .login(signed_in, login())")]
 fn a_protected_page_needs_a_login() {
     App::launch(app);
     go(order(1));

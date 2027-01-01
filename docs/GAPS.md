@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 9 |
+| [Version 1](#version-1) | 7 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 110 |
+| [Done](#done) | 112 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -20,11 +20,9 @@ Most apps need these, or they are part of the engine or the tools. The first one
 - [ ] **SQLite**: A real database, with version changes and live queries. Planned in the spec. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
 - [ ] **Push notifications**: The code is written, but real messages through Apple and Google are still to be tested with their accounts. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **Clearer errors**: Short messages when a view or a closure is wrong. *Moving from another framework. Exists in: Flutter.*
-- [ ] **Documentation site**: Search, one page per component, and an example for each system. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Guided first app**: From nothing to the store, for people who do not know Rust. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Stable version**: A promise about changes, a change log and an upgrade guide. *Moving from another framework. Exists in: Expo, Flutter.*
-- [ ] **Published on crates.io**: The usual way to install a Rust package. *Moving from another framework. Exists in: pub.dev, npm.*
+- [ ] **Documentation site**: The book is written in docs/book, and is still to be put online with GitHub Pages. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **Stable version**: The change log and a proposal for the rules are written. The owner still has to approve them and release 1.0. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **Published on crates.io**: Everything is ready and rehearsed. The owner still has to add a token and start the release. *Moving from another framework. Exists in: pub.dev, npm.*
 - [ ] **Send to the stores**: The code is written, but sending to App Store Connect and Google Play is still to be tested with real accounts. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
 
 ## After version 1
@@ -360,6 +358,8 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Page prepared by a server**: Faster first view, and readable by search engines. *Web. Exists in: Expo Router, Next.js.*
 - [x] **Page details**: Description, share image and canonical address per page. *Web. Exists in: Expo Router, Next.js.*
 - [x] **Real links**: Open in a new tab, copy the address. *Web. Exists in: Expo Router, Next.js.*
+- [x] **Clearer errors**: Short messages when a view or a closure is wrong. *Moving from another framework. Exists in: Flutter.*
+- [x] **Guided first app**: From nothing to the store, for people who do not know Rust. *Moving from another framework. Exists in: Expo, Flutter.*
 
 ## What existed when the list was made
 

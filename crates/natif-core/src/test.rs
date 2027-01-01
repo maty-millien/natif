@@ -510,7 +510,10 @@ impl<V: View> App<V> {
     pub fn pull(&self) {
         let screen = self.screen();
         let can_refresh = self.model.borrow().nodes[&screen].refreshable;
-        assert!(can_refresh, "this page cannot be refreshed");
+        assert!(
+            can_refresh,
+            "this page cannot be refreshed: add .refreshes(query) to its screen"
+        );
         crate::pulled(screen);
     }
 
@@ -573,13 +576,19 @@ impl<V: View> App<V> {
     #[track_caller]
     pub fn expect(&self, text: &str) {
         let texts = self.texts();
-        assert!(self.has(text), "{text:?} is not in {texts:?}");
+        assert!(
+            self.has(text),
+            "{text:?} is not on the page, which shows {texts:?}"
+        );
     }
 
     #[track_caller]
     pub fn expect_none(&self, text: &str) {
         let texts = self.texts();
-        assert!(!self.has(text), "{text:?} is in {texts:?}");
+        assert!(
+            !self.has(text),
+            "{text:?} is still on the page, which shows {texts:?}"
+        );
     }
 
     fn has(&self, text: &str) -> bool {
@@ -600,7 +609,12 @@ impl<V: View> App<V> {
         let with_text = nodes.find(|(_, node)| node.text == text || node.placeholder == text);
         let found = with_text.or(named).map(|(id, _)| id);
         drop(model);
-        found.unwrap_or_else(|| panic!("{text:?} is not in {:?}", self.texts()))
+        found.unwrap_or_else(|| {
+            panic!(
+                "{text:?} is not on the page, or cannot be used this way. The page shows {:?}",
+                self.texts()
+            )
+        })
     }
 
     #[track_caller]
@@ -609,7 +623,9 @@ impl<V: View> App<V> {
         let alert = self.model.borrow_mut().alerts.pop();
         if let Some(alert) = alert {
             let button = alert.buttons.iter().position(|button| button.title == text);
-            let button = button.unwrap_or_else(|| panic!("{text:?} is not in {alert:?}"));
+            let button = button.unwrap_or_else(|| {
+                panic!("a message is open, and has no button {text:?}: {alert:?}")
+            });
             return crate::answered(alert.id, button);
         }
         let shown = self.shown();
@@ -754,7 +770,10 @@ impl<V: View> App<V> {
     pub fn reply(&self, reply: Result<&str, &str>) {
         self.wait(0);
         let mut model = self.model.borrow_mut();
-        assert!(!model.asked.is_empty(), "the app asked for nothing");
+        assert!(
+            !model.asked.is_empty(),
+            "the app waits for no answer: tap what asks for it first"
+        );
         let id = model.asked.remove(0);
         drop(model);
         crate::replied(id, reply.map(String::from).map_err(String::from));
@@ -765,7 +784,12 @@ impl<V: View> App<V> {
         self.wait(0);
         let mut model = self.model.borrow_mut();
         let index = model.calls.iter().position(|(_, called, _)| called == name);
-        let index = index.unwrap_or_else(|| panic!("no call to {name:?} in {:?}", model.calls));
+        let index = index.unwrap_or_else(|| {
+            panic!(
+                "the app did not call {name:?}. Calls waiting: {:?}",
+                model.calls
+            )
+        });
         let (id, _, input) = model.calls.remove(index);
         drop(model);
         crate::replied(id, written(answer));
@@ -840,7 +864,7 @@ impl<V: View> App<V> {
             .position(|(_, request)| request.url.contains(url))
         {
             Some(index) => fetches.remove(index),
-            None => panic!("no request to {url:?} in {fetches:?}"),
+            None => panic!("no request to {url:?} is waiting. Requests waiting: {fetches:?}"),
         }
     }
 

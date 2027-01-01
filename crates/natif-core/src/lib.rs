@@ -69,7 +69,7 @@ pub mod api {
     pub use crate::message::{log_error, log_info, log_warning};
     pub use crate::native::{Bytes, call_native, listen_native};
     pub use crate::nav::{
-        Choice, Page, Route, Section, action_sheet, alert, back, back_to_start, choice,
+        Choice, Page, PageValue, Route, Section, action_sheet, alert, back, back_to_start, choice,
         close_panel, confirm, confirm_leave, encode, go, go_full, on_page_hidden, on_page_shown,
         open, panel, panel_sized, replace, section, sections, toast, toast_action,
     };
