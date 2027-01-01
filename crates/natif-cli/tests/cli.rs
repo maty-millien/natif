@@ -502,6 +502,29 @@ fn a_variant_replaces_settings_and_has_its_own_files() {
 }
 
 #[test]
+fn android_is_built_for_the_store_or_for_one_phone() {
+    let project = Project::new("apk", SETTINGS);
+    project.change_icon();
+    for (args, file, content) in [
+        (
+            &["build", "android", "--unsigned"][..],
+            "notes.aab",
+            "bundle",
+        ),
+        (
+            &["build", "android", "--unsigned", "--apk"],
+            "notes.apk",
+            "app-release-unsigned",
+        ),
+    ] {
+        project.run(args);
+        project.expect(&format!("target/dist/notes/{file}"), content);
+    }
+    project.expect_error(&["build", "web", "--apk"], "Commands:");
+    project.expect_error(&["build", "android", "--apk"], "the signing key");
+}
+
+#[test]
 fn a_device_is_chosen_by_name() {
     let project = Project::new("devices", SETTINGS);
     let mut list = project.launch(&["devices"]);

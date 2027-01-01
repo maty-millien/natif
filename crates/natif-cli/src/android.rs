@@ -228,17 +228,23 @@ fn ready(tools: &Tools, wanted: &str) -> Result<String> {
     Ok(device.id)
 }
 
-pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
+pub fn build(app: &App, signed: bool, is_apk: bool) -> Result<PathBuf> {
     let tools = Tools::find()?;
     let project = project(app, &tools, &[PHONE, COMPUTER], Build::Store { signed })?;
-    gradle(&tools, &project, "bundleRelease")?;
-    let bundle = app.dist().join(format!("{}.aab", app.package));
+    let (task, built, end) = match (is_apk, signed) {
+        (false, _) => ("bundleRelease", "bundle/release/app-release.aab", "aab"),
+        (true, true) => ("assembleRelease", "apk/release/app-release.apk", "apk"),
+        (true, false) => (
+            "assembleRelease",
+            "apk/release/app-release-unsigned.apk",
+            "apk",
+        ),
+    };
+    gradle(&tools, &project, task)?;
+    let output = app.dist().join(format!("{}.{end}", app.package));
     fs::create_dir_all(app.dist())?;
-    fs::copy(
-        project.join("build/outputs/bundle/release/app-release.aab"),
-        &bundle,
-    )?;
-    Ok(bundle)
+    fs::copy(project.join("build/outputs").join(built), &output)?;
+    Ok(output)
 }
 
 pub fn signing_problem() -> Option<String> {

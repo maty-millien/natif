@@ -30,6 +30,12 @@ case "$(basename "$0") ${1:-}" in
   done
   echo binary | tee "$built/release/notes" >"$built/debug/notes"
   ;;
+"gradle "*)
+  case "$*" in
+  *assembleRelease) for name in app-release app-release-unsigned; do mkdir -p build/outputs/apk/release && echo "$name" >"build/outputs/apk/release/$name.apk"; done ;;
+  *bundleRelease) mkdir -p build/outputs/bundle/release && echo bundle >build/outputs/bundle/release/app-release.aab ;;
+  esac
+  ;;
 "cargo pkgid")
   echo "wasm-bindgen@0.2.0"
   ;;

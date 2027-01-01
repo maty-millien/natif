@@ -822,6 +822,8 @@ cargo run build android
 
 If the key has its own password, also set `NATIF_ANDROID_KEY_PASSWORD`. These values are never written to a file. Send the `.aab` in the Play Console. It covers 64-bit phones, on Android 10 and newer.
 
+`cargo run build android --apk` makes an `.apk` instead, signed with the same key. It is one file that can be installed on a phone without the store, for example with `adb install`. With `--unsigned`, a phone refuses it.
+
 </details>
 
 <details>

@@ -29,6 +29,7 @@ const USAGE: &str = "Commands:
   cargo run <ios|android|web> [device]            Open the app, and again after each change
   cargo run devices                               List the simulators, emulators and phones
   cargo run build <ios|android|web> [--unsigned]  Build the files to publish
+  cargo run build android --apk                   Build one file to install on a phone
 
 Add --variant <name> to run or build a variant of the app";
 
@@ -65,6 +66,7 @@ fn command(args: &[&str]) -> Result {
     let has = |name| options.contains_key(name);
     let allowed: &[&str] = match words[..] {
         ["devices"] => &[],
+        ["build", "android"] => &["--variant", "--unsigned", "--apk"],
         ["build", _] => &["--variant", "--unsigned"],
         _ => &["--variant"],
     };
@@ -79,7 +81,8 @@ fn command(args: &[&str]) -> Result {
         }
         ["build", platform] => {
             let app = App::load(variant)?;
-            let output = build(&app, Platform::parse(platform)?, !has("--unsigned"))?;
+            let platform = Platform::parse(platform)?;
+            let output = build(&app, platform, !has("--unsigned"), has("--apk"))?;
             println!("Ready: {}", output.display());
             Ok(())
         }
@@ -164,11 +167,11 @@ impl Console {
     }
 }
 
-fn build(app: &App, platform: Platform, signed: bool) -> Result<PathBuf> {
+fn build(app: &App, platform: Platform, signed: bool, is_apk: bool) -> Result<PathBuf> {
     stop_if_any(check::publishing(app, platform, signed))?;
     match platform {
         Platform::Ios => ios::build(app, signed),
-        Platform::Android => android::build(app, signed),
+        Platform::Android => android::build(app, signed, is_apk),
         Platform::Web => web::build(app),
     }
 }
