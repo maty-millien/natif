@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use natif_core::api::*;
 use natif_core::{
-    Corners, Edges, Host, Id, Length, Line, Op, Prop, Response, Rgb, SHIPPED, Store, Touch, View,
-    start,
+    Corners, Edges, Host, Id, ImageLoading, Length, Line, Op, Prop, Response, Rgb, SHIPPED, Store,
+    Touch, View, start,
 };
 
 #[derive(Clone, Default)]
@@ -288,4 +288,43 @@ fn a_divider_crosses_its_parent() {
         _ => None,
     });
     assert!(lines.eq([(Some(Length::Points(1.0)), None), (None, Some(1.0))]));
+}
+
+#[test]
+fn an_image_loads_again_with_a_new_token() {
+    let recorder = Recorder::default();
+    start(recorder.clone(), || {
+        let token = state(String::new());
+        screen("Home").content(
+            image("https://a.com/photo")
+                .header("Authorization", token)
+                .placeholder("grey")
+                .fade()
+                .on_tap(move || token.set("new".into())),
+        )
+    });
+    let loading = || {
+        let ops = recorder.0.take().into_iter();
+        let mut loading = ops.filter_map(|op| match op {
+            Op::Set(id, Prop::Loading(loading)) => Some((id, loading)),
+            _ => None,
+        });
+        loading.next().unwrap()
+    };
+    let (id, first) = loading();
+    let expected = ImageLoading {
+        placeholder: Some(format!("{SHIPPED}grey")),
+        fade: true,
+        ..Default::default()
+    };
+    assert_eq!(first, expected);
+    natif_core::tap(id);
+    let headers = vec![("Authorization".into(), "new".into())];
+    assert_eq!(
+        loading().1,
+        ImageLoading {
+            headers,
+            ..expected
+        }
+    );
 }

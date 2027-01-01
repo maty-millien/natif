@@ -7,6 +7,7 @@ import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.location.Location
@@ -47,6 +48,7 @@ object Device {
     private val turn = Mutex()
     private var network: Int? = null
     private var active: Boolean? = null
+    private var orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     internal val app get() = Storage.app!!
     val photos get() = File(app.cacheDir, "photos")
 
@@ -90,6 +92,19 @@ object Device {
             else -> UiModeManager.MODE_NIGHT_AUTO
         }
         app.getSystemService(UiModeManager::class.java).setApplicationNightMode(night)
+    }
+
+    fun turn(way: String) {
+        orientation = when (way) {
+            "Portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            "Landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        hold()
+    }
+
+    fun hold() {
+        activity?.requestedOrientation = orientation
     }
 
     fun watchNetwork() {
@@ -211,7 +226,7 @@ object Device {
         }
     }
 
-    private suspend fun permit(name: String) {
+    internal suspend fun permit(name: String) {
         val before = state(name)
         if (before == "granted") return
         val system = name == "Notifications" && Build.VERSION.SDK_INT < 33

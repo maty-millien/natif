@@ -1,4 +1,4 @@
-pub use crate::{Body, Upload};
+pub use crate::{Body, ScrollTo, Upload, When};
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -11,8 +11,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    Alert, Clip, Device, DeviceKind, Disk, Host, Id, Kind, MenuItem, Mode, Network, Op, Prop,
-    Request, Response, Span, Store, System, Tab, Toast, View, Window,
+    Alert, Clip, Device, DeviceKind, Disk, Group, Host, Id, Kind, MenuItem, Mode, Network,
+    Notification, Op, Orientation, Prop, Request, Response, Span, Store, Swipe, System, Tab, Toast,
+    View, Window,
 };
 
 #[derive(Default)]
@@ -33,6 +34,8 @@ struct Node {
     badge: Option<String>,
     is_guarded: bool,
     items: Vec<MenuItem>,
+    groups: Vec<Group>,
+    swipes: Vec<Swipe>,
     enabled: bool,
     on: bool,
     tappable: bool,
@@ -65,6 +68,9 @@ struct Model {
     disk: HashMap<(Store, String), String>,
     files: BTreeMap<String, Vec<u8>>,
     copied: Option<Clip>,
+    notifications: Vec<Notification>,
+    scrolled: Option<ScrollTo>,
+    orientation: Orientation,
     mode: Mode,
     system_is_dark: bool,
     is_dark: bool,
@@ -119,6 +125,15 @@ impl Model {
         match op {
             Op::Theme(_) => {}
             Op::Mode(mode) => self.mode = mode,
+            Op::Orientation(orientation) => self.orientation = orientation,
+            Op::Channels(_) => {}
+            Op::Notify(id, notification) => {
+                self.cancel(Some(&notification.id));
+                self.notifications.push(notification);
+                self.asked.push(id);
+            }
+            Op::CancelNotification(id) => self.cancel(id.as_deref()),
+            Op::Scroll(_, place) => self.scrolled = Some(place),
             Op::Create(id, kind) => {
                 let node = Node {
                     kind: Some(kind),
@@ -162,6 +177,8 @@ impl Model {
                         Prop::Badge(badge) => node.badge = badge,
                         Prop::Guarded(guarded) => node.is_guarded = guarded,
                         Prop::Items(items) => node.items = items,
+                        Prop::Groups(groups) => node.groups = groups,
+                        Prop::Swipes(swipes) => node.swipes = swipes,
                         _ => {}
                     }
                 }
@@ -208,6 +225,7 @@ impl Model {
             | Op::Settings(id)
             | Op::Pick(id, _)
             | Op::Share(id, _)
+            | Op::PushToken(id)
             | Op::Paste(id) => self.asked.push(id),
             Op::Copy(id, clip) => {
                 self.copied = Some(clip);
@@ -231,6 +249,11 @@ impl Model {
 
     fn node(&mut self, id: Id) -> &mut Node {
         self.nodes.get_mut(&id).expect("this node does not exist")
+    }
+
+    fn cancel(&mut self, id: Option<&str>) {
+        let notifications = &mut self.notifications;
+        notifications.retain(|notification| id.is_some_and(|id| notification.id != id));
     }
 
     fn work_on_files(&mut self, action: Disk) -> Result<String, String> {
@@ -490,7 +513,9 @@ impl<V: View> App<V> {
             .flat_map(|node| {
                 let message = node.error.as_ref().unwrap_or(&node.help);
                 let texts = [&node.text, &node.placeholder, &node.value, message];
-                texts.into_iter().chain(node.visible_options())
+                let titles = node.groups.iter().map(|group| &group.title);
+                let options = node.visible_options();
+                texts.into_iter().chain(options).chain(titles)
             })
             .cloned()
             .chain(alert)
@@ -596,6 +621,31 @@ impl<V: View> App<V> {
     #[track_caller]
     pub fn long_press(&self, text: &str) {
         crate::long_pressed(self.target(text, |node| node.long_pressable));
+    }
+
+    #[track_caller]
+    pub fn swipe(&self, text: &str, action: &str) {
+        let row = self.target(text, |node| !node.swipes.is_empty());
+        let model = self.model.borrow();
+        let swipes = model.nodes.get(&row).map_or(&[][..], |node| &node.swipes);
+        let index = swipes.iter().position(|swipe| swipe.title == action);
+        let index = index.unwrap_or_else(|| panic!("{action:?} is not in {swipes:?}"));
+        drop(model);
+        crate::swiped(row, index);
+    }
+
+    pub fn scrolled(&self) -> Option<ScrollTo> {
+        self.wait(0);
+        self.model.borrow().scrolled
+    }
+
+    pub fn orientation(&self) -> Orientation {
+        self.model.borrow().orientation
+    }
+
+    pub fn notifications(&self) -> Vec<Notification> {
+        self.wait(0);
+        self.model.borrow().notifications.clone()
     }
 
     pub fn set_window(&self, window: Window) {

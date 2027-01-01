@@ -38,6 +38,7 @@ object Natif {
     @JvmStatic external fun submitted(id: Int)
     @JvmStatic private external fun focused(id: Int, on: Boolean)
     @JvmStatic private external fun pulled(id: Int)
+    @JvmStatic external fun swiped(row: Int, index: Int)
     @JvmStatic external fun toggled(id: Int, on: Boolean)
     @JvmStatic external fun chosen(id: Int, index: Int)
     @JvmStatic external fun slid(id: Int, value: Double)
@@ -63,6 +64,7 @@ object Natif {
         Storage.app = app
         Device.photos.deleteRecursively()
         Files.picked.deleteRecursively()
+        Network.prepareImages(app)
         start()
         Device.watchNetwork()
         return true
@@ -162,6 +164,11 @@ object Natif {
                 main.post { Device.activity?.dress() }
             }
             "Create" -> (items[0] as Int).let { nodes[it] = Node(it, items[1] as String) }
+            "Orientation" -> Device.turn(data as String)
+            "Channels" -> Notices.channels((data as JSONArray).items())
+            "Notify" -> Notices.notify(items[0] as Int, items[1] as JSONObject)
+            "CancelNotification" -> Notices.cancel(data as? String)
+            "PushToken" -> Notices.address(data as Int)
             "Set" -> node?.let { (items[1] as JSONObject).entry(it::set) }
             "Insert" -> nodes.getValue(fields.getInt("child")).let {
                 it.parent = nodes.getValue(fields.getInt("parent"))
@@ -175,6 +182,7 @@ object Natif {
                 keys = (items[1] as JSONArray).items<Number>().map { it.toLong() }
                 seen.retainAll(keys.toSet())
             }
+            "Scroll" -> node?.jump = Jump(items[1])
             "Tabs" -> (data as JSONArray).items<JSONObject>().mapTo(tabs) {
                 Tab(it.getString("title"), it.get("icon"), page(it))
             }

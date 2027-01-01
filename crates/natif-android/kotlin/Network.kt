@@ -1,7 +1,11 @@
 package dev.natif
 
+import android.app.Application
 import android.util.Base64
 import android.util.Log
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
@@ -23,6 +27,18 @@ import org.json.JSONObject
 object Network {
     private val http = OkHttpClient()
     private val calls = ConcurrentHashMap<Int, Call>()
+
+    fun prepareImages(app: Application) {
+        val client = http.newBuilder().addNetworkInterceptor { chain ->
+            val (first, now) = chain.call().request() to chain.request()
+            val isSame = with(first.url) { host == now.url.host && port == now.url.port && scheme == now.url.scheme }
+            val next = now.newBuilder()
+            if (!isSame) first.headers.names().forEach(next::removeHeader)
+            chain.proceed(next.build())
+        }.build()
+        val loader = ImageLoader.Builder(app).components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }.build()
+        SingletonImageLoader.setSafe { loader }
+    }
 
     fun fetch(id: Int, json: JSONObject, finish: (Int, ByteArray, ByteArray) -> Unit) {
         fun fail(error: Exception) {

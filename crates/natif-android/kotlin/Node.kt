@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
+import org.json.JSONArray
 import org.json.JSONObject
 
 class Rgb(val light: Color, val dark: Color) {
@@ -207,6 +208,11 @@ class Node(val id: Int, val kind: String) {
     val scroll = ScrollState(0)
     val heights = HashMap<Long, Int>()
     var content: LayoutCoordinates? = null
+    var top by mutableStateOf<Int?>(null)
+    var typical = 0
+    var titleHeight = 0
+    var opened by mutableStateOf<Node?>(null)
+    var jump by mutableStateOf<Jump?>(null)
     var shown = false
     var focused by mutableStateOf(false)
     var motion by mutableFloatStateOf(1f)
@@ -220,6 +226,7 @@ class Node(val id: Int, val kind: String) {
     val enabled get() = props["Enabled"] != false
     val error get() = props["Error"] as? String
     val guarded get() = props["Guarded"] == true
+    val groups get() = (props["Groups"] as JSONArray?)?.items<JSONObject>().orEmpty()
     val tappable get() = props["Tappable"] == true
     val doubleTappable get() = props["DoubleTappable"] == true
     val longPressable get() = props["LongPressable"] == true
@@ -255,6 +262,11 @@ class Node(val id: Int, val kind: String) {
         }
     }
 
+    fun start(row: Int): Int {
+        val titles = groups.count { it.getInt("start") <= row }
+        return keys.take(row).sumOf { heights[it] ?: typical } + titles * titleHeight
+    }
+
     fun typed() {
         val text = field.text.toString()
         if (text != (props["Value"] ?: "")) change(text)
@@ -269,6 +281,13 @@ class Node(val id: Int, val kind: String) {
         props["Value"] = text
         Natif.input(id, text.encodeToByteArray())
     }
+}
+
+class Jump(val goal: Any) {
+    private var isNew = true
+    val row get() = (goal as? JSONObject)?.getInt("Row")
+
+    fun take() = isNew.also { isNew = false }
 }
 
 class Page(val node: Node, val path: String, val full: Boolean)

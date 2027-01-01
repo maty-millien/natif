@@ -260,6 +260,28 @@ fn direction(direction: Direction) -> String {
     format!("linear-gradient(to {side},var(--from),var(--to))")
 }
 
+pub fn filled(background: Rgb) -> String {
+    let text = Rgb {
+        light: readable_on(background.light),
+        dark: readable_on(background.dark),
+        alpha: 255,
+    };
+    format!("background:{};color:{}", color(background), color(text))
+}
+
+fn readable_on(background: u32) -> u32 {
+    let channel = |shift: u32| {
+        let value = (background >> shift & 0xFF) as f32 / 255.0;
+        value.powf(2.2)
+    };
+    let luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+    if luminance > 0.179 {
+        0x000000
+    } else {
+        0xFFFFFF
+    }
+}
+
 fn color(color: Rgb) -> String {
     let Rgb { light, dark, alpha } = color;
     format!("light-dark(#{light:06x}{alpha:02x},#{dark:06x}{alpha:02x})")

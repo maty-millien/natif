@@ -27,6 +27,8 @@ pub struct App {
     #[serde(default)]
     pub permissions: BTreeMap<Permission, String>,
     #[serde(default)]
+    pub push: bool,
+    #[serde(default)]
     pub ios: Ios,
     #[serde(default)]
     pub android: Android,

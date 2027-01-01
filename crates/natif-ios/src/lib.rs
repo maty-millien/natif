@@ -10,6 +10,7 @@ mod device;
 mod disk;
 mod events;
 mod field;
+mod image;
 mod layout;
 mod list;
 mod modal;
@@ -17,22 +18,29 @@ mod native;
 mod net;
 mod network;
 mod node;
+mod notify;
 mod rich;
 mod screen;
+mod scroll;
 mod shape;
 mod share;
 mod storage;
 mod style;
+mod swipe;
 mod toast;
 mod touch;
 
 use std::cell::OnceCell;
 
+use block2::DynBlock;
 use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSDictionary, NSSet, NSString, NSURL, NSUserActivity, ns_string};
+use objc2_foundation::{
+    NSData, NSDictionary, NSError, NSSet, NSString, NSURL, NSUserActivity, ns_string,
+};
 use objc2_ui_kit::*;
+use objc2_user_notifications::*;
 
 use natif_core::Level;
 
@@ -79,8 +87,51 @@ define_class!(
     unsafe impl UIApplicationDelegate for Delegate {
         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn launched(&self, _: &UIApplication, _: Option<&NSDictionary>) -> bool {
+            UNUserNotificationCenter::currentNotificationCenter()
+                .setDelegate(Some(ProtocolObject::from_ref(self)));
             native::start();
             true
+        }
+
+        #[unsafe(method(application:didRegisterForRemoteNotificationsWithDeviceToken:))]
+        fn address_found(&self, _: &UIApplication, address: &NSData) {
+            let bytes = address.to_vec();
+            let hex = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            notify::address_found(Ok(hex));
+        }
+
+        #[unsafe(method(application:didFailToRegisterForRemoteNotificationsWithError:))]
+        fn address_missing(&self, _: &UIApplication, error: &NSError) {
+            log(&format!(
+                "No push address: {}",
+                error.localizedDescription()
+            ));
+            notify::address_found(Err("unavailable"));
+        }
+    }
+
+    unsafe impl UNUserNotificationCenterDelegate for Delegate {
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+        fn notification_came(
+            &self,
+            _: &UNUserNotificationCenter,
+            _: &UNNotification,
+            done: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+        ) {
+            done.call((UNNotificationPresentationOptions::Banner
+                | UNNotificationPresentationOptions::List
+                | UNNotificationPresentationOptions::Sound,));
+        }
+
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn notification_tapped(
+            &self,
+            _: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            done: &DynBlock<dyn Fn()>,
+        ) {
+            notify::open(response);
+            done.call(());
         }
     }
 );

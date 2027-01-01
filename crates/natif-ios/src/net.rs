@@ -1,25 +1,18 @@
-use std::env::current_exe;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::ptr::NonNull;
-use std::rc::Rc;
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
 use objc2_foundation::*;
-use objc2_ui_kit::{
-    UIImage, UIImageView, UIMutableTraits, UITraitCollection, UIUserInterfaceStyle,
-};
+use objc2_ui_kit::UIImage;
 
-use natif_core::{Body, Id, Request, Response, SHIPPED, Upload};
+use natif_core::{Body, Id, Request, Response, Upload};
 
-use crate::app::{app, later, node};
-use crate::node::Node;
-use crate::{disk, log, share};
+use crate::app::{app, later};
+use crate::{disk, share};
 
 const BOUNDARY: &str = "natif-boundary";
 const MEMORY_CACHE: usize = 20 << 20;
@@ -32,23 +25,24 @@ pub fn image_cache() -> Retained<NSCache<NSString, UIImage>> {
     cache
 }
 
-pub fn session() -> Retained<NSURLSession> {
+pub fn session(caches: bool) -> Retained<NSURLSession> {
     let configuration = NSURLSessionConfiguration::defaultSessionConfiguration();
-    configuration.setURLCache(Some(
-        &NSURLCache::initWithMemoryCapacity_diskCapacity_directoryURL(
+    let cache = caches.then(|| {
+        NSURLCache::initWithMemoryCapacity_diskCapacity_directoryURL(
             NSURLCache::alloc(),
             MEMORY_CACHE,
             DISK_CACHE,
             None,
-        ),
-    ));
+        )
+    });
+    configuration.setURLCache(cache.as_deref());
     NSURLSession::sessionWithConfiguration(&configuration)
 }
 
-type Loaded = Result<(Retained<NSData>, Retained<NSURLResponse>), String>;
-type Receiver = RcBlock<dyn Fn(*mut NSData, *mut NSURLResponse, *mut NSError)>;
+pub type Loaded = Result<(Retained<NSData>, Retained<NSURLResponse>), String>;
+pub type Receiver = RcBlock<dyn Fn(*mut NSData, *mut NSURLResponse, *mut NSError)>;
 
-fn receiver(done: impl Fn(Loaded) + 'static) -> Receiver {
+pub fn receiver(done: impl Fn(Loaded) + 'static) -> Receiver {
     RcBlock::new(move |data, response, error: *mut NSError| {
         let data = unsafe { Retained::retain(data) };
         let response = unsafe { Retained::retain(response) };
@@ -217,106 +211,4 @@ fn multipart(form: &mut File, body: Option<Body>, files: &[Upload]) -> io::Resul
         form.write_all(b"\r\n")?;
     }
     write!(form, "--{BOUNDARY}--\r\n")
-}
-
-pub fn load_image(node: &Rc<Node>) {
-    let source = node.value.borrow().clone();
-    let file = (disk::path(&source).ok()).filter(|_| disk::is_app_file(&source));
-    let changed = (file.as_ref()).and_then(|file| fs::metadata(file).ok()?.modified().ok());
-    let name = match changed {
-        Some(changed) => format!("{source} {changed:?}"),
-        None => source.clone(),
-    };
-    let key = NSString::from_str(&name);
-    let cached = unsafe { app().images.objectForKey(&key) };
-    show_image(node, cached.as_deref());
-    if cached.is_some() {
-        return;
-    }
-    if let Some(name) = source.strip_prefix(SHIPPED) {
-        match shipped(name) {
-            Some(image) => {
-                keep(&key, &image);
-                show_image(node, Some(&image));
-            }
-            None => log(&format!(
-                "No image is named {name} in assets/images. Write the name without its end, such as .png or @2x"
-            )),
-        }
-        return;
-    }
-    let url = match file {
-        Some(file) => Some(share::file_url(&file)),
-        None => NSURL::URLWithString(&key),
-    };
-    let Some(url) = url else {
-        return;
-    };
-    let id = node.id;
-    let receive = receiver(move |result| {
-        let image = (result.ok())
-            .and_then(|(data, _)| UIImage::imageWithData(&data))
-            .and_then(|image| image.imageByPreparingForDisplay());
-        let (source, name) = (source.clone(), name.clone());
-        later(move || {
-            let Some(image) = image else {
-                return;
-            };
-            keep(&NSString::from_str(&name), &image);
-            if let Some(node) = self::node(id)
-                && *node.value.borrow() == source
-            {
-                show_image(&node, Some(&image));
-            }
-        });
-    });
-    let request = NSURLRequest::requestWithURL(&url);
-    let session = &app().session;
-    unsafe { session.dataTaskWithRequest_completionHandler(&request, &receive) }.resume();
-}
-
-fn keep(key: &NSString, image: &UIImage) {
-    let size = unsafe { image.size() };
-    let bytes = (size.width * size.height * 4.0) as usize;
-    unsafe { app().images.setObject_forKey_cost(image, key, bytes) };
-}
-
-fn shipped(name: &str) -> Option<Retained<UIImage>> {
-    let folder = current_exe().ok()?.with_file_name("images");
-    let densities = match unsafe { UITraitCollection::currentTraitCollection().displayScale() } {
-        3.0.. => [3, 2, 1],
-        _ => [2, 3, 1],
-    };
-    let open = |end: &str| {
-        densities.iter().find_map(|density| {
-            let data = fs::read(folder.join(format!("{name}@{density}x{end}"))).ok()?;
-            UIImage::imageWithData_scale(&NSData::from_vec(data), f64::from(*density))
-        })
-    };
-    let image = open("")?;
-    if let Some(dark) = open("-dark") {
-        let scale = unsafe { dark.scale() };
-        let change = RcBlock::new(
-            move |traits: NonNull<ProtocolObject<dyn UIMutableTraits>>| {
-                let traits = unsafe { traits.as_ref() };
-                traits.setUserInterfaceStyle(UIUserInterfaceStyle::Dark);
-                traits.setDisplayScale(scale);
-            },
-        );
-        let traits =
-            unsafe { UITraitCollection::traitCollectionWithTraits(RcBlock::as_ptr(&change)) };
-        unsafe {
-            image
-                .imageAsset()?
-                .registerImage_withTraitCollection(&dark, &traits)
-        };
-    }
-    Some(image)
-}
-
-fn show_image(node: &Node, image: Option<&UIImage>) {
-    if let Some(view) = node.inner_as::<UIImageView>() {
-        view.setImage(image);
-    }
-    node.refresh();
 }

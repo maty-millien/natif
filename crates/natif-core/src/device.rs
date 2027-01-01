@@ -5,7 +5,7 @@ use std::fmt;
 use crate::runtime::{
     State, batch, current_scope, detached, effect, in_scope, new_id, send, state, within,
 };
-use crate::{Id, Network, Op, Permission, PhotoSource};
+use crate::{Id, Network, Op, Orientation, Permission, PhotoSource};
 
 type Reply = Result<String, String>;
 type Done = Box<dyn FnOnce(Reply)>;
@@ -70,6 +70,7 @@ pub enum Refusal {
     Blocked,
     Undeclared,
     Cancelled,
+    Past,
     Unavailable,
 }
 
@@ -80,6 +81,7 @@ impl fmt::Display for Refusal {
             Self::Blocked => "Allow it in the settings of the device.",
             Self::Undeclared => "This app did not declare the permission.",
             Self::Cancelled => "Cancelled.",
+            Self::Past => "This time is already past.",
             Self::Unavailable => "This is not available right now.",
         })
     }
@@ -92,6 +94,7 @@ impl From<String> for Refusal {
             "blocked" => Self::Blocked,
             "undeclared" => Self::Undeclared,
             "cancelled" => Self::Cancelled,
+            "past" => Self::Past,
             _ => Self::Unavailable,
         }
     }
@@ -130,6 +133,10 @@ pub fn ask(permission: Permission, done: impl FnOnce(Result<(), Refusal>) + 'sta
 
 pub fn open_link(address: impl Into<String>, done: impl FnOnce(Result<(), Refusal>) + 'static) {
     attempt(|id| Op::Link(id, address.into()), done);
+}
+
+pub fn orientation(orientation: Orientation) {
+    batch(|| send(Op::Orientation(orientation)));
 }
 
 pub fn open_settings() {

@@ -12,7 +12,10 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSClassFromString, NSInteger, NSString, ns_string};
 use objc2_ui_kit::*;
 
-use natif_core::{Edges, Header, Icon, Id, Input, Kind, Moment, MomentKind, Prop, Span, Style};
+use natif_core::{
+    Edges, Header, Icon, Id, ImageLoading, Input, Kind, Moment, MomentKind, Prop, Span, Style,
+    Swipe,
+};
 
 use crate::access::Access;
 use crate::app::{app, later, theme};
@@ -22,7 +25,7 @@ use crate::list::Table;
 use crate::rich::{RichText, is_fancy};
 use crate::shape::Shapes;
 use crate::style::GradientView;
-use crate::{date, log, net, style};
+use crate::{date, image, log, style};
 
 const AREA_TEXT_ORIGIN: CGPoint = CGPoint::new(5.0, 8.0);
 
@@ -58,6 +61,9 @@ pub struct Node {
     pub full: Cell<bool>,
     pub at_start: Cell<bool>,
     pub close: RefCell<Option<Retained<UIBarButtonItem>>>,
+    pub swipes: RefCell<Vec<Swipe>>,
+    pub loading: RefCell<ImageLoading>,
+    pub was_shown: Cell<bool>,
     pub entry: Entry,
     pub spans: RefCell<Vec<Span>>,
     range: Cell<(f64, f64, f64)>,
@@ -146,6 +152,9 @@ impl Node {
             full: Cell::default(),
             at_start: Cell::default(),
             close: RefCell::default(),
+            swipes: RefCell::default(),
+            loading: RefCell::default(),
+            was_shown: Cell::default(),
             entry: Entry::default(),
             spans: RefCell::default(),
             range: Cell::new((0.0, 1.0, 0.0)),
@@ -221,10 +230,26 @@ impl Node {
             }
             Prop::Source(source) => {
                 self.value.replace(source);
-                net::load_image(self);
+                image::load_image(self);
                 style::apply(self, self.style.get());
             }
             Prop::Icon(icon) => self.set_icon(icon),
+            Prop::Loading(loading) => {
+                self.loading.replace(loading);
+                if !self.value.borrow().is_empty() {
+                    image::load_image(self);
+                }
+            }
+            Prop::Groups(groups) => {
+                if let Some(table) = self.inner_as::<Table>() {
+                    table.set_groups(groups);
+                }
+                return;
+            }
+            Prop::Swipes(swipes) => {
+                self.swipes.replace(swipes);
+                self.access_changed();
+            }
             Prop::Label(label) => {
                 self.access.label.replace(Some(label));
                 self.access_changed();
@@ -543,6 +568,14 @@ impl Node {
 
     pub fn is_pinned(&self) -> bool {
         self.style.get().pinned && self.is_on_page()
+    }
+
+    pub fn page(self: &Rc<Self>) -> Option<Rc<Node>> {
+        let parent = self.parent.borrow().upgrade();
+        match self.kind {
+            Kind::Screen => Some(self.clone()),
+            _ => parent?.page(),
+        }
     }
 
     pub fn is_on_page(&self) -> bool {

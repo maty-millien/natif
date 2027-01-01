@@ -1,6 +1,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_core_foundation::CGFloat;
 use objc2_foundation::{
     NSArray, NSDateComponents, NSDictionary, NSIndexPath, NSInteger, NSNotification, NSRange,
     NSString, NSURL, NSValue,
@@ -11,7 +12,7 @@ use objc2_ui_kit::*;
 use natif_core::Touch;
 
 use crate::app::{app, later, node, with_node};
-use crate::list::RowCell;
+use crate::list::{RowCell, Table};
 use crate::{date, device, share, toast, touch};
 
 define_class!(
@@ -329,9 +330,49 @@ define_class!(
         }
     }
 
-    unsafe impl UIScrollViewDelegate for Events {}
+    unsafe impl UIScrollViewDelegate for Events {
+        #[unsafe(method(scrollViewDidEndScrollingAnimation:))]
+        fn scroll_ended(&self, _: &UIScrollView) {
+            app().scroll_ended();
+        }
+
+        #[unsafe(method(scrollViewWillBeginDragging:))]
+        fn scroll_taken(&self, _: &UIScrollView) {
+            app().scroll_taken();
+        }
+    }
 
     unsafe impl UITableViewDelegate for Events {
+        #[unsafe(method(tableView:heightForHeaderInSection:))]
+        fn title_height(&self, table: &UITableView, section: NSInteger) -> CGFloat {
+            (table.downcast_ref::<Table>())
+                .map_or(0.0, |table| table.title_height(section as usize))
+        }
+
+        #[unsafe(method_id(tableView:viewForHeaderInSection:))]
+        fn title(&self, table: &UITableView, section: NSInteger) -> Option<Retained<UIView>> {
+            let table = table.downcast_ref::<Table>();
+            table.and_then(|table| table.title(section as usize))
+        }
+
+        #[unsafe(method_id(tableView:leadingSwipeActionsConfigurationForRowAtIndexPath:))]
+        fn swipes_at_start(
+            &self,
+            table: &UITableView,
+            path: &NSIndexPath,
+        ) -> Option<Retained<UISwipeActionsConfiguration>> {
+            RowCell::at(table, path).and_then(|row| row.swipe_actions(true))
+        }
+
+        #[unsafe(method_id(tableView:trailingSwipeActionsConfigurationForRowAtIndexPath:))]
+        fn swipes_at_end(
+            &self,
+            table: &UITableView,
+            path: &NSIndexPath,
+        ) -> Option<Retained<UISwipeActionsConfiguration>> {
+            RowCell::at(table, path).and_then(|row| row.swipe_actions(false))
+        }
+
         #[unsafe(method(tableView:shouldHighlightRowAtIndexPath:))]
         fn highlights(&self, table: &UITableView, path: &NSIndexPath) -> bool {
             RowCell::at(table, path).is_some_and(|row| row.tappable.get() && !row.doubles.get())

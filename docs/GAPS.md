@@ -6,10 +6,10 @@ It has **330 items**, sorted into four groups. Tick a box by changing `[ ]` to `
 
 | Group | Items |
 |---|---|
-| [Version 1](#version-1) | 35 |
+| [Version 1](#version-1) | 26 |
 | [After version 1](#after-version-1) | 143 |
 | [Extensions](#extensions) | 68 |
-| [Done](#done) | 84 |
+| [Done](#done) | 93 |
 
 The order is a judgment, with no usage figures behind it. The needs of the first real app should correct it.
 
@@ -19,10 +19,7 @@ Most apps need these, or they are part of the engine or the tools. The first one
 
 - [ ] **Live changes**: See a code change in under a second, and keep the state of the page. *Developer tools. Exists in: Expo Fast Refresh, Flutter hot reload.*
 - [ ] **SQLite**: A real database, with version changes and live queries. Planned in the spec. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
-- [ ] **Push notifications**: Get the address of the device and receive messages from a server. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
-- [ ] **Open the right page**: Use the address of the notification on tap. *Notifications and background work. Exists in: `expo-notifications`.*
-- [ ] **Local notifications**: Now, later, or repeated. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
-- [ ] **Android channels**: Groups that users can turn off. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
+- [ ] **Push notifications**: The code is written, but real messages through Apple and Google are still to be tested with their accounts. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
 - [ ] **Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
 - [ ] **Freshness rules**: Reload after a delay, on return to the app or when the network returns. *Data and network. Exists in: TanStack Query.*
@@ -40,14 +37,8 @@ Most apps need these, or they are part of the engine or the tools. The first one
 - [ ] **Build variants**: Development, test and production apps installed side by side, each with its own name, id and server. *Developer tools. Exists in: Expo, Flutter flavors.*
 - [ ] **Environment values**: Read `.env` files, with one set per variant. *Developer tools. Exists in: Expo.*
 - [ ] **Android APK**: A file that installs directly. Only the store format exists. *Build, publish and follow. Exists in: Expo, Flutter.*
-- [ ] **Loading and error image**: A placeholder, a blurred preview and a fade. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
 - [ ] **Colored SVG**: SVG drawings with several colors. Icons have one color today. *Images, icons and drawing. Exists in: `react-native-svg`, Flutter.*
-- [ ] **Headers for images**: Load a private image with a token. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
-- [ ] **Group titles that stay on top**: A list split into sections. *Lists and scrolling. Exists in: React Native SectionList, Flutter.*
-- [ ] **Swipe actions**: Delete or archive a row by swiping. *Lists and scrolling. Exists in: Expo UI, Flutter.*
-- [ ] **Scroll from code**: Go to the top, or to a given row. *Lists and scrolling. Exists in: React Native, Flutter.*
 - [ ] **Launch screen**: An image kept until the app is ready. *Device and system. Exists in: `expo-splash-screen`, Capacitor.*
-- [ ] **Orientation**: Lock or follow the rotation. *Device and system. Exists in: `expo-screen-orientation`, Capacitor.*
 - [ ] **Send to the stores**: One command for App Store Connect and Google Play. Planned in the spec. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
 - [ ] **Page prepared by a server**: Faster first view, and readable by search engines. *Web. Exists in: Expo Router, Next.js.*
 - [ ] **Page details**: Description, share image and canonical address per page. *Web. Exists in: Expo Router, Next.js.*
@@ -360,6 +351,15 @@ Only some apps need these. Each one can be a separate Rust package, written when
 - [x] **Full screen page**: A page shown above the tabs. *Navigation. Exists in: Expo Router, Flutter.*
 - [x] **Block the way back**: Ask before losing unsaved changes. *Navigation. Exists in: Expo Router, Flutter.*
 - [x] **Header options**: Large title, hidden header, custom view, and buttons on the left. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **Open the right page**: Use the address of the notification on tap. *Notifications and background work. Exists in: `expo-notifications`.*
+- [x] **Local notifications**: Now, later, or repeated. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
+- [x] **Android channels**: Groups that users can turn off. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
+- [x] **Group titles that stay on top**: A list split into sections. *Lists and scrolling. Exists in: React Native SectionList, Flutter.*
+- [x] **Swipe actions**: Delete or archive a row by swiping. *Lists and scrolling. Exists in: Expo UI, Flutter.*
+- [x] **Scroll from code**: Go to the top, or to a given row. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [x] **Loading and error image**: A placeholder, a blurred preview and a fade. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
+- [x] **Headers for images**: Load a private image with a token. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
+- [x] **Orientation**: Lock or follow the rotation. *Device and system. Exists in: `expo-screen-orientation`, Capacitor.*
 
 ## What existed when the list was made
 

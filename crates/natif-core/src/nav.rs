@@ -18,7 +18,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct Page {
-    path: String,
+    pub(crate) path: String,
     view: Rc<dyn Fn() -> AnyView>,
     protected: bool,
 }

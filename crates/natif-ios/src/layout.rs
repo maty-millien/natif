@@ -2,7 +2,7 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
@@ -11,7 +11,7 @@ use taffy::prelude::*;
 
 use natif_core::{Align, Edges, Fit, Justify, Kind, Length, Place};
 
-use crate::app::{app, node};
+use crate::app::{app, later, node, with_node};
 use crate::list::Table;
 use crate::node::Node;
 use crate::style;
@@ -646,7 +646,9 @@ define_class!(
             if let Some(node) = self.superview().and_then(|page| node(page.tag() as usize)) {
                 each_table(&node, &|list, table| {
                     if table.flows() {
-                        table.show_part(list.view.convertRect_fromView(UIView::bounds(self), Some(self)));
+                        let visible =
+                            list.view.convertRect_fromView(UIView::bounds(self), Some(self));
+                        table.show_part(visible, self.adjustedContentInset().top);
                     }
                 });
             }
@@ -700,6 +702,7 @@ impl Page {
         scroll.setKeyboardDismissMode(UIScrollViewKeyboardDismissMode::Interactive);
         let insets = UIScrollViewContentInsetAdjustmentBehavior::Always;
         scroll.setContentInsetAdjustmentBehavior(insets);
+        unsafe { scroll.setDelegate(Some(ProtocolObject::from_ref(&*app().events))) };
         let this = Self::alloc(app().mtm).set_ivars(PageState {
             scroll,
             scrolls: Cell::new(true),
@@ -713,6 +716,16 @@ impl Page {
 
     pub fn set_scrolls(&self, scrolls: bool) {
         self.ivars().scrolls.set(scrolls);
+    }
+
+    pub fn main_scroll(&self, node: &Node) -> Retained<UIScrollView> {
+        let children = node.children.borrow();
+        let list = children.iter().find(|child| fills_page(child));
+        let table = list.and_then(|list| list.inner_as::<Table>());
+        table.map_or_else(
+            || self.ivars().scroll.clone().into_super(),
+            |table| table.into_super().into_super(),
+        )
     }
 
     pub fn natural_height(&self) -> f64 {
@@ -842,6 +855,14 @@ impl Page {
             });
         }
         app().content_changed(self);
+        if !app().aims.borrow().is_empty() {
+            app().scroll_early(node);
+            later(|| app().scroll_waiting());
+        }
+        if node.view.window().is_some() {
+            let id = node.id;
+            later(move || with_node(id, |node| node.was_shown.set(true)));
+        }
     }
 
     fn stretch_list(&self, node: &Node, layout: &Layout, safe_top: f64) {
