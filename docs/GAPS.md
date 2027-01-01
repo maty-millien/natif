@@ -1,0 +1,390 @@
+# What natif is missing
+
+This checklist compares natif 0.1.2 with Expo, React Native, Flutter and Capacitor. It also looks at the packages most of their users add.
+
+It has **345 items**, from the most urgent to the least urgent. Tick a box by changing `[ ]` to `[x]`.
+
+The order is a judgment, with no usage figures behind it. An item comes first when:
+
+1. Other items depend on it.
+2. Many ordinary apps need it.
+3. It saves time every day.
+
+## Checklist
+
+- [ ] **1. Async code**: Use `async` Rust functions and libraries, then update the screen. *App logic. Exists in: React Native, Flutter.*
+- [ ] **2. Heavy work on the side**: Run a long calculation without freezing the page. *App logic. Exists in: Flutter isolates, React Native Worklets.*
+- [ ] **3. Timers**: Run once after a delay, or repeat. *App logic. Exists in: React Native, Flutter.*
+- [ ] **4. React to a change**: Run code when a value changes. The engine has `effect`, but apps cannot use it. *App logic. Exists in: React, Flutter.*
+- [ ] **5. Open and close hooks**: Run code when a view appears or leaves. The engine has `on_cleanup`, but apps cannot use it. *App logic. Exists in: React, Flutter.*
+- [ ] **6. Native functions**: Call Swift, Kotlin or JavaScript without showing a view. Only views work today. *Native code and extensions. Exists in: Expo Modules, Flutter channels.*
+- [ ] **7. Typed values**: Send structures, bytes, lists and callbacks. Text only today. *Native code and extensions. Exists in: Expo Modules, Flutter Pigeon.*
+- [ ] **8. Native events**: Listen to a source for as long as needed. *Native code and extensions. Exists in: Expo Modules, Flutter.*
+- [ ] **9. Shareable extensions**: A Rust package that brings its own Swift, Kotlin and settings. Planned in the spec. *Native code and extensions. Exists in: Expo autolinking, Flutter plugins.*
+- [ ] **10. All native settings**: iPhone rights, Android manifest, Gradle plugins and extra files. *Native code and extensions. Exists in: Expo config plugins.*
+- [ ] **11. App start hooks**: Run native code at launch, needed by Firebase and many others. *Native code and extensions. Exists in: Expo Modules, Flutter.*
+- [ ] **12. Relaunch on save**: A file watcher that rebuilds and reopens the app. Already promised in the spec. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **13. Logs in the terminal**: `log` functions, and the messages of the phone shown next to the build. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **14. Error screen**: The message, the file and the line shown in the app, in development. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **15. Run on a real iPhone**: `cargo run ios` only opens the simulator. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **16. Choose the device**: List the simulators, emulators and phones, and pick one by name. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **17. Images shipped with the app**: `image` only takes an address or a photo. Also one file per screen density. *Images, icons and drawing. Exists in: Expo, Flutter.*
+- [ ] **18. How the image fits**: Fit inside, fill or keep its size. Always cropped today. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
+- [ ] **19. Several lists per page**: A documented limit today. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **20. Values after the question mark**: `/search?q=pasta` loses `q`, because the engine drops it. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **21. Full theme**: `Theme::accent` only sets the accent. Set every color and add your own. *Style and layout. Exists in: Expo, Flutter.*
+- [ ] **22. Replace a page**: Move to a page without a way back, for example after login. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **23. Protected pages**: Require a login, then return to the requested page. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **24. Go back to the start**: Close several pages at once. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **25. Open a link**: Website, mail, phone, maps, or another app. *Device and system. Exists in: `expo-linking`, Flutter.*
+- [ ] **26. Wrap**: Move children to the next line, for tags. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **27. Percent and fractions**: Half of the width, or a share of the free space. *Style and layout. Exists in: React Native, Tailwind.*
+- [ ] **28. Minimum sizes and maximum height**: Only the maximum width exists. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **29. Free position**: Top, left, order in depth, and views that stay in place. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **30. Exact values**: Sizes and corners are limited to steps today. *Style and layout. Exists in: React Native, Tailwind.*
+- [ ] **31. Mixed text**: Several styles, links and icons in one paragraph. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **32. Focus from code**: Move to the next field, open and close the keyboard. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **33. Focus events**: Know when a field gains or loses focus, for error messages. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **34. Error, help and counter under a field**: Also a maximum length. *Text and typing. Exists in: Flutter, Expo UI.*
+- [ ] **35. Keyboard options**: Capitals, correction, and the word on the return key. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **36. More keyboards**: Phone number, whole number and one-time code. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **37. Form checks**: Rules per field, messages under the field, and one state for the whole form. *Text and typing. Exists in: Flutter Form, React Hook Form.*
+- [ ] **38. Pull to refresh**: Reload the data by pulling down. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **39. Load more at the end**: An event near the last row. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **40. Slow down repeated calls**: Wait for the end of typing before a search. *App logic. Exists in: Community packages.*
+- [ ] **41. PATCH and other methods**: Only four methods exist. *Data and network. Exists in: All.*
+- [ ] **42. Response headers**: Only the status and the body are kept. *Data and network. Exists in: All.*
+- [ ] **43. Files and raw data**: Receive bytes, and send any file. Text only today. *Data and network. Exists in: `expo/fetch`, Flutter.*
+- [ ] **44. Cancel and time limit**: The limit is fixed at 30 seconds. *Data and network. Exists in: All.*
+- [ ] **45. Token renewal**: On a 401 answer, get a new token and send again. *Data and network. Exists in: Community packages.*
+- [ ] **46. Live changes**: See a code change in under a second, and keep the state of the page. *Developer tools. Exists in: Expo Fast Refresh, Flutter hot reload.*
+- [ ] **47. App state**: Know when the app goes to the background and returns. *App logic. Exists in: React Native, Flutter.*
+- [ ] **48. Page events**: Know when a page becomes visible or hidden. *Navigation. Exists in: Expo Router, React Navigation.*
+- [ ] **49. Which system**: Know the system, the version and the kind of device at run time. *App logic. Exists in: React Native, Flutter.*
+- [ ] **50. Styles per system**: One value for iPhone and another for Android. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **51. Read the screen**: Window size, safe edges, density and orientation. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **52. Calculated values**: Keep a result and recompute it only when needed. *App logic. Exists in: React, Flutter.*
+- [ ] **53. More than 12 children**: A tuple of views stops at 12. *App logic. Exists in: React Native, Flutter.*
+- [ ] **54. Share**: Open the system share window with text, a link or a file. *Device and system. Exists in: `expo-sharing`, Capacitor.*
+- [ ] **55. Clipboard**: Copy and paste text and images. *Device and system. Exists in: `expo-clipboard`, Capacitor.*
+- [ ] **56. Open the settings**: Needed after a blocked permission. *Device and system. Exists in: `expo-linking`, Flutter packages.*
+- [ ] **57. Check a permission**: Read its state without asking. *Device and system. Exists in: All.*
+- [ ] **58. Network state**: Know if the device is online, and on Wi-Fi or mobile. *Data and network. Exists in: `expo-network`, Capacitor.*
+- [ ] **59. Long press and double tap**: Only a simple tap exists. *Animations and gestures. Exists in: React Native, Flutter.*
+- [ ] **60. Styles for touch and mouse**: Pressed, hovered, focused and disabled. *Style and layout. Exists in: React Native, Tailwind.*
+- [ ] **61. Cut the content**: Hide what goes outside the box. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **62. One side at a time**: Border on one side, corner on one side. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **63. Aspect ratio**: Keep a 16:9 shape. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **64. Divider and flexible space**: Small layout pieces used on most screens. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **65. Checkbox and radio buttons**: Choose with a visible list of options. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **66. Segmented control**: Two to five choices side by side. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **67. Time, and date with time**: `date` only gives a day. Also minimum, maximum and date range. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **68. Menu**: A button that opens a list of actions, with submenus. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **69. Short message**: A message that disappears alone, with an action such as "Undo". *Interface components. Exists in: Capacitor Toast, Flutter SnackBar.*
+- [ ] **70. Progress bar**: Show a known percentage. Only the endless spinner exists. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **71. Action sheet**: A list of choices from the bottom of the screen. *Interface components. Exists in: React Native, Capacitor.*
+- [ ] **72. Badge**: A number on a tab, an icon or a list row. *Interface components. Exists in: Expo Router, Flutter.*
+- [ ] **73. Panel sizes**: Half height, several stops, and a panel that cannot be closed by a swipe. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **74. Full screen page**: A page shown above the tabs. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **75. Pages inside a panel**: A small flow with its own back button. Only one panel is possible today. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **76. Return a value**: A page or panel that gives its result to the page before. *Navigation. Exists in: Flutter, React Navigation.*
+- [ ] **77. Block the way back**: Ask before losing unsaved changes. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **78. Header options**: Large title, hidden header, custom view, and buttons on the left. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **79. Page by page loading**: Next page, end of data and merged results. *Data and network. Exists in: TanStack Query, Flutter packages.*
+- [ ] **80. Freshness rules**: Reload after a delay, on return to the app or when the network returns. *Data and network. Exists in: TanStack Query.*
+- [ ] **81. Immediate update**: Change the screen before the answer, and undo on error. *Data and network. Exists in: TanStack Query.*
+- [ ] **82. Files**: Read, write, list, move and delete. *Storage and files. Exists in: `expo-file-system`, Capacitor.*
+- [ ] **83. SQLite**: A real database, with version changes and live queries. Planned in the spec. *Storage and files. Exists in: `expo-sqlite`, Flutter packages.*
+- [ ] **84. Choose a document**: Open a PDF or any other file from the device. *Storage and files. Exists in: `expo-document-picker`, Flutter packages.*
+- [ ] **85. Push notifications**: Get the address of the device and receive messages from a server. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
+- [ ] **86. Open the right page**: Use the address of the notification on tap. *Notifications and background work. Exists in: `expo-notifications`.*
+- [ ] **87. Local notifications**: Now, later, or repeated. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
+- [ ] **88. Android channels**: Groups that users can turn off. *Notifications and background work. Exists in: `expo-notifications`, Capacitor.*
+- [ ] **89. Translations**: One file per language, checked when building. *Languages and accessibility. Exists in: `expo-localization` with i18n packages, Flutter.*
+- [ ] **90. Translate the built-in words**: "Try again", "Cancel" and "Close". *Languages and accessibility. Exists in: Flutter.*
+- [ ] **91. Read the language and region**: And change the language inside the app. *Languages and accessibility. Exists in: `expo-localization`, Flutter.*
+- [ ] **92. Numbers, money and dates**: Format them for the country of the user. *Languages and accessibility. Exists in: JavaScript Intl, Flutter.*
+- [ ] **93. Plurals and gender**: Correct sentences in each language. *Languages and accessibility. Exists in: i18n packages, Flutter.*
+- [ ] **94. Clearer errors**: Short messages when a view or a closure is wrong. *Moving from another framework. Exists in: Flutter.*
+- [ ] **95. Documentation site**: Search, one page per component, and an example for each system. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **96. Guided first app**: From nothing to the store, for people who do not know Rust. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **97. Equivalence tables**: "In Expo you write this, in natif you write that". Also for Flutter, SwiftUI and Compose. *Moving from another framework. Exists in: Flutter.*
+- [ ] **98. Stable version**: A promise about changes, a change log and an upgrade guide. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **99. Published on crates.io**: The usual way to install a Rust package. *Moving from another framework. Exists in: pub.dev, npm.*
+- [ ] **100. Check the computer**: One command that lists every missing tool for the three systems and offers to install them. *Developer tools. Exists in: `expo-doctor`, `flutter doctor`.*
+- [ ] **101. Build variants**: Development, test and production apps installed side by side, each with its own name, id and server. *Developer tools. Exists in: Expo, Flutter flavors.*
+- [ ] **102. Environment values**: Read `.env` files, with one set per variant. *Developer tools. Exists in: Expo.*
+- [ ] **103. Android APK**: A file that installs directly. Only the store format exists. *Build, publish and follow. Exists in: Expo, Flutter.*
+- [ ] **104. Loading and error image**: A placeholder, a blurred preview and a fade. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
+- [ ] **105. Colored SVG**: SVG drawings with several colors. Icons have one color today. *Images, icons and drawing. Exists in: `react-native-svg`, Flutter.*
+- [ ] **106. Large icon set**: Access to all system symbols, and to common icon families. *Images, icons and drawing. Exists in: `expo-symbols`, `@expo/vector-icons`.*
+- [ ] **107. Headers for images**: Load a private image with a token. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
+- [ ] **108. Force light or dark**: A choice inside the app, and a way to read the current mode. *Style and layout. Exists in: Expo, Flutter.*
+- [ ] **109. Italic, underline and strike**: The weights exist, these do not. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **110. Line height, letter spacing and capitals**: Control over the shape of the text. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **111. Selectable text**: Copy a text from the page. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **112. Autofill**: New password, name, address and code received by SMS. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **113. Group titles that stay on top**: A list split into sections. *Lists and scrolling. Exists in: React Native SectionList, Flutter.*
+- [ ] **114. Swipe actions**: Delete or archive a row by swiping. *Lists and scrolling. Exists in: Expo UI, Flutter.*
+- [ ] **115. Header and footer**: Views that scroll with the list. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **116. Scroll from code**: Go to the top, or to a given row. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **117. Long grids**: A virtual list with several columns, also with uneven heights. *Lists and scrolling. Exists in: FlashList, Flutter.*
+- [ ] **118. Long sideways lists**: Rows created only when visible. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **119. Chat list**: Starts at the bottom and keeps its place when messages arrive. *Lists and scrolling. Exists in: React Native, FlashList.*
+- [ ] **120. Swipeable pages**: Onboarding and photo galleries, with dots. *Interface components. Exists in: `react-native-pager-view`, Flutter PageView.*
+- [ ] **121. Curves and springs**: Choose how the movement speeds up and slows down. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **122. Exit animation**: `enter` exists, the opposite does not. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **123. Layout animation**: Rows and boxes that slide to their new place. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **124. Delay, repeat and sequence**: Loops and steps. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **125. Drag, pinch and rotate**: Follow the fingers, with speed. *Animations and gestures. Exists in: Gesture Handler, Flutter.*
+- [ ] **126. Sign in with Apple**: Often required by Apple when the app offers other social logins. *Login, payments and security. Exists in: `expo-apple-authentication`.*
+- [ ] **127. Sign in with Google**: System window on Android. *Login, payments and security. Exists in: Community packages.*
+- [ ] **128. Login through a browser**: The standard OAuth flow, used by most services. *Login, payments and security. Exists in: `expo-auth-session`.*
+- [ ] **129. Browser inside the app**: Open a site without leaving, and return. *Device and system. Exists in: `expo-web-browser`, Capacitor.*
+- [ ] **130. Fingerprint and face**: Confirm the user. *Login, payments and security. Exists in: `expo-local-authentication`.*
+- [ ] **131. In-app purchases**: Products, subscriptions and restore. *Login, payments and security. Exists in: RevenueCat, Flutter packages.*
+- [ ] **132. Encryption tools**: Hashes, random values and keys. *Login, payments and security. Exists in: `expo-crypto`.*
+- [ ] **133. Camera inside a page**: Live view, flash, zoom, front or back. *Camera, sound and media. Exists in: `expo-camera`, Flutter.*
+- [ ] **134. Read bar codes and QR codes**: From the camera or an image. *Camera, sound and media. Exists in: `expo-camera`, Capacitor.*
+- [ ] **135. Choose several photos and videos**: With a limit, original quality and crop. *Camera, sound and media. Exists in: `expo-image-picker`.*
+- [ ] **136. Edit a photo**: Resize, crop, rotate and change format. *Camera, sound and media. Exists in: `expo-image-manipulator`.*
+- [ ] **137. Video player**: Controls, full screen, small window, subtitles and streaming. *Camera, sound and media. Exists in: `expo-video`, Flutter.*
+- [ ] **138. Play sound**: Files, streams, speed, and playback in the background. *Camera, sound and media. Exists in: `expo-audio`, Flutter packages.*
+- [ ] **139. Record a video**: With sound, and a maximum length. *Camera, sound and media. Exists in: `expo-camera`, Flutter.*
+- [ ] **140. Record sound**: The microphone permission exists, but nothing uses it. *Camera, sound and media. Exists in: `expo-audio`.*
+- [ ] **141. Status bar and navigation bar**: Color of the symbols, and hide them. *Device and system. Exists in: `expo-status-bar`, Capacitor.*
+- [ ] **142. Launch screen**: An image kept until the app is ready. *Device and system. Exists in: `expo-splash-screen`, Capacitor.*
+- [ ] **143. Orientation**: Lock or follow the rotation. *Device and system. Exists in: `expo-screen-orientation`, Capacitor.*
+- [ ] **144. Vibration**: Small feedback on touch. *Device and system. Exists in: `expo-haptics`, Capacitor.*
+- [ ] **145. Follow the position**: Updates, accuracy, speed, direction, and in the background. *Device and system. Exists in: `expo-location`, Capacitor.*
+- [ ] **146. App and device details**: Version, model, memory and unique identifier. *Device and system. Exists in: `expo-device`, `expo-application`.*
+- [ ] **147. Store review**: Ask for a rating inside the app. *Device and system. Exists in: `expo-store-review`.*
+- [ ] **148. Number on the app icon**: Set and clear it. *Notifications and background work. Exists in: `expo-notifications`.*
+- [ ] **149. Web page inside the app**: Show a site and exchange messages with it. *Interface components. Exists in: `react-native-webview`, Flutter.*
+- [ ] **150. Map**: Pins, routes, areas and the position of the user. *Interface components. Exists in: `expo-maps`, Flutter.*
+- [ ] **151. WebSocket**: Live messages in both directions. *Data and network. Exists in: React Native, Flutter.*
+- [ ] **152. Server events and streaming**: Receive an answer piece by piece, for AI chat. *Data and network. Exists in: `expo/fetch`, Flutter.*
+- [ ] **153. Other body formats**: Classic forms and plain text. *Data and network. Exists in: All.*
+- [ ] **154. Progress**: Follow an upload or a download. *Data and network. Exists in: `expo-file-system`, Flutter.*
+- [ ] **155. Save a file**: Export to a place chosen by the user. *Storage and files. Exists in: `expo-file-system`.*
+- [ ] **156. Role, state and hint**: Tell the screen reader what a view is and does. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [ ] **157. Group and hide**: Read a card as one item, and skip decoration. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [ ] **158. Test identifiers**: Find a view without using its text. *Tests. Exists in: React Native, Flutter.*
+- [ ] **159. Tests on a real screen**: Tap, type and scroll in the simulator, the emulator and the browser. *Tests. Exists in: Maestro, Flutter integration tests.*
+- [ ] **160. More actions**: Open an address, change the size, pull, swipe and long press. *Tests. Exists in: Flutter, Testing Library.*
+- [ ] **161. Crash reports**: With readable Rust, Swift and Kotlin lines. *Build, publish and follow. Exists in: Sentry, Expo Observe.*
+- [ ] **162. Send to the stores**: One command for App Store Connect and Google Play. Planned in the spec. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
+- [ ] **163. Handle the certificates**: Create, renew and share them with the team. *Build, publish and follow. Exists in: Expo Build.*
+- [ ] **164. Ready-made CI**: A GitHub workflow that tests, builds and sends. *Build, publish and follow. Exists in: Expo Workflows, fastlane.*
+- [ ] **165. Share a test version**: A link or QR code for testers. *Build, publish and follow. Exists in: Expo internal distribution, Firebase.*
+- [ ] **166. Usage statistics**: Events, screens and users. *Build, publish and follow. Exists in: PostHog, Firebase.*
+- [ ] **167. Page prepared by a server**: Faster first view, and readable by search engines. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **168. Pages prepared when building**: For blogs and marketing sites, with no server. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **169. Page details**: Description, share image and canonical address per page. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **170. Real links**: Open in a new tab, copy the address. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **171. Ready-made services**: Tested packages for Firebase, Supabase, Sentry, RevenueCat, Stripe, Clerk and PostHog. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **172. Windows and Linux**: Build for Android and the web without a Mac. The tools only work on a Mac today. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **173. Older Android and iPhone versions**: iOS 26 and Android 10 are the minimum today. *Native code and extensions. Exists in: Expo, Flutter.*
+- [ ] **174. Keep user data**: Read the old saved values, vault and database after the change of framework. *Moving from another framework. Exists in: None.*
+- [ ] **175. Keep the same app**: Same store page, same signature and same links, with a guide. *Moving from another framework. Exists in: Expo.*
+- [ ] **176. Move page by page**: Run natif inside an existing Expo or Flutter app. *Moving from another framework. Exists in: `expo-brownfield`, Flutter.*
+- [ ] **177. Add natif to an existing app**: One page at a time in a Swift or Kotlin app. *Native code and extensions. Exists in: `expo-brownfield`, Flutter.*
+- [ ] **178. Files for AI agents**: An `llms.txt`, skills and a server that gives them the current docs. *Moving from another framework. Exists in: Expo.*
+- [ ] **179. Rust in one page**: Only the parts needed to write an app. *Moving from another framework. Exists in: None.*
+- [ ] **180. Build in the cloud**: Make an iPhone app without a Mac. *Build, publish and follow. Exists in: Expo Build, Codemagic.*
+- [ ] **181. Tabs at the top**: Swipe between views inside a page. *Navigation. Exists in: React Navigation, Flutter.*
+- [ ] **182. Alert with a field, and custom buttons**: `confirm` has one action and a fixed "Cancel". *Interface components. Exists in: React Native, Capacitor.*
+- [ ] **183. Show or hide the password**: The usual eye button. *Text and typing. Exists in: Flutter, community packages.*
+- [ ] **184. Loading placeholder**: Grey shapes shown while the content loads. *Interface components. Exists in: Community packages.*
+- [ ] **185. Automatic retry**: Try again with growing delays. *Data and network. Exists in: TanStack Query.*
+- [ ] **186. Edit the copy**: Change loaded data without a new request. *Data and network. Exists in: TanStack Query.*
+- [ ] **187. Shared values**: Give a value to all the views below, without passing it each time. *App logic. Exists in: React Context, Flutter Provider.*
+- [ ] **188. Error limits**: Replace a broken part with a message, and keep the rest alive. *App logic. Exists in: Expo Router, React.*
+- [ ] **189. Input masks**: Format a card or phone number while typing. *Text and typing. Exists in: Community packages.*
+- [ ] **190. Larger touch area**: Make a small icon easier to tap. *Animations and gestures. Exists in: React Native.*
+- [ ] **191. Sections that open and close**: An accordion. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **192. Settings-style form**: Grouped rows with titles, notes and arrows. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **193. Chips**: Small filters that can be selected. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **194. Floating button**: The main action above the content. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **195. Outer margin and self alignment**: Place one child differently from the others. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **196. Read the size of a view**: Get its size and position after layout. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **197. Scroll events**: Position, start and end, for headers that react. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **198. Views that scroll inside a page**: A box with its own vertical scroll. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **199. Snap to an item**: Stop on a card in a carousel. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [ ] **200. Keyboard-driven animation**: Follow the keyboard height. *Animations and gestures. Exists in: `react-native-keyboard-controller`.*
+- [ ] **201. Photo library**: Browse albums and save a photo. *Camera, sound and media. Exists in: `expo-media-library`.*
+- [ ] **202. Charts**: Lines, bars and pie. *Interface components. Exists in: Community packages, Expo UI.*
+- [ ] **203. Markdown and HTML text**: Show formatted content that comes from a server. *Interface components. Exists in: Community packages.*
+- [ ] **204. Create the emulator**: Today the developer must create an emulator named `natif` by hand. *Developer tools. Exists in: Flutter.*
+- [ ] **205. Upgrade command**: Update the version and rewrite the code that changed. *Developer tools. Exists in: `expo install --fix`, `flutter upgrade`.*
+- [ ] **206. Network, state and storage viewer**: See the requests, the saved values and the current state. *Developer tools. Exists in: React Native DevTools, Flutter DevTools.*
+- [ ] **207. Inspector**: Tap a view to see its style, its size and its line of code. *Developer tools. Exists in: Expo, Flutter DevTools.*
+- [ ] **208. Speed tools**: Frames per second, slow updates, memory, startup time and app size. *Developer tools. Exists in: Flutter DevTools, Expo Atlas.*
+- [ ] **209. Faster builds**: Shared build cache and ready-made parts, to shorten the first build. *Developer tools. Exists in: Expo prebuilt modules.*
+- [ ] **210. App templates**: Login, tabs, chat, shop and settings. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **211. Community**: A forum, a feature request list and a contribution guide. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **212. Automatic build number**: Increase it at each build. *Build, publish and follow. Exists in: Expo Build.*
+- [ ] **213. Custom "not found" page**: The text is fixed today. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **214. Redirects**: Send an old address to a new one. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **215. Shared layouts**: One frame around several pages. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **216. Side menu**: A drawer opened from the edge. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **217. Two columns**: A list next to the open page on large screens. Named `split` in the spec. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **218. Page transitions**: Choose the movement, or remove it. *Navigation. Exists in: Expo Router, Flutter.*
+- [ ] **219. End of animation**: Run code when it finishes. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **220. Animated values**: A number driven by code, on any setting. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **221. Scroll-driven animation**: A header that shrinks while scrolling. *Animations and gestures. Exists in: Reanimated, Flutter.*
+- [ ] **222. Combine gestures**: Decide which gesture wins. *Animations and gestures. Exists in: Gesture Handler, Flutter.*
+- [ ] **223. Drag to reorder**: Change the order of the rows. *Lists and scrolling. Exists in: Expo UI, Flutter.*
+- [ ] **224. Long press menu**: A menu on any view, with a preview. *Interface components. Exists in: Expo Router Link, Flutter.*
+- [ ] **225. Keep the screen on**: During a video or a recipe. *Device and system. Exists in: `expo-keep-awake`.*
+- [ ] **226. Contacts**: Choose, read and edit. *Device and system. Exists in: `expo-contacts`, Capacitor.*
+- [ ] **227. Calendar and reminders**: Add an event. *Device and system. Exists in: `expo-calendar`, Capacitor.*
+- [ ] **228. Block screenshots**: Hide private pages, also in the app switcher. *Device and system. Exists in: `expo-screen-capture`, Capacitor.*
+- [ ] **229. Mail and SMS windows**: Prepare a message with files. *Device and system. Exists in: `expo-mail-composer`, `expo-sms`.*
+- [ ] **230. Zones and addresses**: Alert on entering an area, and turn a position into an address. *Device and system. Exists in: `expo-location`.*
+- [ ] **231. Sending service**: One simple address to send to both systems. *Notifications and background work. Exists in: Expo Push Service.*
+- [ ] **232. Actions, images and sounds**: Buttons and replies inside the notification. *Notifications and background work. Exists in: `expo-notifications`.*
+- [ ] **233. Background tasks**: Refresh data while the app is closed. *Notifications and background work. Exists in: `expo-background-task`, Capacitor.*
+- [ ] **234. Web push**: Notifications from the site. *Notifications and background work. Exists in: Firebase.*
+- [ ] **235. Offline sends**: Keep the sends and run them when the network returns. *Data and network. Exists in: TanStack Query, community packages.*
+- [ ] **236. Cookies**: Read, write and clear them. *Data and network. Exists in: Capacitor, community packages.*
+- [ ] **237. Vault options**: Require a fingerprint or face to read a secret. *Storage and files. Exists in: `expo-secure-store`.*
+- [ ] **238. Open a file**: Preview it, or open it in another app. *Storage and files. Exists in: Capacitor File Viewer.*
+- [ ] **239. Background transfers**: Continue a large download when the app is closed. *Storage and files. Exists in: `expo-file-system`, Capacitor.*
+- [ ] **240. GraphQL**: Typed queries with a shared cache. *Data and network. Exists in: Apollo, Flutter packages.*
+- [ ] **241. Synced data**: Local data that syncs with a server. *Storage and files. Exists in: PowerSync, Turso, Firestore.*
+- [ ] **242. Private key-value data on the web**: Larger and safer than the browser's basic storage. *Storage and files. Exists in: Community packages.*
+- [ ] **243. Suggestions while typing**: A list of matches under the field. *Text and typing. Exists in: Flutter Autocomplete.*
+- [ ] **244. Toolbar above the keyboard**: Buttons fixed to the keyboard. *Text and typing. Exists in: React Native.*
+- [ ] **245. Rich text editor**: Bold, lists, links and mentions. *Text and typing. Exists in: Community packages.*
+- [ ] **246. Zoomable image**: Pinch and move a photo. *Images, icons and drawing. Exists in: Flutter, community packages.*
+- [ ] **247. Cache control**: Choose what is kept, preload and clear. *Images, icons and drawing. Exists in: `expo-image`.*
+- [ ] **248. Animated images**: GIF, animated WebP and AVIF, the same way on each system. *Images, icons and drawing. Exists in: `expo-image`.*
+- [ ] **249. Lottie and Rive**: Animations made by a designer. *Images, icons and drawing. Exists in: Community packages.*
+- [ ] **250. Drawing area**: Lines, shapes and text drawn by code. *Images, icons and drawing. Exists in: React Native Skia, Flutter CustomPaint.*
+- [ ] **251. Apple Pay and Google Pay**: Pay for physical goods. *Login, payments and security. Exists in: Stripe packages.*
+- [ ] **252. Card payments**: A ready-made payment page. *Login, payments and security. Exists in: Stripe packages.*
+- [ ] **253. Tracking question**: Required by Apple before tracking a user. *Login, payments and security. Exists in: `expo-tracking-transparency`.*
+- [ ] **254. Passkeys**: Login without a password. *Login, payments and security. Exists in: Community packages.*
+- [ ] **255. Proof that the app is real**: Checks from Apple and Google, for a server. *Login, payments and security. Exists in: `AppIntegrity` in Expo.*
+- [ ] **256. Ads**: Banners and full screen ads. *Login, payments and security. Exists in: AdMob packages.*
+- [ ] **257. Announcements**: Read a message when something changes. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [ ] **258. Order and focus**: Choose the reading order and move the focus. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [ ] **259. Read the settings**: Screen reader on, bold text and contrast. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [ ] **260. Right-to-left option**: Force it for tests, and mirror icons. *Languages and accessibility. Exists in: React Native, Flutter.*
+- [ ] **261. Automatic checks**: Find missing labels and low contrast in the tests. *Languages and accessibility. Exists in: Flutter.*
+- [ ] **262. Keyboard shortcuts**: For tablets and the web. *Languages and accessibility. Exists in: Flutter, community packages.*
+- [ ] **263. Translate the store texts**: App name and permission reasons per language. *Languages and accessibility. Exists in: Expo.*
+- [ ] **264. Raw HTML and CSS**: Use a tag or a style that natif does not have. *Web. Exists in: Expo, React.*
+- [ ] **265. Site map and robots file**: Help search engines. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **266. Site that opens without a network**: It can already be installed on the home screen, but the page itself needs a connection. *Web. Exists in: Expo, Flutter.*
+- [ ] **267. Load a page only when needed**: Split the code to make the first load lighter. *Web. Exists in: Expo Router, Flutter.*
+- [ ] **268. Image sizes**: Send a smaller image to small screens. *Web. Exists in: Next.js.*
+- [ ] **269. Server functions**: Write the server part in the same project. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **270. Server rules**: Redirects, headers and login checks. *Web. Exists in: Expo Router, Next.js.*
+- [ ] **271. Put the site online**: One command, with a preview per change. *Build, publish and follow. Exists in: Expo Hosting.*
+- [ ] **272. Use existing native views**: Put children inside a native view. *Native code and extensions. Exists in: Expo Modules, Flutter.*
+- [ ] **273. Private libraries**: CocoaPods, local packages and private Maven servers. *Native code and extensions. Exists in: Expo, Flutter.*
+- [ ] **274. Extension template**: A command that creates an extension with its tests. *Native code and extensions. Exists in: `create-expo-module`, Flutter.*
+- [ ] **275. Export the native projects**: Open them in Xcode and Android Studio, and keep changes. *Native code and extensions. Exists in: `expo prebuild`, Flutter.*
+- [ ] **276. Extension directory**: Search by need, system and quality. *Native code and extensions. Exists in: React Native Directory, pub.dev.*
+- [ ] **277. Feature switches**: Turn a feature on for some users. *Build, publish and follow. Exists in: PostHog, Firebase.*
+- [ ] **278. Forced update**: Tell users that their version is too old. *Build, publish and follow. Exists in: Community packages.*
+- [ ] **279. Speed in production**: Startup and slow pages on real phones. *Build, publish and follow. Exists in: Expo Observe, Firebase.*
+- [ ] **280. Privacy forms**: Fill the Apple and Google declarations from the code. *Build, publish and follow. Exists in: Expo privacy manifests.*
+- [ ] **281. Store page as files**: Texts, prices and screenshots. *Build, publish and follow. Exists in: Expo Metadata, fastlane.*
+- [ ] **282. Control the time**: Move the clock forward for timers and animations. *Tests. Exists in: Jest, Flutter.*
+- [ ] **283. Fake native parts**: Replace a native view or function in a test. *Tests. Exists in: Expo Modules, Flutter.*
+- [ ] **284. Compare images**: Find visual changes. *Tests. Exists in: Flutter golden tests.*
+- [ ] **285. Share to the app**: Receive a photo or a link from another app. *Outside the app. Exists in: `expo-sharing`, community packages.*
+- [ ] **286. Home screen widgets**: On iPhone and Android. *Outside the app. Exists in: `expo-widgets`, native tools.*
+- [ ] **287. Live activities**: Progress on the iPhone lock screen. *Outside the app. Exists in: `expo-widgets`.*
+- [ ] **288. Speed comparison**: Size, startup and scrolling measured against Expo and Flutter. *Moving from another framework. Exists in: None.*
+- [ ] **289. Conversion help**: A tool that rewrites simple React Native screens, or a guide for AI agents. *Moving from another framework. Exists in: Expo Skills.*
+- [ ] **290. Preview app**: A ready-made app from the store that opens a project by QR code, with no install on the computer. *Developer tools. Exists in: Expo Go.*
+- [ ] **291. Editor extension**: Snippets, run buttons, and colors shown next to the code. *Developer tools. Exists in: Expo Tools, Flutter for VS Code.*
+- [ ] **292. Try the code online**: An editor in the browser with a live result. *Developer tools. Exists in: Expo Snack, DartPad.*
+- [ ] **293. Text and spacing scale**: Set the sizes for the whole app. *Style and layout. Exists in: Flutter, Tailwind.*
+- [ ] **294. Better gradients**: More than two colors, circles and other angles. *Style and layout. Exists in: `expo-linear-gradient`, Flutter.*
+- [ ] **295. Custom shadows**: Color, distance and blur. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **296. Blur and glass**: Choose the material behind a view. *Interface components. Exists in: `expo-blur`, `expo-glass-effect`.*
+- [ ] **297. Shared element**: An image that grows from the list into the page. *Navigation. Exists in: Reanimated, Flutter Hero.*
+- [ ] **298. Catch-all addresses**: One page for every address under a folder. *Navigation. Exists in: Expo Router.*
+- [ ] **299. Drag and drop**: Move data between views, and between apps. *Animations and gestures. Exists in: Flutter, community packages.*
+- [ ] **300. Read a text aloud**: System voices. *Camera, sound and media. Exists in: `expo-speech`.*
+- [ ] **301. Speech to text**: Dictation and commands. *Camera, sound and media. Exists in: Community packages.*
+- [ ] **302. Lock screen controls**: Play, pause and cover image. *Camera, sound and media. Exists in: `expo-audio`, Flutter packages.*
+- [ ] **303. Audio and video calls**: WebRTC and the system call screen. *Camera, sound and media. Exists in: LiveKit, community packages.*
+- [ ] **304. Motion sensors**: Acceleration, rotation, compass, pressure and light. *Device and system. Exists in: `expo-sensors`, Capacitor.*
+- [ ] **305. Steps and health**: Steps, Apple Health and Health Connect. *Device and system. Exists in: `expo-sensors`, Capacitor.*
+- [ ] **306. Bluetooth**: Find and talk to devices. *Device and system. Exists in: Community packages.*
+- [ ] **307. NFC**: Read and write tags. *Device and system. Exists in: Community packages.*
+- [ ] **308. Print**: Print a page and make a PDF. *Device and system. Exists in: `expo-print`.*
+- [ ] **309. AI on the device**: Use the model of the system. *Device and system. Exists in: Capacitor Local LLM, community packages.*
+- [ ] **310. Mac, Windows and Linux**: Planned much later in the spec. *Outside the app. Exists in: Flutter, Tauri, Electron.*
+- [ ] **311. Fix without the store**: Send a small change to installed apps. The spec currently chooses store updates, and the limits at the end explain why this is hard with Rust. *Build, publish and follow. Exists in: Expo Update.*
+- [ ] **312. Developer menu**: Shake the phone to reload or open the tools. *Developer tools. Exists in: Expo.*
+- [ ] **313. Stepper**: Plus and minus around a number. *Interface components. Exists in: Expo UI.*
+- [ ] **314. Tooltip and popover**: Small help next to a view. *Interface components. Exists in: Expo UI, Flutter.*
+- [ ] **315. Range slider**: Two handles, for a minimum and a maximum. *Interface components. Exists in: Flutter.*
+- [ ] **316. Color picker**: Choose a color. *Interface components. Exists in: Expo UI.*
+- [ ] **317. Data table**: Columns, sorting and page controls. *Interface components. Exists in: Flutter.*
+- [ ] **318. QR code**: Show a code made from a text. *Interface components. Exists in: Community packages.*
+- [ ] **319. Text selection from code**: Read and move the cursor. *Text and typing. Exists in: React Native, Flutter.*
+- [ ] **320. Select several rows**: An edit mode with checkmarks. *Lists and scrolling. Exists in: Expo UI.*
+- [ ] **321. Link previews**: Press a link to preview its page. *Navigation. Exists in: Expo Router.*
+- [ ] **322. Dashed borders**: Lines and dots. *Style and layout. Exists in: React Native.*
+- [ ] **323. Filters and masks**: Blur, grey, blend modes and shapes. *Style and layout. Exists in: React Native, Flutter.*
+- [ ] **324. System colors**: Colors from the Android wallpaper and the iPhone palette. *Style and layout. Exists in: Expo Router Color, Flutter.*
+- [ ] **325. Component previews**: See one component alone, in several states. *Developer tools. Exists in: SwiftUI previews, Storybook.*
+- [ ] **326. Undo and redo**: Go back in the changes. *App logic. Exists in: Flutter.*
+- [ ] **327. Certificate checks**: Accept only known certificates. *Data and network. Exists in: Community packages.*
+- [ ] **328. Encrypted database**: Protect all local data. *Storage and files. Exists in: `expo-sqlite` with SQLCipher.*
+- [ ] **329. Video thumbnail**: An image from a video. *Camera, sound and media. Exists in: `expo-video-thumbnails`.*
+- [ ] **330. Live photos**: Show and choose them. *Camera, sound and media. Exists in: `expo-live-photo`.*
+- [ ] **331. Cast**: AirPlay and Google Cast. *Camera, sound and media. Exists in: Community packages.*
+- [ ] **332. Battery and brightness**: Read them, and change the brightness. *Device and system. Exists in: `expo-battery`, `expo-brightness`.*
+- [ ] **333. Long tasks on Android**: A service with a visible notification. *Notifications and background work. Exists in: Community packages.*
+- [ ] **334. Age range**: Age information shared by the system. *Login, payments and security. Exists in: `AgeRange` in Expo.*
+- [ ] **335. Icon shortcuts**: A menu when the app icon is pressed. *Outside the app. Exists in: Community packages.*
+- [ ] **336. Other app icons**: Let the user choose. *Outside the app. Exists in: Community packages.*
+- [ ] **337. Foldable phones**: Read the fold and adapt the page. *Device and system. Exists in: `Hinge` in Expo, Flutter.*
+- [ ] **338. Siri, shortcuts and system search**: Start an action of the app. *Outside the app. Exists in: `AppIntents` in Expo.*
+- [ ] **339. gRPC**: Typed calls used by many company servers. *Data and network. Exists in: Flutter packages.*
+- [ ] **340. Store screenshots**: Taken automatically in each language. *Build, publish and follow. Exists in: fastlane.*
+- [ ] **341. Speed tests**: Fail when startup or scrolling becomes slower. *Tests. Exists in: Flutter.*
+- [ ] **342. App Clips and Instant Apps**: Use a small part without installing. *Outside the app. Exists in: Native tools.*
+- [ ] **343. Watch, TV and car**: Apple Watch, Wear OS, Apple TV, Android TV and CarPlay. *Outside the app. Exists in: React Native TV, native tools.*
+- [ ] **344. 3D and shaders**: Use the graphics chip directly. *Images, icons and drawing. Exists in: `expo-gl`, Flutter.*
+- [ ] **345. Run in part of a page**: Add natif to an existing site. *Web. Exists in: Flutter.*
+
+## What existed when the list was made
+
+- **Developer tools**: Today `cargo run <system>` builds, installs and opens the app. Every change needs the command again.
+- **Interface components**: Today: text, image, icon, spinner, button, field, toggle, select, slider, date, row, col, grid, layers, list, alert, confirm and panel.
+- **Text and typing**: Today a field has six input kinds, a placeholder and an action on submit.
+- **Lists and scrolling**: Today: one virtual list per page, and rows that scroll sideways.
+- **Navigation**: Today: sections, pages with an address, one panel, back, and links that open the app.
+- **Style and layout**: Today: spacing, size, colors, borders, corners, shadows, gradients, four window sizes and dark mode colors.
+- **Images, icons and drawing**: Today: images from a web address, cropped to fill, and 33 built-in icons plus SVG files.
+- **Animations and gestures**: Today: animated style changes with a duration, an entry style, and tap.
+- **App logic**: Today: `state`, `saved`, `secret`, and functions that follow values.
+- **Data and network**: Today: GET, POST, PUT and DELETE, JSON, photo upload, shared loads, offline copies and manual retry.
+- **Storage and files**: Today: small saved values and a vault for secrets.
+- **Camera, sound and media**: Today: take one photo, or choose one photo. The photo is always resized and saved as JPEG.
+- **Device and system**: Today: position (one reading) and permission questions.
+- **Notifications and background work**: Today natif can ask for the notification permission, but it cannot send or receive a notification.
+- **Login, payments and security**: Today: a login token can be kept in the vault and added to requests.
+- **Languages and accessibility**: Today: a screen reader label, large text and less motion. Built-in words are in English.
+- **Web**: Today the site is one page that starts in the browser. The spec plans a first page prepared by a server.
+- **Native code and extensions**: Today an app can add a native view with a text value, Swift packages, Android libraries and npm packages.
+- **Outside the app**: None of this exists today.
+- **Tests**: Today: fast tests without a phone, with fake server answers and device replies.
+- **Build, publish and follow**: Today `cargo run build` creates signed files for the stores, and the web folder. Sending them is manual.
+- **Moving from another framework**: These items decide whether a team dares to start. None exists today.
+
+## Limits that no feature removes
+
+- **Rust is a new language for most of these developers.** Good docs and clear errors reduce the effort, but some of it stays.
+- **JavaScript and Dart packages do not run in natif.** Each popular one needs an equivalent.
+- **Fixes without the store are harder with Rust.** Expo sends JavaScript, which the app reads while running. natif is compiled to machine code, and iPhone does not let an app download and run new machine code. Texts, settings and screens described by a server remain possible.
