@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use natif_core::api::*;
-use natif_core::{Host, Op, Prop, Rgb, Store, View, start};
+use natif_core::{Host, Id, Op, Prop, Rgb, SHIPPED, Store, View, start};
 
 #[derive(Clone, Default)]
 struct Recorder(Rc<RefCell<Vec<Op>>>);
@@ -17,6 +18,10 @@ impl Host for Recorder {
     }
 
     fn save(&self, _: Store, _: &str, _: Option<&str>) {}
+
+    fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
+        Arc::new(|_| {})
+    }
 }
 
 fn launch<V: View>(app: fn() -> V) -> Vec<Op> {
@@ -63,4 +68,24 @@ fn a_color_can_be_transparent() {
         ..theme(&ops).accent
     };
     assert_eq!(background, Some(expected));
+}
+
+#[test]
+fn an_image_is_shipped_or_loaded_from_its_address() {
+    let ops = launch(|| {
+        screen("Home").content((
+            image("logo").fit(Fit::Inside),
+            image("https://a.com/logo"),
+            image(""),
+        ))
+    });
+    let sources = ops.iter().filter_map(|op| match op {
+        Op::Set(_, Prop::Source(source)) => Some(source.clone()),
+        _ => None,
+    });
+    let logo = format!("{SHIPPED}logo");
+    assert!(sources.eq([logo, "https://a.com/logo".into(), String::new()]));
+    let is_fit =
+        |op: &Op| matches!(op, Op::Set(_, Prop::Style(style)) if style.fit == Some(Fit::Inside));
+    assert!(ops.iter().any(is_fit));
 }

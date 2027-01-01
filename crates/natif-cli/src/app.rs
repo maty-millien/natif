@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use crate::package::{self, Package, files, list, same_versions, text};
 use crate::{Result, output};
+
+pub type Files = BTreeMap<String, PathBuf>;
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +33,8 @@ pub struct App {
     #[serde(default)]
     pub web: Web,
     #[serde(skip)]
+    pub packages: Vec<Package>,
+    #[serde(skip)]
     pub package: String,
     #[serde(skip)]
     pub library: String,
@@ -54,7 +58,9 @@ pub enum Permission {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ios {
-    pub plist: plist::Dictionary,
+    pub plist: Map<String, Value>,
+    pub entitlements: Map<String, Value>,
+    pub files: Files,
     pub packages: Vec<SwiftPackage>,
 }
 
@@ -71,11 +77,21 @@ pub struct SwiftPackage {
 pub struct Android {
     pub permissions: Vec<String>,
     pub libraries: Vec<String>,
+    pub plugins: Vec<GradlePlugin>,
+    pub files: Files,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradlePlugin {
+    pub id: String,
+    pub version: String,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Web {
+    pub files: Files,
     pub packages: Vec<String>,
 }
 
@@ -89,7 +105,6 @@ impl App {
             .map_err(|_| "run this command with cargo run, in the folder of an app")?;
         let metadata = output(Command::new("cargo").current_dir(&folder).args([
             "metadata",
-            "--no-deps",
             "--format-version",
             "1",
         ]))?;
@@ -101,17 +116,32 @@ impl App {
     }
 
     fn find(metadata: &Value, folder: &Path) -> Result<Self> {
-        let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
         let manifest = folder.join("Cargo.toml");
-        let package = metadata["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let package = list(&metadata["packages"])
             .find(|package| Path::new(&text(&package["manifest_path"])) == manifest)
             .filter(|package| package["metadata"]["natif"].is_object())
             .ok_or("[package.metadata.natif] is missing from Cargo.toml")?;
-        let mut app = Self::deserialize(&package["metadata"]["natif"])
+        let extensions = package::extensions(metadata, package)?;
+        let mut app = Self::deserialize(package::settings(package, &extensions)?)
             .map_err(|error| format!("[package.metadata.natif] is wrong: {error}"))?;
+        same_versions(
+            (app.ios
+                .packages
+                .iter()
+                .map(|package| (&*package.url, &*package.version)))
+            .chain(
+                app.android
+                    .plugins
+                    .iter()
+                    .map(|plugin| (&*plugin.id, &*plugin.version)),
+            )
+            .chain(
+                app.web
+                    .packages
+                    .iter()
+                    .filter_map(|name| name.rsplit_once('@')),
+            ),
+        )?;
         let plain = |value: &&String| {
             !value.is_empty()
                 && value
@@ -131,13 +161,15 @@ impl App {
         }
         app.icon = app.icon.map(|icon| folder.join(icon));
         app.folder = folder.into();
-        app.package = text(&package["name"]);
-        app.library = package["targets"]
-            .as_array()
+        app.packages = extensions
             .into_iter()
-            .flatten()
+            .chain([package])
+            .map(package::package)
+            .collect();
+        app.package = text(&package["name"]);
+        app.library = list(&package["targets"])
             .find(|target| {
-                let mut kinds = target["kind"].as_array().into_iter().flatten();
+                let mut kinds = list(&target["kind"]);
                 kinds.any(|kind| kind == "lib" || kind == "cdylib")
             })
             .map(|target| text(&target["name"]))
@@ -161,16 +193,7 @@ impl App {
     }
 
     pub fn files(&self, folder: &str, extension: &str) -> Result<Vec<PathBuf>> {
-        let folder = self.folder.join(folder);
-        if !folder.is_dir() {
-            return Ok(vec![]);
-        }
-        let mut files = fs::read_dir(folder)?
-            .map(|entry| Ok(entry?.path()))
-            .collect::<Result<Vec<_>>>()?;
-        files.retain(|file| file.extension().is_some_and(|end| end == extension));
-        files.sort();
-        Ok(files)
+        files(&self.folder.join(folder), extension)
     }
 
     pub fn dist(&self) -> PathBuf {

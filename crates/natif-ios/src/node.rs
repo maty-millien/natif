@@ -146,6 +146,7 @@ impl Node {
             Prop::Source(source) => {
                 self.value.replace(source);
                 net::load_image(self);
+                style::apply(self, self.style.get());
             }
             Prop::Icon(icon) => self.set_icon(icon),
             Prop::Label(label) => {
@@ -620,10 +621,7 @@ fn inner(kind: Kind) -> Option<Retained<UIView>> {
         Kind::Image | Kind::Icon => {
             let image = UIImageView::new(mtm);
             image.setClipsToBounds(true);
-            image.setContentMode(match kind {
-                Kind::Image => UIViewContentMode::ScaleAspectFill,
-                _ => UIViewContentMode::ScaleAspectFit,
-            });
+            image.setContentMode(UIViewContentMode::ScaleAspectFit);
             image.into_super()
         }
         Kind::Spinner => {

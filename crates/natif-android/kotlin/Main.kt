@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.navigationsuite.*
@@ -21,8 +22,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
@@ -56,7 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("path", Natif.tabs[Natif.tab].stack.last().path)
+        outState.putString("path", Natif.tabs.getOrNull(Natif.tab)?.stack?.last()?.path)
     }
 
     override fun onDestroy() {
@@ -74,10 +77,23 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun App() {
+    Natif.error?.let { return ErrorScreen(it) }
     MaterialTheme(colors(), typography = typography()) {
         Sections()
         Panel()
         Natif.alerts.firstOrNull()?.let { Popup(it) }
+    }
+}
+
+@Composable
+private fun ErrorScreen(text: String) {
+    MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).safeDrawingPadding().padding(16.dp)) {
+                Text("The app stopped", style = MaterialTheme.typography.headlineMedium)
+                SelectionContainer(Modifier.padding(top = 16.dp)) { Text(text, fontFamily = FontFamily.Monospace) }
+            }
+        }
     }
 }
 
@@ -208,6 +224,7 @@ private fun PageView(page: Node, bars: WindowInsets, navigation: @Composable () 
         val gutter = Modifier.padding(padding.calculateStartPadding(side), 0.dp, padding.calculateEndPadding(side), 0.dp)
         val frame = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()
             .then(if (page.props["Scrolls"] == false) Modifier else Modifier.verticalScroll(page.scroll))
+            .onPlaced { page.content = it }
             .padding(
                 top = if (content.firstOrNull()?.fills == true) 0.dp else padding.calculateTopPadding(),
                 bottom = if (content.lastOrNull()?.fills == true) 0.dp else padding.calculateBottomPadding(),

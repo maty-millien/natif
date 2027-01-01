@@ -7,7 +7,7 @@ use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send};
-use objc2_core_foundation::{CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSArray, NSIndexPath, NSNumber, NSString, ns_string};
 use objc2_ui_kit::*;
 
@@ -33,6 +33,20 @@ define_class!(
     pub struct Table;
 
     unsafe impl NSObjectProtocol for Table {}
+
+    impl Table {
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            unsafe { msg_send![super(self), layoutSubviews] }
+            let room = self.superview().map_or(0.0, |view| view.bounds().size.height);
+            if self.flows()
+                && (self.contentSize().height - room).abs() >= 1.0
+                && let Some(node) = node(self.tag() as usize)
+            {
+                node.refresh();
+            }
+        }
+    }
 );
 
 impl Table {
@@ -85,6 +99,29 @@ impl Table {
 
     pub fn set_keys(&self, keys: Vec<u64>) {
         self.ivars().keys.replace(Some(keys));
+    }
+
+    pub fn set_flows(&self, flows: bool) {
+        self.setScrollEnabled(!flows);
+        self.setContentInsetAdjustmentBehavior(match flows {
+            true => UIScrollViewContentInsetAdjustmentBehavior::Never,
+            false => UIScrollViewContentInsetAdjustmentBehavior::Automatic,
+        });
+    }
+
+    pub fn flows(&self) -> bool {
+        !self.isScrollEnabled()
+    }
+
+    pub fn show_part(&self, visible: CGRect) {
+        let Some(whole) = self.superview().map(|view| view.bounds().size) else {
+            return;
+        };
+        let top = visible.origin.y.clamp(0.0, whole.height);
+        let bottom = (visible.origin.y + visible.size.height).clamp(top, whole.height);
+        let size = CGSize::new(whole.width, bottom - top);
+        self.setFrame(CGRect::new(CGPoint::new(0.0, top), size));
+        self.setContentOffset(CGPoint::new(0.0, top));
     }
 
     pub fn show_rows(&self) {

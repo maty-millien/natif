@@ -1,4 +1,9 @@
+use std::future::poll_fn;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
+use std::thread;
 
 use natif::test::App;
 use natif::*;
@@ -344,4 +349,88 @@ fn closed_pages_and_rows_are_freed() {
         app.back();
         assert_eq!(tokens_in_use(), 0);
     }
+}
+
+fn from_a_thread() -> impl Future<Output = ()> {
+    let done = Arc::new(AtomicBool::new(false));
+    poll_fn(move |context| {
+        if done.load(Ordering::Acquire) {
+            return Poll::Ready(());
+        }
+        let (done, waker) = (done.clone(), context.waker().clone());
+        thread::spawn(move || {
+            done.store(true, Ordering::Release);
+            waker.wake();
+        });
+        Poll::Pending
+    })
+}
+
+#[page("/timers")]
+fn timers() -> impl View {
+    let log = saved("log", String::new());
+    let add = move |text: &str| log.update(|log| log.push_str(text));
+    let ticks = state(0);
+    let shown = state(true);
+    every(1000, move || ticks.update(|n| *n += 1));
+    effect(move || {
+        if ticks.get() == 2 {
+            after(500, move || add("late "));
+        }
+    });
+    let compute = move || {
+        spawn(async move {
+            sleep(100).await;
+            let total = background(
+                |numbers: Vec<u64>| numbers.iter().sum::<u64>(),
+                vec![1, 2, 3],
+            );
+            add(&format!("sum {} ", total.await));
+            from_a_thread().await;
+            add("thread ");
+        })
+    };
+    let child = move || {
+        shown.get().then(|| {
+            after(5000, move || add("never "));
+            text("Child")
+                .on_open(move || add("open "))
+                .on_close(move || add(&format!("close {} ", ticks.peek())))
+        })
+    };
+    screen("Timers").content((
+        text(move || format!("{} ticks", ticks.get())),
+        text(log),
+        button("Compute", compute),
+        toggle(shown).label("Shown"),
+        child,
+    ))
+}
+
+fn start() -> impl View {
+    screen("Start").content((
+        text(saved("log", String::new())),
+        button("Open", || go(timers())),
+    ))
+}
+
+#[test]
+fn tasks_run_and_stop_with_their_view() {
+    let app = App::launch(start);
+    app.tap("Open");
+    app.expect("open ");
+    app.tap("Compute");
+    app.wait(100);
+    while !app.texts().contains(&"open sum 6 thread ".into()) {
+        thread::yield_now();
+    }
+    app.wait(2400);
+    app.expect("2 ticks");
+    app.expect("open sum 6 thread late ");
+    app.tap("Shown");
+    app.expect("open sum 6 thread late close 2 ");
+    app.tap("Shown");
+    app.back();
+    app.wait(9000);
+    app.expect("open sum 6 thread late close 2 open close 2 ");
 }

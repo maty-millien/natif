@@ -18,14 +18,25 @@ pub struct Page {
 
 impl Page {
     #[doc(hidden)]
-    pub fn new<V: View>(path: String, view: impl Fn() -> V + 'static) -> Self {
+    pub fn new<V: View>(
+        mut path: String,
+        query: &[(&str, Option<String>)],
+        view: impl Fn() -> V + 'static,
+    ) -> Self {
+        let given = query
+            .iter()
+            .filter_map(|(name, value)| Some((name, value.as_ref()?)));
+        for (index, (name, value)) in given.enumerate() {
+            let mark = if index == 0 { '?' } else { '&' };
+            path += &format!("{mark}{name}={}", encode(value));
+        }
         let view = Rc::new(move || view().any());
         Self { path, view }
     }
 
     pub(crate) fn once(path: &str, view: impl View) -> Self {
         let view = Cell::new(Some(view));
-        Self::new(path.into(), move || view.take())
+        Self::new(path.into(), &[], move || view.take())
     }
 
     fn build(self) -> OpenPage {
@@ -49,7 +60,7 @@ fn build_screen<V: View>(view: impl FnOnce() -> V) -> Id {
 #[doc(hidden)]
 pub struct Route {
     pub path: &'static str,
-    pub open: fn(&[String]) -> Option<Page>,
+    pub open: fn(&[Option<String>]) -> Option<Page>,
 }
 
 inventory::collect!(Route);
@@ -199,43 +210,63 @@ fn parts(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').filter(|part| !part.is_empty())
 }
 
-fn find(path: &str) -> Option<Page> {
-    let decode = |part| Some(percent_decode_str(part).decode_utf8().ok()?.into_owned());
+fn split(address: &str) -> (&str, &str) {
+    address.split_once('?').unwrap_or((address, ""))
+}
+
+fn fields(query: &str) -> impl Iterator<Item = (&str, &str)> {
+    let fields = query.split('&').filter(|field| !field.is_empty());
+    fields.map(|field| field.split_once('=').unwrap_or((field, "")))
+}
+
+fn decode(text: &str) -> Option<String> {
+    Some(percent_decode_str(text).decode_utf8().ok()?.into_owned())
+}
+
+fn find(address: &str) -> Option<Page> {
+    let (path, query) = split(address);
     let values: Vec<String> = parts(path).map(decode).collect::<Option<_>>()?;
     let matching = inventory::iter::<Route>.into_iter().filter_map(|route| {
         let mut arguments = vec![];
-        let names: Vec<&str> = parts(route.path).collect();
+        let names: Vec<&str> = parts(split(route.path).0).collect();
         let matches = names.len() == values.len()
             && names.iter().zip(&values).all(|(name, value)| {
                 let is_argument = name.starts_with('{');
                 if is_argument {
-                    arguments.push(value.clone());
+                    arguments.push(Some(value.clone()));
                 }
                 is_argument || name == value
             });
         matches.then_some((route, arguments))
     });
-    let (route, arguments) = matching.min_by_key(|(_, arguments)| arguments.len())?;
+    let (route, mut arguments) = matching.min_by_key(|(_, arguments)| arguments.len())?;
+    arguments.extend(fields(split(route.path).1).map(|(name, _)| {
+        let (_, value) = fields(query).find(|(given, _)| *given == name)?;
+        decode(&value.replace('+', " "))
+    }));
     (route.open)(&arguments)
 }
 
 fn not_found(path: &str) -> Page {
-    Page::new(path.into(), || {
+    Page::new(path.into(), &[], || {
         screen("Page not found").content(text("This address does not lead anywhere."))
     })
 }
 
 pub fn open(address: &str) {
-    let path = address.split(['?', '#']).next().unwrap_or_default();
-    let mut pages = vec![];
+    let address = address.split('#').next().unwrap_or_default();
+    let mut addresses = vec!["/".to_string()];
     let mut parent = String::new();
-    pages.extend(find("/"));
-    for part in parts(path) {
+    for part in parts(split(address).0) {
         parent = format!("{parent}/{part}");
-        pages.extend(find(&parent));
+        addresses.push(parent.clone());
     }
-    if find(path).is_none() && !parent.is_empty() {
-        pages.push(not_found(&parent));
+    addresses.pop();
+    let mut pages: Vec<Page> = addresses.iter().filter_map(|parent| find(parent)).collect();
+    match find(address) {
+        Some(page) => pages.push(page),
+        None if parent.is_empty() => {}
+        None => pages.push(not_found(&parent)),
     }
     let path = pages.last().map_or("/".into(), |page| page.path.clone());
     batch(|| {
@@ -244,9 +275,19 @@ pub fn open(address: &str) {
             return keep(depth + 1);
         }
         let (tab, start) = with(|nav| {
-            let tab_of = |page: &Page| nav.tabs.iter().position(|tab| tab[0].path == page.path);
+            let tab_of = |page: &Page| {
+                let find = |same: &dyn Fn(&str) -> bool| {
+                    nav.tabs.iter().position(|tab| same(&tab[0].path))
+                };
+                let (path, base) = (&page.path, split(&page.path).0);
+                let same = find(&|root| root == path).map(|tab| (tab, 1));
+                same.or_else(|| Some((find(&|root| split(root).0 == base)?, 0)))
+            };
             let mut indexed = pages.iter().enumerate().rev();
-            let root = indexed.find_map(|(index, page)| Some((tab_of(page)?, index + 1)));
+            let root = indexed.find_map(|(index, page)| {
+                let (tab, opened) = tab_of(page)?;
+                Some((tab, index + opened))
+            });
             let fallback = if pages.is_empty() { 0 } else { nav.current };
             root.unwrap_or((fallback, 0))
         });

@@ -445,6 +445,7 @@ dependencies = [
  "natif-ios",
  "natif-macros",
  "natif-web",
+ "serde",
  "serde_json",
 ]
 
@@ -475,6 +476,7 @@ dependencies = [
 name = "natif-core"
 version = "0.1.3"
 dependencies = [
+ "base64",
  "fnv",
  "inventory",
  "percent-encoding",
@@ -516,6 +518,7 @@ version = "0.1.3"
 dependencies = [
  "js-sys",
  "natif-core",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

@@ -9,9 +9,10 @@ use objc2_foundation::NSString;
 use objc2_ui_kit::*;
 use taffy::prelude::*;
 
-use natif_core::{Align, Edges, Justify, Kind, Place};
+use natif_core::{Align, Edges, Fit, Justify, Kind, Place};
 
 use crate::app::{app, node};
+use crate::list::Table;
 use crate::node::Node;
 use crate::style;
 
@@ -41,7 +42,12 @@ impl Layout {
         tree.set_style(root, style).unwrap();
         tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |input, _, node, style| {
             let node = node.unwrap();
-            taffy::compute_leaf_layout(input, style, |_, _| 0.0, |_, space| measure(node, space))
+            taffy::compute_leaf_layout(
+                input,
+                style,
+                |_, _| 0.0,
+                |known, space| measure(node, known, space),
+            )
         })
         .unwrap();
         Self { tree, root }
@@ -82,6 +88,10 @@ impl Layout {
                 if is_new {
                     scroll.setContentOffset(CGPoint::new(shift.into(), 0.0));
                 }
+            } else if let Some(table) = flowing(node) {
+                let shown = table.frame();
+                let size = CGSize::new(size.width, shown.size.height);
+                table.setFrame(CGRect::new(shown.origin, size));
             } else {
                 let size = layout.content_box_size();
                 inner.setFrame(CGRect::new(
@@ -100,6 +110,24 @@ impl Layout {
         for child in self.tree.children(id).unwrap() {
             self.place(child, x, y);
         }
+    }
+}
+
+fn flowing(node: &Node) -> Option<Retained<Table>> {
+    node.inner_as::<Table>().filter(|table| table.flows())
+}
+
+fn has_list(node: &Node, kind: &impl Fn(&Table) -> bool) -> bool {
+    node.inner_as::<Table>().is_some_and(|table| kind(&table))
+        || (node.children.borrow().iter()).any(|child| has_list(child, kind))
+}
+
+fn each_table(node: &Node, action: &impl Fn(&Node, &Table)) {
+    if let Some(table) = node.inner_as::<Table>() {
+        action(node, &table);
+    }
+    for child in node.children.borrow().iter() {
+        each_table(child, action);
     }
 }
 
@@ -123,8 +151,11 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
     let style = node.style.get();
     let is_row = node.kind == Kind::Row;
     let in_row = parent.is_some_and(|parent| parent.kind == Kind::Row);
-    let grow = style.grow || (node.kind == Kind::List && style.height.is_none());
-    let natural = node.kind == Kind::Button
+    let flows = flowing(node).is_some();
+    let holds_list = has_list(node, &|_| true);
+    let fills = has_list(node, &|table| !table.flows());
+    let grow = style.grow || fills || (in_row && holds_list);
+    let natural = (node.kind == Kind::Button || style.fit == Some(Fit::Natural))
         && style.width.is_none()
         && !parent.is_some_and(|parent| matches!(parent.kind, Kind::Row | Kind::Grid));
     let aligned = parent.is_some_and(|parent| parent.style.get().align.is_some());
@@ -182,6 +213,11 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
         },
         margin: match style.place {
             Some(_) => around.map(length),
+            None if flows => Rect {
+                left: length(-ROW_X as f32),
+                right: length(-ROW_X as f32),
+                ..Rect::zero()
+            },
             None => Rect::zero(),
         },
         flex_direction: match is_row {
@@ -210,11 +246,13 @@ fn rules(node: &Node, parent: Option<&Node>) -> Style {
         flex_basis: if grow { zero() } else { auto() },
         align_items: match style.align {
             Some(align) => items(align),
+            None if holds_list && (is_row || node.kind == Kind::Grid) => AlignItems::FLEX_START,
             None if is_row => AlignItems::CENTER,
             None => AlignItems::STRETCH,
         },
         align_self: match under {
             Some(_) => align_self,
+            None if in_row && fills => Some(AlignSelf::STRETCH),
             None => (natural && !aligned).then_some(AlignSelf::FLEX_START),
         },
         justify_self: justify_self.filter(|_| under.is_some()),
@@ -253,18 +291,37 @@ fn items(align: Align) -> AlignItems {
     }
 }
 
-fn measure(node: &Node, space: Size<AvailableSpace>) -> Size<f32> {
+fn measure(node: &Node, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
     let width = match space.width {
         AvailableSpace::Definite(width) => width.floor(),
         AvailableSpace::MinContent => 0.0,
         AvailableSpace::MaxContent => f32::MAX,
     };
     let limit = CGSize::new(width.into(), f64::MAX);
-    let size =
-        (node.inner.borrow().as_ref()).map_or(CGSize::ZERO, |inner| inner.sizeThatFits(limit));
-    Size {
-        width: width.min(size.width.ceil() as f32),
+    let size = match flowing(node) {
+        Some(table) => CGSize::new(0.0, table.contentSize().height),
+        None if node.kind == Kind::List => CGSize::ZERO,
+        None => {
+            (node.inner.borrow().as_ref()).map_or(CGSize::ZERO, |inner| inner.sizeThatFits(limit))
+        }
+    };
+    let size = Size {
+        width: size.width.ceil() as f32,
         height: size.height.ceil() as f32,
+    };
+    if node.style.get().fit == Some(Fit::Inside) && size.width > 0.0 {
+        let natural = known
+            .height
+            .map_or(size.width, |height| height * size.width / size.height);
+        let width = known.width.unwrap_or(width.min(natural));
+        return Size {
+            width,
+            height: width * size.height / size.width,
+        };
+    }
+    Size {
+        width: width.min(size.width),
+        ..size
     }
 }
 
@@ -294,8 +351,30 @@ type Shown = (
     bool,
 );
 
+define_class!(
+    #[unsafe(super(UIScrollView))]
+    #[name = "NatifScroll"]
+    struct PageScroll;
+
+    unsafe impl NSObjectProtocol for PageScroll {}
+
+    impl PageScroll {
+        #[unsafe(method(layoutSubviews))]
+        fn layout_subviews(&self) {
+            unsafe { msg_send![super(self), layoutSubviews] }
+            if let Some(node) = self.superview().and_then(|page| node(page.tag() as usize)) {
+                each_table(&node, &|list, table| {
+                    if table.flows() {
+                        table.show_part(list.view.convertRect_fromView(UIView::bounds(self), Some(self)));
+                    }
+                });
+            }
+        }
+    }
+);
+
 pub struct PageState {
-    scroll: Retained<UIScrollView>,
+    scroll: Retained<PageScroll>,
     scrolls: Cell<bool>,
     shown: Cell<Option<Shown>>,
 }
@@ -334,7 +413,7 @@ define_class!(
 
 impl Page {
     pub fn new() -> Retained<Self> {
-        let scroll = UIScrollView::new(app().mtm);
+        let scroll: Retained<PageScroll> = unsafe { msg_send![PageScroll::alloc(app().mtm), init] };
         scroll.setAlwaysBounceVertical(true);
         scroll.setKeyboardDismissMode(UIScrollViewKeyboardDismissMode::Interactive);
         let insets = UIScrollViewContentInsetAdjustmentBehavior::Always;
@@ -372,6 +451,12 @@ impl Page {
                 length(height as f32)
             },
         };
+        each_table(node, &|_, table| {
+            table.set_flows(scrolls);
+            if scrolls {
+                table.show_rows();
+            }
+        });
         let layout = Layout::new(node, size, height as f32);
         style::decorate(node, node.style.get());
         let parent: &UIView = if scrolls { scroll } else { self };
@@ -384,6 +469,7 @@ impl Page {
         if scrolls {
             scroll.setContentSize(CGSize::new(width, layout.height()));
             style::animate_changes(node, || layout.place_children(layout.root, 0.0, 0.0));
+            scroll.setNeedsLayout();
             set_main_scroll(node, scroll);
         } else {
             style::animate_changes(node, || {

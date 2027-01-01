@@ -1,6 +1,6 @@
 use std::fmt::Display;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use read_fonts::tables::os2::SelectionFlags;
 use read_fonts::types::NameId;
@@ -20,6 +20,65 @@ pub struct Font {
 pub struct Icon {
     pub name: String,
     tree: Tree,
+}
+
+#[derive(PartialEq)]
+pub struct Picture {
+    pub name: String,
+    pub density: u8,
+    pub is_dark: bool,
+}
+
+pub fn images(app: &App) -> Result<Vec<(Picture, PathBuf)>> {
+    let mut images: Vec<(Picture, PathBuf)> = vec![];
+    for extension in ["png", "jpg", "jpeg", "webp"] {
+        for file in app.files("assets/images", extension)? {
+            let picture = picture(&file)?;
+            if let Some((_, other)) = images.iter().find(|(other, _)| *other == picture) {
+                let (other, file) = (other.display(), file.display());
+                return Err(format!("{other} and {file} are the same image").into());
+            }
+            images.push((picture, file));
+        }
+    }
+    let has_light = |name: &str| {
+        let mut pictures = images.iter().map(|(picture, _)| picture);
+        pictures.any(|picture| picture.name == name && !picture.is_dark)
+    };
+    match images.iter().find(|(picture, _)| !has_light(&picture.name)) {
+        Some((picture, file)) => Err(format!(
+            "{} has no light version, named {}",
+            file.display(),
+            picture.name
+        )
+        .into()),
+        None => Ok(images),
+    }
+}
+
+fn picture(file: &Path) -> Result<Picture> {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let (name, density) = match stem.rsplit_once('@') {
+        Some((name, "2x")) => (name, 2),
+        Some((name, "3x")) => (name, 3),
+        _ => (&*stem, 1),
+    };
+    if !is_simple(name) {
+        return Err(format!("a valid image: {} {SIMPLE}", file.display()).into());
+    }
+    let light = name.strip_suffix("-dark");
+    Ok(Picture {
+        name: light.unwrap_or(name).into(),
+        density,
+        is_dark: light.is_some(),
+    })
+}
+
+const SIMPLE: &str = "needs a name with only letters, digits and hyphens";
+
+fn is_simple(name: &str) -> bool {
+    name.chars()
+        .all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter))
 }
 
 pub fn fonts(app: &App) -> Result<Vec<Font>> {
@@ -65,11 +124,8 @@ pub fn icons(app: &App) -> Result<Vec<Icon>> {
 fn icon(file: PathBuf) -> Result<Icon> {
     let wrong = |problem: &dyn Display| format!("a valid icon: {} {problem}", file.display());
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
-    if !name
-        .chars()
-        .all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter))
-    {
-        return Err(wrong(&"needs a name with only letters, digits and hyphens").into());
+    if !is_simple(&name) {
+        return Err(wrong(&SIMPLE).into());
     }
     let tree = Tree::from_data(
         &fs::read(&file)?,

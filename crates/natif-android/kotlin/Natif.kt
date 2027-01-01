@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.*
+import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -13,6 +14,7 @@ object Natif {
     var tab by mutableIntStateOf(0)
     var theme by mutableStateOf(JSONObject())
     var panel by mutableStateOf<Node?>(null)
+    var error by mutableStateOf<String?>(null)
     private val nodes = HashMap<Int, Node>()
     private val main = Handler(Looper.getMainLooper())
 
@@ -28,6 +30,9 @@ object Natif {
     @JvmStatic external fun chosen(id: Int, index: Int)
     @JvmStatic external fun slid(id: Int, value: Double)
     @JvmStatic external fun replied(id: Int, ok: Boolean, text: ByteArray)
+    @JvmStatic external fun happened(id: Int, ok: Boolean, text: ByteArray)
+    @JvmStatic private external fun woken(id: Int)
+    @JvmStatic private external fun work(work: ByteArray): ByteArray
     @JvmStatic private external fun row(list: Int, index: Int): Int
     @JvmStatic private external fun freeRow(row: Int)
     @JvmStatic private external fun popped()
@@ -87,6 +92,14 @@ object Natif {
         freeRow(row.id)
     }
 
+    @JvmStatic fun stop(text: ByteArray) {
+        error = text.decodeToString()
+    }
+
+    @JvmStatic fun wake(id: Int) {
+        main.post { woken(id) }
+    }
+
     @JvmStatic fun apply(batch: ByteArray) {
         JSONArray(batch.decodeToString()).items<Any>().forEach { op ->
             if (op is JSONObject) op.entry(::apply) else apply(op as String, op)
@@ -125,6 +138,14 @@ object Natif {
             "Ask" -> Device.ask(items[0] as Int, items[1] as String)
             "Photo" -> Device.photo(items[0] as Int, items[1] as String)
             "Locate" -> Device.locate(data as Int)
+            "Wait" -> main.postDelayed({ replied(items[0] as Int, true, ByteArray(0)) }, (items[1] as Number).toLong())
+            "Work" -> thread {
+                val result = work(items[1].toString().encodeToByteArray())
+                main.post { replied(items[0] as Int, true, result) }
+            }
+            "Call" -> Native.call(items[0] as Int, items[1] as String, items[2] as String)
+            "Listen" -> Native.listen(items[0] as Int, items[1] as String, items[2] as String)
+            "Unlisten" -> Native.stop(data as Int)
             "Fetch" -> Network.fetch(items[1] as JSONObject) { status, body ->
                 main.post { fetched(items[0] as Int, status, body) }
             }

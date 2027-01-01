@@ -1,9 +1,11 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Lines, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::thread::{self, sleep};
+use std::time::{Duration, SystemTime};
 
 use image::{Rgba, RgbaImage};
 
@@ -36,6 +38,7 @@ impl Project {
             "tools/xcrun",
             "tools/xcodebuild",
             "tools/sw_vers",
+            "tools/open",
             "java/bin/java",
             "sdk/platform-tools/adb",
         ] {
@@ -74,8 +77,10 @@ crate-type = ["lib", "cdylib"]
 
     fn command(&self, args: &[&str]) -> Command {
         let path = std::env::var("PATH").unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_natif-cli-test"));
+        let mut command = Command::new("sh");
         command
+            .args(["-c", "exec \"$0\" \"$@\" 2>&1"])
+            .arg(env!("CARGO_BIN_EXE_natif-cli-test"))
             .args(args)
             .env("CARGO_MANIFEST_DIR", &self.0)
             .env("PATH", format!("{}:{path}", self.0.join("tools").display()))
@@ -83,21 +88,26 @@ crate-type = ["lib", "cdylib"]
             .env("TOOLS", tools())
             .env("JAVA_HOME", self.0.join("java"))
             .env("ANDROID_HOME", self.0.join("sdk"))
-            .env_remove("NATIF_BUILD");
+            .env_remove("NATIF_BUILD")
+            .env_remove("DEVICE");
         command
     }
 
     #[track_caller]
     fn run(&self, args: &[&str]) {
         let output = self.command(args).output().unwrap();
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{error}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{text}");
+    }
+
+    fn launch(&self, args: &[&str]) -> Launch {
+        Launch::new(&mut self.command(args))
     }
 
     #[track_caller]
     fn expect_error(&self, args: &[&str], message: &str) {
         let output = self.command(args).output().unwrap();
-        let error = String::from_utf8_lossy(&output.stderr);
+        let error = String::from_utf8_lossy(&output.stdout);
         assert!(!output.status.success(), "the command worked");
         assert!(error.contains(message), "{message:?} is not in {error}");
     }
@@ -128,6 +138,43 @@ fn default_icon() -> RgbaImage {
     image::open(file).unwrap().to_rgba8()
 }
 
+struct Launch {
+    process: Child,
+    output: Lines<BufReader<ChildStdout>>,
+}
+
+impl Drop for Launch {
+    fn drop(&mut self) {
+        drop(self.process.stdin.take());
+        let _ = self.process.wait();
+    }
+}
+
+impl Launch {
+    fn new(command: &mut Command) -> Self {
+        let mut process = command
+            .env("STOP_WITH_INPUT", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(process.stdout.take().unwrap()).lines();
+        Self { process, output }
+    }
+
+    #[track_caller]
+    fn wait(&mut self, text: &str) {
+        let mut printed = String::new();
+        while !printed.contains(text) {
+            let line = self.output.next();
+            let line = line.unwrap_or_else(|| panic!("{text:?} is not in {printed}"));
+            printed += &(line.unwrap() + "\n");
+        }
+    }
+}
+
+const WATCHING: &str = "Watching for changes";
+
 const ANDROID: &str = "target/android/projects/notes/debug";
 
 #[test]
@@ -139,7 +186,7 @@ id = "com.a.notes"
 icon = "i.png"
 android.libraries = ['a"$b']"#,
     );
-    project.run(&["android"]);
+    project.launch(&["android"]).wait(WATCHING);
     let gradle = format!("{ANDROID}/build.gradle.kts");
     project.expect(&gradle, r#"namespace = "com.a.notes""#);
     project.expect(&gradle, "versionCode = 1\n");
@@ -167,6 +214,50 @@ fn wrong_settings_are_reported() {
 }
 
 #[test]
+fn shipped_images_have_densities_and_a_dark_version() {
+    let project = Project::new("images", SETTINGS);
+    project.change_icon();
+    fs::create_dir(project.0.join("assets/images")).unwrap();
+    let add = |name: &str| fs::write(project.0.join("assets/images").join(name), name).unwrap();
+    ["logo.png", "logo@3x.webp", "logo-dark@2x.jpg"]
+        .into_iter()
+        .for_each(add);
+    let mut launch = project.launch(&["android"]);
+    launch.wait(WATCHING);
+    project.run(&["build", "ios", "--unsigned"]);
+    project.run(&["build", "web"]);
+    let app = "target/dist/notes/ios/Payload/notes.app/images";
+    for (file, text) in [
+        (
+            &*format!("{ANDROID}/res/drawable-mdpi/image_0.png"),
+            "logo.png",
+        ),
+        (
+            &format!("{ANDROID}/res/drawable-xxhdpi/image_0.webp"),
+            "logo@3x.webp",
+        ),
+        (
+            &format!("{ANDROID}/res/drawable-night-xhdpi/image_0.jpg"),
+            "logo-dark@2x.jpg",
+        ),
+        (
+            &format!("{ANDROID}/kotlin/Assets.kt"),
+            r#""logo" to com.a.notes.R.drawable.image_0"#,
+        ),
+        (&format!("{app}/logo@3x"), "logo@3x.webp"),
+        (&format!("{app}/logo@2x-dark"), "logo-dark@2x.jpg"),
+        (
+            "target/dist/notes/web/index.html",
+            r#""dark":{"2x":"/assets/images/logo-dark@2x-"#,
+        ),
+    ] {
+        project.expect(file, text);
+    }
+    add("logo@3x.png");
+    launch.wait("are the same image");
+}
+
+#[test]
 fn an_svg_becomes_an_android_drawable() {
     let project = Project::new("drawable", SETTINGS);
     let icon = |size: &str| {
@@ -176,12 +267,13 @@ fn an_svg_becomes_an_android_drawable() {
         fs::write(project.0.join("assets/icons/line.svg"), svg).unwrap();
     };
     icon("24 24");
-    project.run(&["android"]);
+    let mut launch = project.launch(&["android"]);
+    launch.wait(WATCHING);
     let drawable = format!("{ANDROID}/res/drawable/icon_0.xml");
     project.expect(&drawable, "M2,2L10,2");
     project.expect(&drawable, r#"strokeWidth="2""#);
     icon("24 12");
-    project.expect_error(&["android"], "not square");
+    launch.wait("not square");
 }
 
 #[test]
@@ -208,15 +300,8 @@ fn the_app_icon_is_checked_and_resized() {
 }
 
 struct Server {
-    process: Child,
+    launch: Launch,
     port: u16,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
 }
 
 impl Server {
@@ -224,19 +309,10 @@ impl Server {
         let free = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = free.local_addr().unwrap().port();
         drop(free);
-        let process = project
-            .command(&["web"])
-            .env("PORT", port.to_string())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut server = Self { process, port };
-        let output = BufReader::new(server.process.stdout.take().unwrap());
-        let ready = output
-            .lines()
-            .any(|line| line.unwrap().starts_with("Open http"));
-        assert!(ready, "the server did not start");
-        server
+        let mut command = project.command(&["web"]);
+        let mut launch = Launch::new(command.env("PORT", port.to_string()));
+        launch.wait(WATCHING);
+        Self { launch, port }
     }
 
     fn get(&self, path: &str, accept: &str) -> String {
@@ -277,6 +353,144 @@ fn the_server_finds_files_and_falls_back_for_pages() {
 }
 
 #[test]
+fn a_change_reloads_the_page_and_an_error_is_reported() {
+    let project = Project::new("watch", SETTINGS);
+    let code = project.0.join("src/lib.rs");
+    let mut server = Server::start(&project);
+    fs::write(&code, "broken").unwrap();
+    server.launch.wait("the code is broken");
+    server.launch.wait(WATCHING);
+
+    thread::scope(|scope| {
+        let page = scope.spawn(|| server.get("/natif/reload", "*/*"));
+        while !page.is_finished() {
+            fs::write(&code, format!("// {:?}", SystemTime::now())).unwrap();
+            sleep(Duration::from_secs(1));
+        }
+        assert!(page.join().unwrap().starts_with("HTTP/1.1 204"));
+    });
+
+    project.settings("");
+    server.launch.wait("missing field `name`");
+}
+
+#[test]
+fn a_device_is_chosen_by_name() {
+    let project = Project::new("devices", SETTINGS);
+    let mut list = project.launch(&["devices"]);
+    for name in ["iPhone 17", "My iPhone", "Pixel 9"] {
+        list.wait(name);
+    }
+    project.expect_error(&["ios", "Nokia"], "no device is named Nokia");
+    project.launch(&["ios"]).wait("launched on simulator-id");
+    project
+        .launch(&["android", "Pixel 9"])
+        .wait("launched on pixel-id");
+
+    project.expect_error(&["ios", "My iPhone"], "set team");
+    project.settings(&format!("{SETTINGS}\nteam = \"TEAM\""));
+    let mut phone = project.launch(&["ios", "My iPhone"]);
+    phone.wait("signed by TEAM for phone-id");
+    phone.wait("launched on phone-id");
+}
+
+impl Project {
+    fn write(&self, file: &str, text: &str) {
+        let file = self.0.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    fn extension(&self, name: &str, settings: &str) {
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nedition = \"2024\"\n[package.metadata.natif]\n{settings}"
+        );
+        self.write(&format!("{name}/Cargo.toml"), &manifest);
+        self.write(&format!("{name}/src/lib.rs"), "");
+        let space = name.replace('-', "_");
+        for (file, code) in [
+            ("ios/Start.swift", "swift".to_string()),
+            ("android/Start.kt", format!("package test.{space}\n")),
+            ("android/AndroidManifest.xml", "<manifest />".into()),
+            ("web/start.js", "js".into()),
+        ] {
+            self.write(&format!("{name}/src/native/{file}"), &code);
+        }
+    }
+}
+
+#[test]
+fn extensions_bring_their_code_and_settings() {
+    let app = |settings: &str| {
+        format!(
+            "{SETTINGS}\n{settings}\n[dependencies]\nmaps = {{ path = \"maps\" }}\nblue-tooth = {{ path = \"blue-tooth\" }}"
+        )
+    };
+    let project = Project::new("extensions", SETTINGS);
+    project.change_icon();
+    project.write("maps/key.json", "key");
+    project.extension(
+        "maps",
+        r#"permissions.location = "Show the map"
+ios.plist = { UIBackgroundModes = ["location"], MapKey = "one" }
+ios.entitlements = { "com.apple.developer.maps" = true }
+ios.files = { "Map.json" = "key.json" }
+android.plugins = [{ id = "maps", version = "1.0" }]
+android.files = { "key.json" = "key.json" }
+web.files = { "map.json" = "key.json" }"#,
+    );
+    project.extension(
+        "blue-tooth",
+        "ios.plist = { UIBackgroundModes = [\"audio\"], MapKey = \"two\" }",
+    );
+
+    project.settings(&app(""));
+    project.expect_error(&["build", "web"], "different values to ios/plist/MapKey");
+    project.settings(&app("ios.plist = { MapKey = \"mine\" }"));
+    project.run(&["build", "web"]);
+    project.run(&["build", "ios", "--unsigned"]);
+    project.launch(&["android"]).wait(WATCHING);
+
+    project.expect("target/dist/notes/web/map.json", "key");
+    let page = "target/dist/notes/web/index.html";
+    project.expect(page, r#"of ["/assets/components/blue-tooth/start-"#);
+
+    let bundle = "target/dist/notes/ios/Payload/notes.app";
+    project.expect(&format!("{bundle}/Map.json"), "key");
+    let info = plist::Value::from_file(project.0.join(bundle).join("Info.plist")).unwrap();
+    let info = info.as_dictionary().unwrap();
+    assert_eq!(info["UIBackgroundModes"].as_array().unwrap().len(), 2);
+    assert_eq!(info["MapKey"].as_string(), Some("mine"));
+    let start = "target/ios/modules/notes/Start.swift";
+    project.expect(start, "Extension_blue_tooth.start(Native.shared)");
+
+    let gradle = format!("{ANDROID}/build.gradle.kts");
+    project.expect(&gradle, r#"id("maps") version "1.0""#);
+    project.expect(&gradle, r#"addStaticManifestFile("manifests/maps.xml")"#);
+    project.expect(&format!("{ANDROID}/src/debug/key.json"), "key");
+    let packages = format!("{ANDROID}/kotlin/Packages.kt");
+    project.expect(&packages, "test.blue_tooth.start(native)");
+
+    for (settings, message) in [
+        (
+            "ios.plist = { MapKey = \"\", CFBundleName = \"a\" }",
+            "natif already sets CFBundleName",
+        ),
+        (
+            "ios.plist = { MapKey = \"\" }\nios.files = { \"Info.plist\" = \"i.png\" }",
+            "Info.plist is already made by natif",
+        ),
+        (
+            "ios.plist = { MapKey = \"\" }\nandroid.plugins = [{ id = \"maps\", version = \"2.0\" }]",
+            "maps is needed in two versions",
+        ),
+    ] {
+        project.settings(&app(settings));
+        project.expect_error(&["build", "ios", "--unsigned"], message);
+    }
+}
+
+#[test]
 fn the_published_site_has_its_files_and_links() {
     let settings = r#"name = "Notes"
 id = "com.a.notes"
@@ -302,7 +516,7 @@ fingerprints = ["AA:BB"]"#;
     for text in [
         r#"font-family: "Young Serif"; font-weight: 400; font-style: normal"#,
         "--icon-filter: url(/assets/icons/filter-",
-        r#"<script type="module" src="/assets/components/video-"#,
+        r#"<script type="module" src="/assets/components/notes/video-"#,
     ] {
         project.expect(&format!("{site}/index.html"), text);
     }

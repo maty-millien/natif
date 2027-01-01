@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -95,6 +96,7 @@ class Style(private val json: JSONObject = JSONObject()) : Cloneable {
     val family = json.text("family")
     val textSize = number("text_size")
     val animate = number("animate")?.toInt()
+    val fit = json.text("fit")
     var gradient = json.optJSONObject("gradient")?.let(::Gradient)
         private set
     var opacity = number("opacity") ?: 1f
@@ -155,6 +157,8 @@ class Node(val id: Int, val kind: String) {
     val field = TextFieldState()
     val list = LazyListState()
     val scroll = ScrollState(0)
+    val heights = HashMap<Long, Int>()
+    var content: LayoutCoordinates? = null
     var shown = false
     var motion by mutableFloatStateOf(1f)
     private var old = Style()
@@ -170,7 +174,10 @@ class Node(val id: Int, val kind: String) {
         val target = style ?: Style()
         return if (motion == 1f) target else target.after(old, motion, still)
     }
-    val fills: Boolean get() = kind == "List" || kind in setOf("Col", "Layers") && children.any { it.fills }
+    val page: Node get() = parent?.page ?: this
+    val flows get() = page.props["Scrolls"] != false
+    val hasList: Boolean get() = kind == "List" || kind in setOf("Col", "Row", "Layers") && children.any { it.hasList }
+    val fills get() = hasList && !flows
 
     fun set(prop: String, value: Any) {
         val style = if (prop == "Style" || prop == "Enter") Style(value as JSONObject) else null

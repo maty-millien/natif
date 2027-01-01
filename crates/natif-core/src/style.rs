@@ -2,10 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::protocol::{
-    self, Align, Direction, Edges, Font, Gradient, Justify, Place, Rgb, Shadow, Theme, Weight,
+    self, Align, Direction, Edges, Fit, Font, Gradient, Justify, Place, Rgb, Shadow, Theme, Weight,
 };
 use crate::runtime::{State, detached, state};
-use crate::view::{Element, Grid, Spaced, Stack, Value};
+use crate::view::{Element, Grid, Image, Spaced, Stack, Value};
 
 thread_local! {
     static THEME: Cell<Theme> = const { Cell::new(Theme::DEFAULT) };
@@ -194,6 +194,7 @@ fields! {
     rotate: f32,
     offset: (f32, f32),
     animate: u32,
+    fit: Fit,
 }
 
 macro_rules! settings {
@@ -268,6 +269,11 @@ settings! {
 }
 
 settings! {
+    [Element<Image>]
+    fit(fit: Fit) => fit: fit;
+}
+
+settings! {
     [Element<Grid>]
     columns(count: u32) => columns: count;
 }
@@ -317,6 +323,7 @@ impl From<Style> for protocol::Style {
             rotate: style.rotate,
             offset: style.offset,
             animate: style.animate,
+            fit: style.fit,
         }
     }
 }

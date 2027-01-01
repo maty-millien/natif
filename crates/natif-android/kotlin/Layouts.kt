@@ -7,7 +7,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ColView(children: List<Node>, style: Style, modifier: Modifier, gutter: Modifier = Modifier) {
@@ -29,11 +31,11 @@ internal fun ColView(children: List<Node>, style: Style, modifier: Modifier, gut
                 val own = child.style
                 val grow = if (own?.grow == true || child.fills) Modifier.weight(1f) else Modifier
                 val width = when {
-                    child.kind in rigid || own?.width != null -> Modifier
+                    child.kind in rigid || own?.width != null || own?.fit == "Natural" -> Modifier
                     stretch -> Modifier.widthIn(max = own?.maxWidth ?: Dp.Unspecified).fillMaxWidth()
                     else -> natural(child)
                 }
-                NodeView(child, grow.then(if (child.fills) Modifier else gutter).then(width))
+                NodeView(child, grow.then(if (child.fills && child.kind != "Row") Modifier else gutter).then(width))
             }
         }
     }
@@ -72,6 +74,7 @@ internal fun RowView(children: List<Node>, style: Style, modifier: Modifier) {
         val width = max(used, limits.minWidth)
         val height = max(cells.maxOfOrNull { it.height } ?: 0, limits.minHeight)
         val spare = width - used
+        val align = style.align ?: if (children.any { it.hasList }) "Start" else "Center"
         layout(width, height) {
             var x = when (style.justify) {
                 "Center" -> spare / 2
@@ -79,7 +82,7 @@ internal fun RowView(children: List<Node>, style: Style, modifier: Modifier) {
                 else -> 0
             }
             cells.forEach { cell ->
-                val y = when (style.align) {
+                val y = when (align) {
                     "Start", "Stretch" -> 0
                     "End" -> height - cell.height
                     else -> (height - cell.height) / 2
@@ -92,7 +95,7 @@ internal fun RowView(children: List<Node>, style: Style, modifier: Modifier) {
 }
 
 private fun widths(nodes: List<Node>, items: List<Measurable>, room: Int, bounded: Boolean): List<Int> {
-    val growing = nodes.indices.filter { bounded && nodes[it].style?.grow == true }.toSet()
+    val growing = nodes.indices.filter { bounded && (nodes[it].style?.grow == true || nodes[it].hasList) }.toSet()
     val widths = items.mapIndexed { index, item ->
         if (index in growing) 0 else item.maxIntrinsicWidth(Constraints.Infinity)
     }.toMutableList()
@@ -132,6 +135,47 @@ internal fun GridView(children: List<Node>, style: Style, modifier: Modifier) {
                 y += row.maxOf { it.height } + gap
             }
         }
+    }
+}
+
+internal object ListSize : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val list = measurable.measure(constraints)
+        return layout(list.width, list.height) { list.place(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = 320.dp.roundToPx()
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = 320.dp.roundToPx()
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
+}
+
+@Composable
+internal fun FlowingList(list: Node, modifier: Modifier) {
+    val page = list.page
+    val heights = list.heights
+    var top by remember { mutableStateOf<Int?>(null) }
+    val placed = Modifier.onGloballyPositioned { top = page.content?.localPositionOf(it)?.y?.roundToInt() }
+    SubcomposeLayout(modifier.then(placed)) { limits ->
+        val side = 16.dp.roundToPx()
+        val width = Constraints.fixedWidth(limits.maxWidth + 2 * side)
+        val typical = if (heights.isEmpty()) 56.dp.roundToPx() else heights.values.average().roundToInt()
+        val window = page.scroll.viewportSize
+        val near = top?.let { page.scroll.value - it }?.let { it - window / 2..it + window * 3 / 2 }
+        var end = 0
+        val rows = list.keys.mapIndexedNotNull { index, key ->
+            val start = end
+            val height = heights[key] ?: typical
+            val row = if (near != null && start <= near.last && start + height >= near.first) {
+                subcompose(key) { ListRow(list, key, index) }.firstOrNull()?.measure(width)
+            } else {
+                null
+            }
+            if (row != null) heights[key] = row.height
+            end += row?.height ?: height
+            row?.let { start to it }
+        }
+        layout(limits.maxWidth, end) { rows.forEach { (start, row) -> row.placeRelative(-side, start) } }
     }
 }
 

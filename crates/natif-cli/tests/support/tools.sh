@@ -9,14 +9,20 @@ after() {
 }
 
 case "$(basename "$0") ${1:-}" in
-"cargo metadata")
-  exec "$REAL_CARGO" "$@"
+"cargo metadata" | "cargo tree")
+  RUSTC="${REAL_CARGO%cargo}rustc" exec "$REAL_CARGO" "$@"
+  ;;
+"cargo build")
+  if grep -q broken src/lib.rs; then
+    echo "the code is broken"
+    exit 1
+  fi
   ;;
 "cargo rustc")
-  built="$CARGO_TARGET_DIR/$(after --target "$@")/release"
-  mkdir -p "$built/notes.dSYM"
-  echo library >"$built/libnotes_app.so"
-  echo binary >"$built/notes"
+  built="$CARGO_TARGET_DIR/$(after --target "$@")"
+  mkdir -p "$built/release/notes.dSYM" "$built/debug"
+  echo library >"$built/release/libnotes_app.so"
+  echo binary | tee "$built/release/notes" >"$built/debug/notes"
   ;;
 "cargo pkgid")
   echo "wasm-bindgen@0.2.0"
@@ -38,6 +44,35 @@ case "$(basename "$0") ${1:-}" in
   ;;
 "xcrun actool")
   echo '<plist version="1.0"><dict/></plist>' >"$(after --output-partial-info-plist "$@")"
+  ;;
+"xcrun simctl")
+  case "$2" in
+  list) echo '{"devices":{"iOS-26":[{"name":"iPhone 17","udid":"simulator-id","state":"Booted"}]}}' ;;
+  launch) echo "launched on $5" ;;
+  esac
+  ;;
+"xcrun devicectl")
+  case "$2 $3" in
+  "list devices")
+    echo '{"result":{"devices":[{"hardwareProperties":{"reality":"physical","platform":"iOS","udid":"phone-id"},"connectionProperties":{"pairingState":"paired"},"deviceProperties":{"name":"My iPhone"}}]}}'
+    ;;
+  "device process") echo "launched on $(after --device "$@")" ;;
+  esac
+  ;;
+"adb devices")
+  printf 'List of devices attached\npixel-id\tdevice\n'
+  ;;
+"adb -s")
+  case "$*" in
+  *getprop\ ro.product.model) echo "Pixel 9" ;;
+  *"am start"*) echo "launched on $2" ;;
+  esac
+  ;;
+"open "*) ;;
+"xcodebuild -quiet")
+  case "$*" in
+  *DEVELOPMENT_TEAM=*) echo "signed by $(echo "$*" | sed 's/.*DEVELOPMENT_TEAM=\([^ ]*\).*/\1/') for $(after -destination "$@" | cut -d= -f2)" ;;
+  esac
   ;;
 "xcrun "*)
   echo 26.0

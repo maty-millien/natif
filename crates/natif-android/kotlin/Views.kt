@@ -1,5 +1,6 @@
 package dev.natif
 
+import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -14,9 +15,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -26,6 +32,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import kotlin.math.roundToInt
 
 private fun Modifier.tap(node: Node) = clickable(role = Role.Button) { Natif.tap(node.id) }
 
@@ -94,16 +102,49 @@ internal fun NodeView(node: Node, outer: Modifier, tappable: Boolean = node.tapp
         "Select" -> SelectView(node, style, sized)
         "Date" -> DateView(node, style, sized)
         "Native" -> NativeView(node, if (style.height == null) box.height(200.dp) else box)
-        "Image" -> AsyncImage(
-            node.props["Source"],
-            null,
-            box.background(MaterialTheme.colorScheme.surfaceVariant),
-            contentScale = ContentScale.Crop,
-        )
+        "Image" -> ImageView(node.props["Source"] as String, style, box)
         "Icon" -> Icon(icon(node.icon!!), null, box, style.color?.now() ?: LocalContentColor.current)
         "Spinner" -> CircularProgressIndicator(sized, style.color?.now() ?: MaterialTheme.colorScheme.primary)
         "List" -> ListView(node, sized)
     }
+}
+
+@Composable
+private fun ImageView(source: String, style: Style, modifier: Modifier) {
+    val context = LocalContext.current
+    val inside = style.fit == "Inside"
+    val natural = style.fit == "Natural"
+    val scale = if (inside) ContentScale.Fit else if (natural) ContentScale.None else ContentScale.Crop
+    if (source.startsWith("asset:")) {
+        val name = source.removePrefix("asset:")
+        val image = remember(name) {
+            images[name]?.let { BitmapFactory.decodeResource(context.resources, it) }?.asImageBitmap()
+        }
+        if (image != null) {
+            val room = if (inside) modifier.ratio(image.width.toFloat() / image.height) else modifier
+            return Image(image, null, room, contentScale = scale)
+        }
+        LaunchedEffect(name) {
+            Log.e("natif", "No image is named $name in assets/images. Write the name without its end, such as .png or @2x")
+        }
+        return Box(modifier)
+    }
+    var size by remember(source) { mutableStateOf(Size.Unspecified) }
+    val waiting = if (style.fit in setOf(null, "Fill")) modifier.background(MaterialTheme.colorScheme.surfaceVariant) else modifier
+    AsyncImage(
+        if (natural) ImageRequest.Builder(context).data(source).size(coil3.size.Size.ORIGINAL).build() else source,
+        null,
+        if (inside && size.isSpecified) waiting.ratio(size.width / size.height) else waiting,
+        onSuccess = { size = it.painter.intrinsicSize },
+        contentScale = if (natural) FixedScale(LocalDensity.current.density) else scale,
+    )
+}
+
+private fun Modifier.ratio(ratio: Float) = layout { image, limits ->
+    val height = (limits.maxWidth / ratio).roundToInt().coerceIn(limits.minHeight, limits.maxHeight)
+    val room = if (limits.hasFixedWidth) limits.copy(minHeight = height, maxHeight = height) else limits
+    val placed = image.measure(room)
+    layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
 @Composable
@@ -171,7 +212,7 @@ private fun ButtonView(node: Node, style: Style, modifier: Modifier) {
 @Composable
 private fun NativeView(node: Node, modifier: Modifier) {
     val name = node.props["Native"] as String
-    val component = components[name]
+    val component = Native.components[name]
     if (component == null) {
         LaunchedEffect(name) { Log.e("natif", "No native component is named $name in src/native/android/*.kt") }
         Box(modifier)
@@ -193,16 +234,20 @@ private class LiveRow(val list: Node, val key: Long, index: Int) : RememberObser
 @Composable
 private fun ListView(list: Node, modifier: Modifier) {
     val keys = list.keys
-    LazyColumn(modifier.fillMaxSize(), list.list) {
-        items(keys.size, { keys[it] }) { index ->
-            val row = remember { LiveRow(list, keys[index], index) }.node ?: return@items
-            val tap = if (row.tappable) Modifier.tap(row) else Modifier
-            Column(Modifier.animateItem().then(tap)) {
-                Box(Modifier.heightIn(min = 56.dp).padding(16.dp, 12.dp), Alignment.CenterStart) {
-                    NodeView(row, Modifier.fillMaxWidth(), tappable = false)
-                }
-                HorizontalDivider()
-            }
+    val sized = modifier.then(ListSize)
+    if (list.flows) return FlowingList(list, sized)
+    LazyColumn(sized.fillMaxSize(), list.list) {
+        items(keys.size, { keys[it] }) { ListRow(list, keys[it], it, Modifier.animateItem()) }
+    }
+}
+
+@Composable
+internal fun ListRow(list: Node, key: Long, index: Int, modifier: Modifier = Modifier) {
+    val row = remember { LiveRow(list, key, index) }.node ?: return
+    Column(if (row.tappable) modifier.tap(row) else modifier) {
+        Box(Modifier.heightIn(min = 56.dp).padding(16.dp, 12.dp), Alignment.CenterStart) {
+            NodeView(row, Modifier.fillMaxWidth(), tappable = false)
         }
+        HorizontalDivider()
     }
 }

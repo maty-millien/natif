@@ -29,6 +29,36 @@
         input.click();
       });
 
+      const worker = URL.createObjectURL(new Blob([
+        'import { initSync, work } from "' + location.origin + '{{script}}";',
+        'for (const level of ["info", "warn", "error"]) console[level] = (text) => postMessage([level, text]);',
+        "onmessage = ({ data: [module, input] }) => { initSync({ module }); postMessage(work(input)); };",
+      ], { type: "text/javascript" }));
+
+      const functions = new Map();
+      const sources = new Map();
+      const stops = new Map();
+      const add = (map) => (name, action) => {
+        if (map.has(name)) throw new Error("Two native functions or events are named " + name);
+        map.set(name, action);
+      };
+      const find = (map, name) => {
+        if (!map.has(name)) throw new Error("No native function or event is named " + name);
+        return map.get(name);
+      };
+      const message = (error) => error?.message || String(error);
+
+      const images = {{images}};
+      const dark = matchMedia("(prefers-color-scheme: dark)");
+      const show_image = (node) => {
+        const name = node.dataset.image;
+        const image = images[name];
+        if (!image) console.error("No image is named " + name + " in assets/images. Write the name without its end, such as .png or @2x");
+        const files = Object.entries((dark.matches && image?.dark) || image?.light || {});
+        node.srcset = files.map(([density, address]) => address + " " + density).join(", ");
+      };
+      dark.addEventListener("change", () => document.querySelectorAll("img[data-image]").forEach(show_image));
+
       window.natif = {
         async ask(permission) {
           if (permission === "Camera") return record("camera", { video: true });
@@ -73,6 +103,44 @@
           return new Blob([...parts, "--" + boundary + "--\r\n"], { type: "multipart/form-data; boundary=" + boundary });
         },
 
+        wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+
+        compute: (module, input) => new Promise((resolve, reject) => {
+          const thread = new Worker(worker, { type: "module" });
+          const end = (settle, value) => { thread.terminate(); settle(value); };
+          thread.onmessage = ({ data }) => Array.isArray(data) ? console[data[0]](data[1]) : end(resolve, data);
+          thread.onerror = ({ message }) => end(reject, message);
+          thread.postMessage([module, input]);
+        }),
+
+        async call(name, input) {
+          try {
+            return JSON.stringify(await find(functions, name)(JSON.parse(input)) ?? null);
+          } catch (error) {
+            throw message(error);
+          }
+        },
+
+        listen_native(id, name, input, happened) {
+          const send = (event) => {
+            try {
+              happened(id, true, JSON.stringify(event ?? null));
+            } catch (error) {
+              happened(id, false, message(error));
+            }
+          };
+          try {
+            stops.set(id, find(sources, name)(JSON.parse(input), send));
+          } catch (error) {
+            happened(id, false, message(error));
+          }
+        },
+
+        stop(id) {
+          stops.get(id)?.();
+          stops.delete(id);
+        },
+
         enter: (node, css) => queueMicrotask(() => {
           const { style } = document.createElement("div");
           style.cssText = css;
@@ -88,10 +156,15 @@
           const known = [...document.fonts].some((font) => font.family.replaceAll('"', "") === family);
           if (!known) console.error('No font of the app is named "' + family + '"');
         },
+
+        show_image,
       };
 
       const wasm = fetch("{{wasm}}");
       const { default: start } = await import("{{script}}");
+      for (const address of {{starts}}) {
+        await (await import(address)).default({ function: add(functions), events: add(sources) });
+      }
       start({ module_or_path: wasm });
     </script>
     <style>
@@ -124,6 +197,7 @@
 
       p { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; -webkit-box-orient: vertical; }
       img { max-width: 100%; object-fit: cover; background: var(--border); }
+      img[data-image] { background: none; }
       i { display: flex; flex: none; width: 24px; height: 24px; }
       svg { width: 100%; height: 100%; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
       b { width: 100%; height: 100%; background: currentColor; mask: center / contain no-repeat; }
@@ -158,7 +232,12 @@
       .layers > [data-place$=End] { margin-inline-end: 0 !important; }
       .native { display: block; height: 200px; }
 
-      ul { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -16px -16px; padding: 0; list-style: none; }
+      ul { margin: 0 -16px; padding: 0; list-style: none; }
+      .fixed ul { flex: 1; min-height: 0; overflow-y: auto; margin-bottom: -16px; }
+      .fixed main :is(.col, .row, .layers):has(ul) { flex: 1; min-height: 0; }
+      .row:has(ul) { align-items: start; }
+      .row > :is(ul, :has(ul)) { flex: 1; min-width: 0; }
+      .fixed .row > :is(ul, :has(ul)) { align-self: stretch; }
       li { padding: 12px 16px; border-bottom: 1px solid var(--border); }
       li:empty { height: 72px; }
 

@@ -5,8 +5,10 @@ use std::process::Command;
 use serde_json::json;
 
 use crate::app::{self, App};
+use crate::package::{self, add_files};
+use crate::server::Server;
 use crate::template::{fill, xml};
-use crate::{Result, assets, empty_folder, hash, icons, output, run, server};
+use crate::{Result, assets, empty_folder, hash, icons, output, run};
 
 pub const TARGET: &str = "wasm32-unknown-unknown";
 
@@ -21,10 +23,15 @@ const HEADERS: &str = "/*
   Content-Type: application/json
 ";
 
-pub fn launch(app: &App) -> Result {
+pub fn launcher(app: &App) -> Result<impl FnMut(&App) -> Result + use<>> {
     let site = app.root.join("target/web/site").join(&app.package);
-    make(app, &site, false)?;
-    server::serve(&site)
+    let server = Server::start(site.clone())?;
+    Ok(move |app: &App| {
+        make(app, &site, false)?;
+        add_files(&app.web.files, &site, &site)?;
+        server.reload();
+        Ok(())
+    })
 }
 
 pub fn build(app: &App) -> Result<PathBuf> {
@@ -33,6 +40,7 @@ pub fn build(app: &App) -> Result<PathBuf> {
     fs::write(site.join("_redirects"), "/* /index.html 200\n")?;
     fs::write(site.join("_headers"), HEADERS)?;
     links(app, &site.join(".well-known"))?;
+    add_files(&app.web.files, &site, &site)?;
     Ok(site)
 }
 
@@ -84,11 +92,15 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
 
     fs::write(site.join("manifest.webmanifest"), manifest(app)?)?;
     let mut head = String::from(r#"<link rel="manifest" href="/manifest.webmanifest" />"#);
+    if !release {
+        head += include_str!("../templates/development.html");
+    }
     if let Some(icon) = &app.icon {
         icons::web(icon, site)?;
         head += r#"<link rel="icon" type="image/png" href="/icon-32.png" /><link rel="apple-touch-icon" href="/icon-180.png" />"#;
     }
-    head += &components(app, &target_dir, &assets.join("components"), release)?;
+    let (tags, starts) = components(app, &target_dir, &assets.join("components"), release)?;
+    head += &tags;
     head += &fonts_and_icons(app, &assets)?;
     let page = fill(
         include_str!("../templates/index.html"),
@@ -97,43 +109,73 @@ fn make(app: &App, site: &Path, release: bool) -> Result {
             ("script", format!("/assets/{script}")),
             ("wasm", format!("/assets/{wasm}")),
             ("head", head),
+            ("starts", json!(starts).to_string()),
+            ("images", images(app, &assets.join("images"))?),
         ],
     )?;
     fs::write(site.join("index.html"), page)?;
     Ok(())
 }
 
-fn components(app: &App, target_dir: &Path, folder: &Path, release: bool) -> Result<String> {
-    let files = app.files("src/native/web", "js")?;
-    if files.is_empty() {
-        return Ok(String::new());
+fn components(
+    app: &App,
+    target_dir: &Path,
+    folder: &Path,
+    release: bool,
+) -> Result<(String, Vec<String>)> {
+    let mut files = vec![];
+    for package in &app.packages {
+        for file in package.files("web", "js")? {
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            files.push((format!("{}/{}", package.name, name.replace(' ', "-")), file));
+        }
     }
-    fs::create_dir_all(folder)?;
+    let (mut tags, mut starts) = (String::new(), vec![]);
+    if files.is_empty() {
+        return Ok((tags, starts));
+    }
     if app.web.packages.is_empty() {
-        for file in &files {
-            fs::copy(file, folder.join(hashed(file)?))?;
+        for (name, file) in &files {
+            let target = folder.join(name).with_file_name(hashed(file)?);
+            fs::create_dir_all(target.parent().unwrap_or(folder))?;
+            fs::copy(file, target)?;
         }
     } else {
         bundle(app, target_dir, &files, folder, release)?;
     }
-    let mut names = fs::read_dir(folder)?
-        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
-        .collect::<Result<Vec<_>>>()?;
-    names.sort();
-    let tag = |name: String| {
-        let address = format!("/assets/components/{}", xml(&name));
-        match Path::new(&name).extension()?.to_str()? {
-            "js" => Some(format!(
-                r#"<script type="module" src="{address}"></script>"#
-            )),
-            "css" => Some(format!(r#"<link rel="stylesheet" href="{address}" />"#)),
-            _ => None,
+    for package in &app.packages {
+        let folder = folder.join(&package.name);
+        for file in package::files(&folder, "css")? {
+            let address = address(&package.name, &file);
+            tags += &format!(r#"<link rel="stylesheet" href="{}" />"#, xml(&address));
         }
-    };
-    Ok(names.into_iter().filter_map(tag).collect())
+        for file in package::files(&folder, "js")? {
+            let address = address(&package.name, &file);
+            tags += &format!(r#"<script type="module" src="{}"></script>"#, xml(&address));
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            if name
+                .rsplit_once('-')
+                .is_some_and(|(name, _)| name == "start")
+            {
+                starts.push(address);
+            }
+        }
+    }
+    Ok((tags, starts))
 }
 
-fn bundle(app: &App, target_dir: &Path, files: &[PathBuf], out: &Path, release: bool) -> Result {
+fn address(package: &str, file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    format!("/assets/components/{package}/{name}")
+}
+
+fn bundle(
+    app: &App,
+    target_dir: &Path,
+    files: &[(String, PathBuf)],
+    out: &Path,
+    release: bool,
+) -> Result {
     let folder = target_dir.join("npm").join(&app.package);
     fs::create_dir_all(&folder)?;
     fs::write(folder.join("package.json"), r#"{"private":true}"#)?;
@@ -158,7 +200,7 @@ fn bundle(app: &App, target_dir: &Path, files: &[PathBuf], out: &Path, release: 
         ])
         .args([
             "--public-path=/assets/components",
-            "--entry-names=[name]-[hash]",
+            "--entry-names=[dir]/[name]-[hash]",
         ])
         .args([
             "--chunk-names=files/[name]-[hash]",
@@ -169,7 +211,11 @@ fn bundle(app: &App, target_dir: &Path, files: &[PathBuf], out: &Path, release: 
                 .map(|end| format!("--loader:.{end}=file")),
         )
         .arg(format!("--outdir={}", out.display()))
-        .args(files);
+        .args(
+            files
+                .iter()
+                .map(|(name, file)| format!("{name}={}", file.display())),
+        );
     if release {
         esbuild.arg("--minify");
     }
@@ -204,6 +250,19 @@ fn fonts_and_icons(app: &App, assets: &Path) -> Result<String> {
         );
     }
     Ok(format!("<style>{}</style>", rules.replace('<', "")))
+}
+
+fn images(app: &App, folder: &Path) -> Result<String> {
+    fs::create_dir_all(folder)?;
+    let mut images = json!({});
+    for (image, file) in assets::images(app)? {
+        let name = hashed(&file)?;
+        fs::copy(&file, folder.join(&name))?;
+        let kind = if image.is_dark { "dark" } else { "light" };
+        images[image.name][kind][format!("{}x", image.density)] =
+            format!("/assets/images/{name}").into();
+    }
+    Ok(images.to_string())
 }
 
 fn hashed(file: &Path) -> Result<String> {

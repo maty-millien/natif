@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     {{permissions}}
     <application
+        android:name="dev.natif.NatifApplication"
         android:label="{{name}}"
         {{icon}}
         android:theme="@style/Natif"

@@ -7,6 +7,7 @@ mod events;
 mod layout;
 mod list;
 mod modal;
+mod native;
 mod net;
 mod node;
 mod storage;
@@ -17,10 +18,12 @@ use std::cell::OnceCell;
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_foundation::{NSSet, NSString, NSURL, NSUserActivity, ns_string};
+use objc2_foundation::{NSDictionary, NSSet, NSString, NSURL, NSUserActivity, ns_string};
 use objc2_ui_kit::*;
 
-use app::{App, Ios};
+use natif_core::Level;
+
+use app::{App, Ios, app, later};
 
 unsafe extern "C" {
     fn NSLog(format: &NSString, ...);
@@ -35,17 +38,39 @@ fn log(message: &str) {
 }
 
 pub fn run<V: natif_core::View + 'static>(view: fn() -> V) {
-    std::panic::set_hook(Box::new(|info| {
-        log(&info.to_string());
-    }));
+    natif_core::report(|level, text| {
+        log(text);
+        if level == Level::Panic {
+            let text = text.to_string();
+            later(move || app().show_error(&text));
+        }
+    });
     START.with(|start| {
         start
             .set(Box::new(move || natif_core::start(Ios, view)))
             .ok()
     });
     Scene::class();
-    UIApplication::main(None, None, MainThreadMarker::new().unwrap());
+    let delegate = NSString::from_class(Delegate::class());
+    UIApplication::main(None, Some(&delegate), MainThreadMarker::new().unwrap());
 }
+
+define_class!(
+    #[unsafe(super(UIResponder))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "NatifDelegate"]
+    struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl UIApplicationDelegate for Delegate {
+        #[unsafe(method(application:didFinishLaunchingWithOptions:))]
+        fn launched(&self, _: &UIApplication, _: Option<&NSDictionary>) -> bool {
+            native::start();
+            true
+        }
+    }
+);
 
 define_class!(
     #[unsafe(super(UIResponder))]

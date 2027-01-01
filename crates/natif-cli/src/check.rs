@@ -12,15 +12,7 @@ pub fn tools(app: &App, platform: Platform, release: bool) -> Vec<String> {
         (Platform::Android, true) => vec![android::PHONE.0, android::COMPUTER.0],
         (Platform::Web, _) => vec![web::TARGET],
     };
-    for target in targets {
-        let library =
-            output(Command::new("rustc").args(["--print", "target-libdir", "--target", target]));
-        if !library.is_ok_and(|path| std::path::Path::new(path.trim()).is_dir()) {
-            problems.push(format!(
-                "Rust for {target}: run `rustup target add {target}`"
-            ));
-        }
-    }
+    problems.extend(targets.into_iter().filter_map(rust_problem));
     match platform {
         Platform::Ios if output(Command::new("xcodebuild").arg("-version")).is_err() => {
             problems.push("Xcode: install it from the App Store and open it once".into());
@@ -40,6 +32,13 @@ pub fn tools(app: &App, platform: Platform, release: bool) -> Vec<String> {
         _ => {}
     }
     problems
+}
+
+pub fn rust_problem(target: &str) -> Option<String> {
+    let library =
+        output(Command::new("rustc").args(["--print", "target-libdir", "--target", target]));
+    let is_installed = library.is_ok_and(|path| std::path::Path::new(path.trim()).is_dir());
+    (!is_installed).then(|| format!("Rust for {target}: run `rustup target add {target}`"))
 }
 
 pub fn publishing(app: &App, platform: Platform, signed: bool) -> Vec<String> {
@@ -97,10 +96,12 @@ fn unused(app: &App, platform: Platform) -> Option<String> {
         ),
         Platform::Web => ("web", "js", "packages", app.web.packages.is_empty()),
     };
-    let files = app
-        .files(&format!("src/native/{folder}"), extension)
-        .unwrap_or_default();
-    (!empty && files.is_empty()).then(|| {
+    let mut packages = app.packages.iter();
+    let has_files = packages.any(|package| {
+        let files = package.files(folder, extension);
+        files.is_ok_and(|files| !files.is_empty())
+    });
+    (!empty && !has_files).then(|| {
         format!("a file in src/native/{folder}/*.{extension}: without one, {setting} in [package.metadata.natif.{folder}] is unused")
     })
 }

@@ -1,4 +1,4 @@
-use natif_core::{Align, Direction, Font, Justify, Rgb, Shadow, Style, Theme, Weight};
+use natif_core::{Align, Direction, Fit, Font, Justify, Rgb, Shadow, Style, Theme, Weight};
 
 pub fn theme(theme: &Theme) -> String {
     let family = theme.family.map(family).unwrap_or_default();
@@ -43,6 +43,7 @@ pub fn css(style: &Style, is_button: bool) -> String {
         "flex",
         style.grow.then(|| "1 1 0;min-width:0;min-height:0".into()),
     );
+    add("object-fit", style.fit.map(fit));
     add("width", style.width.map(px));
     add("height", style.height.map(px));
     add("max-width", style.max_width.map(px));
@@ -125,6 +126,15 @@ fn direction(direction: Direction) -> String {
 fn color(color: Rgb) -> String {
     let Rgb { light, dark, alpha } = color;
     format!("light-dark(#{light:06x}{alpha:02x},#{dark:06x}{alpha:02x})")
+}
+
+fn fit(fit: Fit) -> String {
+    match fit {
+        Fit::Fill => "cover",
+        Fit::Inside => "contain;background-color:transparent",
+        Fit::Natural => "none;background-color:transparent;width:max-content",
+    }
+    .into()
 }
 
 fn align(align: Align) -> String {

@@ -1,11 +1,18 @@
+use std::sync::Arc;
+
 use serde::Serialize;
 
+use crate::task::Work;
+
 pub type Id = usize;
+
+pub const SHIPPED: &str = "asset:";
 
 pub trait Host: 'static {
     fn apply(&self, ops: Vec<Op>);
     fn load(&self, store: Store, key: &str) -> Option<String>;
     fn save(&self, store: Store, key: &str, value: Option<&str>);
+    fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,6 +40,11 @@ pub enum Op {
     Ask(Id, Permission),
     Photo(Id, PhotoSource),
     Locate(Id),
+    Wait(Id, u32),
+    Work(Id, Work),
+    Call(Id, String, String),
+    Listen(Id, String, String),
+    Unlisten(Id),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -198,6 +210,14 @@ pub struct Style {
     pub rotate: Option<f32>,
     pub offset: Option<(f32, f32)>,
     pub animate: Option<u32>,
+    pub fit: Option<Fit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Fit {
+    Fill,
+    Inside,
+    Natural,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

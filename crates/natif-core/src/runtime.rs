@@ -3,7 +3,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::marker::PhantomData;
 use std::mem::take;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::task::{Context, Wake};
 
 use crate::{Host, Id, Op, Store};
 
@@ -16,6 +19,7 @@ struct Runtime {
     observer: Option<Id>,
     scopes: HashMap<Id, Scope>,
     values: HashMap<Id, Slot>,
+    tasks: HashMap<Id, Task>,
     queue: BTreeSet<Id>,
     closing: Vec<Id>,
     ops: Vec<Op>,
@@ -26,6 +30,7 @@ struct Runtime {
 struct Scope {
     parent: Id,
     children: BTreeSet<Id>,
+    closers: Vec<Cleanup>,
     cleanups: Vec<Cleanup>,
     effect: Option<Rc<dyn Fn()>>,
 }
@@ -33,6 +38,20 @@ struct Scope {
 struct Slot {
     value: Rc<dyn Any>,
     readers: BTreeSet<Id>,
+}
+
+struct Task {
+    scope: Id,
+    alarm: Arc<Alarm>,
+    future: Option<Pin<Box<dyn Future<Output = ()>>>>,
+}
+
+struct Alarm(Id, Arc<dyn Fn(Id) + Send + Sync>);
+
+impl Wake for Alarm {
+    fn wake(self: Arc<Self>) {
+        (self.1)(self.0);
+    }
 }
 
 thread_local! {
@@ -77,10 +96,16 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
         return f();
     }
     let result = f();
-    while let Some(effect) = with(|r| r.queue.pop_first()) {
-        run(effect);
+    loop {
+        if let Some(effect) = with(|r| r.queue.pop_first()) {
+            run(effect);
+        } else if let Some(scope) = with(|r| r.closing.pop()) {
+            leave(scope);
+            dispose(scope);
+        } else {
+            break;
+        }
     }
-    with(|r| take(&mut r.closing)).into_iter().for_each(dispose);
     BATCHING.set(false);
     let (ops, host) = with(|r| (take(&mut r.ops), r.host.clone()));
     if let Some(host) = host.filter(|_| !ops.is_empty()) {
@@ -148,6 +173,7 @@ pub fn effect(f: impl Fn() + 'static) {
 
 fn run(id: Id) {
     if let Some(effect) = with(|r| r.scopes.get(&id)?.effect.clone()) {
+        leave(id);
         clear(id);
         enter(id, Some(id), || effect());
     }
@@ -157,6 +183,62 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
     with(|r| {
         if let Some(scope) = r.scopes.get_mut(&r.scope) {
             scope.cleanups.push(Box::new(f));
+        }
+    });
+}
+
+pub fn on_close(f: impl FnOnce() + 'static) {
+    with(|r| {
+        if let Some(scope) = r.scopes.get_mut(&r.scope) {
+            scope.closers.push(Box::new(f));
+        }
+    });
+}
+
+fn leave(id: Id) {
+    let Some((closers, children)) = with(|r| {
+        let scope = r.scopes.get_mut(&id)?;
+        Some((take(&mut scope.closers), scope.children.clone()))
+    }) else {
+        return;
+    };
+    children.into_iter().for_each(leave);
+    closers.into_iter().for_each(|closer| within(id, closer));
+}
+
+pub fn spawn(future: impl Future<Output = ()> + 'static) {
+    let Some(host) = with(|r| r.host.clone()) else {
+        return;
+    };
+    let id = new_id();
+    let task = Task {
+        scope: current_scope(),
+        alarm: Arc::new(Alarm(id, host.waker())),
+        future: Some(Box::pin(future)),
+    };
+    with(|r| r.tasks.insert(id, task));
+    on_cleanup(move || drop(with(|r| r.tasks.remove(&id))));
+    woken(id);
+}
+
+pub fn woken(id: Id) {
+    let Some((scope, alarm, mut future)) = with(|r| {
+        let task = r.tasks.get_mut(&id)?;
+        Some((task.scope, task.alarm.clone(), task.future.take()?))
+    }) else {
+        return;
+    };
+    batch(|| {
+        let waker = alarm.into();
+        let mut context = Context::from_waker(&waker);
+        if within(scope, || future.as_mut().poll(&mut context)).is_ready() {
+            with(|r| r.tasks.remove(&id));
+        } else {
+            with(|r| {
+                if let Some(task) = r.tasks.get_mut(&id) {
+                    task.future = Some(future);
+                }
+            });
         }
     });
 }

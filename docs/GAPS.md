@@ -12,26 +12,26 @@ The order is a judgment, with no usage figures behind it. An item comes first wh
 
 ## Checklist
 
-- [ ] **1. Async code**: Use `async` Rust functions and libraries, then update the screen. *App logic. Exists in: React Native, Flutter.*
-- [ ] **2. Heavy work on the side**: Run a long calculation without freezing the page. *App logic. Exists in: Flutter isolates, React Native Worklets.*
-- [ ] **3. Timers**: Run once after a delay, or repeat. *App logic. Exists in: React Native, Flutter.*
-- [ ] **4. React to a change**: Run code when a value changes. The engine has `effect`, but apps cannot use it. *App logic. Exists in: React, Flutter.*
-- [ ] **5. Open and close hooks**: Run code when a view appears or leaves. The engine has `on_cleanup`, but apps cannot use it. *App logic. Exists in: React, Flutter.*
-- [ ] **6. Native functions**: Call Swift, Kotlin or JavaScript without showing a view. Only views work today. *Native code and extensions. Exists in: Expo Modules, Flutter channels.*
-- [ ] **7. Typed values**: Send structures, bytes, lists and callbacks. Text only today. *Native code and extensions. Exists in: Expo Modules, Flutter Pigeon.*
-- [ ] **8. Native events**: Listen to a source for as long as needed. *Native code and extensions. Exists in: Expo Modules, Flutter.*
-- [ ] **9. Shareable extensions**: A Rust package that brings its own Swift, Kotlin and settings. Planned in the spec. *Native code and extensions. Exists in: Expo autolinking, Flutter plugins.*
-- [ ] **10. All native settings**: iPhone rights, Android manifest, Gradle plugins and extra files. *Native code and extensions. Exists in: Expo config plugins.*
-- [ ] **11. App start hooks**: Run native code at launch, needed by Firebase and many others. *Native code and extensions. Exists in: Expo Modules, Flutter.*
-- [ ] **12. Relaunch on save**: A file watcher that rebuilds and reopens the app. Already promised in the spec. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **13. Logs in the terminal**: `log` functions, and the messages of the phone shown next to the build. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **14. Error screen**: The message, the file and the line shown in the app, in development. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **15. Run on a real iPhone**: `cargo run ios` only opens the simulator. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **16. Choose the device**: List the simulators, emulators and phones, and pick one by name. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **17. Images shipped with the app**: `image` only takes an address or a photo. Also one file per screen density. *Images, icons and drawing. Exists in: Expo, Flutter.*
-- [ ] **18. How the image fits**: Fit inside, fill or keep its size. Always cropped today. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
-- [ ] **19. Several lists per page**: A documented limit today. *Lists and scrolling. Exists in: React Native, Flutter.*
-- [ ] **20. Values after the question mark**: `/search?q=pasta` loses `q`, because the engine drops it. *Navigation. Exists in: Expo Router, Flutter.*
+- [x] **1. Async code**: Use `async` Rust functions and libraries, then update the screen. *App logic. Exists in: React Native, Flutter.*
+- [x] **2. Heavy work on the side**: Run a long calculation without freezing the page. *App logic. Exists in: Flutter isolates, React Native Worklets.*
+- [x] **3. Timers**: Run once after a delay, or repeat. *App logic. Exists in: React Native, Flutter.*
+- [x] **4. React to a change**: Run code when a value changes. The engine has `effect`, but apps cannot use it. *App logic. Exists in: React, Flutter.*
+- [x] **5. Open and close hooks**: Run code when a view appears or leaves. The engine has `on_cleanup`, but apps cannot use it. *App logic. Exists in: React, Flutter.*
+- [x] **6. Native functions**: Call Swift, Kotlin or JavaScript without showing a view. Only views work today. *Native code and extensions. Exists in: Expo Modules, Flutter channels.*
+- [x] **7. Typed values**: Send structures, bytes, lists and callbacks. Text only today. *Native code and extensions. Exists in: Expo Modules, Flutter Pigeon.*
+- [x] **8. Native events**: Listen to a source for as long as needed. *Native code and extensions. Exists in: Expo Modules, Flutter.*
+- [x] **9. Shareable extensions**: A Rust package that brings its own Swift, Kotlin and settings. Planned in the spec. *Native code and extensions. Exists in: Expo autolinking, Flutter plugins.*
+- [x] **10. All native settings**: iPhone rights, Android manifest, Gradle plugins and extra files. *Native code and extensions. Exists in: Expo config plugins.*
+- [x] **11. App start hooks**: Run native code at launch, needed by Firebase and many others. *Native code and extensions. Exists in: Expo Modules, Flutter.*
+- [x] **12. Relaunch on save**: A file watcher that rebuilds and reopens the app. Already promised in the spec. *Developer tools. Exists in: Expo, Flutter.*
+- [x] **13. Logs in the terminal**: `log` functions, and the messages of the phone shown next to the build. *Developer tools. Exists in: Expo, Flutter.*
+- [x] **14. Error screen**: The message, the file and the line shown in the app, in development. *Developer tools. Exists in: Expo, Flutter.*
+- [ ] **15. Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
+- [x] **16. Choose the device**: List the simulators, emulators and phones, and pick one by name. *Developer tools. Exists in: Expo, Flutter.*
+- [x] **17. Images shipped with the app**: `image` only takes an address or a photo. Also one file per screen density. *Images, icons and drawing. Exists in: Expo, Flutter.*
+- [x] **18. How the image fits**: Fit inside, fill or keep its size. Always cropped today. *Images, icons and drawing. Exists in: `expo-image`, Flutter.*
+- [x] **19. Several lists per page**: A documented limit today. *Lists and scrolling. Exists in: React Native, Flutter.*
+- [x] **20. Values after the question mark**: `/search?q=pasta` loses `q`, because the engine drops it. *Navigation. Exists in: Expo Router, Flutter.*
 - [ ] **21. Full theme**: `Theme::accent` only sets the accent. Set every color and add your own. *Style and layout. Exists in: Expo, Flutter.*
 - [ ] **22. Replace a page**: Move to a page without a way back, for example after login. *Navigation. Exists in: Expo Router, Flutter.*
 - [ ] **23. Protected pages**: Require a login, then return to the requested page. *Navigation. Exists in: Expo Router, Flutter.*

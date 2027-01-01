@@ -9,6 +9,9 @@ natif-core.workspace = true
 natif-macros.workspace = true
 serde_json = "1"
 
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 natif-ios.workspace = true
 

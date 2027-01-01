@@ -4,23 +4,27 @@ mod android;
 mod app;
 mod assets;
 mod check;
+mod device;
 mod icons;
 mod ios;
+mod package;
 mod server;
 mod template;
+mod watch;
 mod web;
 
 use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::process::{Command, exit};
+use std::process::{Child, Command, exit};
 
 use app::App;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "Commands:
-  cargo run <ios|android|web>                     Build and open the app
+  cargo run <ios|android|web> [device]            Open the app, and again after each change
+  cargo run devices                               List the simulators, emulators and phones
   cargo run build <ios|android|web> [--unsigned]  Build the files to publish";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -52,20 +56,54 @@ pub fn main() {
 
 fn command(args: &[&str]) -> Result {
     match args {
-        [platform] => launch(Platform::parse(platform)?),
+        ["devices"] => device::list(),
+        [platform] => launch(Platform::parse(platform)?, None),
+        [platform @ ("ios" | "android"), device] => {
+            launch(Platform::parse(platform)?, Some(device))
+        }
         ["build", platform] => build(Platform::parse(platform)?, true),
         ["build", platform, "--unsigned"] => build(Platform::parse(platform)?, false),
         _ => Err(USAGE.into()),
     }
 }
 
-fn launch(platform: Platform) -> Result {
+fn launch(platform: Platform, device: Option<&str>) -> Result {
     let app = App::load()?;
     stop_if_any(check::tools(&app, platform, false))?;
-    match platform {
-        Platform::Ios => ios::launch(&app),
-        Platform::Android => android::launch(&app),
-        Platform::Web => web::launch(&app),
+    let mut open: Box<dyn FnMut(&App) -> Result> = match platform {
+        Platform::Ios => Box::new(ios::launcher(&app, device)?),
+        Platform::Android => Box::new(android::launcher(device)?),
+        Platform::Web => Box::new(web::launcher(&app)?),
+    };
+    let mut paths = watch::paths(&app)?;
+    loop {
+        let mut files = watch::files(&paths);
+        let opened = App::load().and_then(|app| {
+            paths = watch::paths(&app)?;
+            files = watch::files(&paths)
+                .into_iter()
+                .chain(files.clone())
+                .collect();
+            open(&app)
+        });
+        if let Err(error) = opened {
+            eprintln!("{error}");
+        }
+        println!("Watching for changes. Press Ctrl+C to stop");
+        watch::wait(&paths, files);
+    }
+}
+
+#[derive(Default)]
+struct Console(Option<Child>);
+
+impl Console {
+    fn show(&mut self, command: &mut Command) -> Result {
+        if let Some(mut previous) = self.0.replace(command.spawn()?) {
+            previous.kill()?;
+            previous.wait()?;
+        }
+        Ok(())
     }
 }
 

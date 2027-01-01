@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "Components",
     platforms: [.iOS("26.0")],
-    products: [.library(name: "Components", type: .dynamic, targets: ["Components"])],
+    products: [.library(name: "Components", type: .dynamic, targets: [{{names}}])],
     dependencies: [{{packages}}],
-    targets: [.target(name: "Components", dependencies: [{{products}}], path: "Sources")]
+    targets: [{{targets}}]
 )

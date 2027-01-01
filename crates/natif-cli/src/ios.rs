@@ -1,32 +1,164 @@
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use plist::{Dictionary, Value};
+use serde_json::{Map, Value, json};
 
 use crate::app::{App, Permission};
+use crate::device::{Device, find};
+use crate::package::{self, add_files, merge, text};
 use crate::template::{fill, quoted, xml};
-use crate::{Result, assets, copy_into, empty_folder, hash, icons, output, run};
+use crate::{
+    Console, Result, assets, check, copy_into, empty_folder, hash, icons, output, run, stop_if_any,
+};
 
 pub const CERTIFICATE: &str = "NATIF_IOS_CERTIFICATE";
 pub const PROFILE: &str = "NATIF_IOS_PROFILE";
 pub const DEVICE: &str = "aarch64-apple-ios";
 pub const SIMULATOR: &str = "aarch64-apple-ios-sim";
 
-pub fn launch(app: &App) -> Result {
-    let bundle = bundle(app, false)?;
-    if !output(simctl().args(["list", "devices", "booted"]))?.contains("Booted") {
-        let device = std::env::var("DEVICE").unwrap_or("iPhone 17".into());
-        run(simctl().args(["boot", &device]))?;
+const DEFAULTS: [&str; 6] = [
+    "CFBundleDevelopmentRegion",
+    "ITSAppUsesNonExemptEncryption",
+    "UIDeviceFamily",
+    "UILaunchScreen",
+    "UIRequiredDeviceCapabilities",
+    "UISupportedInterfaceOrientations",
+];
+
+pub fn devices() -> Result<Vec<Device>> {
+    let mut devices = simulators()?;
+    devices.extend(phones()?);
+    Ok(devices)
+}
+
+fn simulators() -> Result<Vec<Device>> {
+    let list = output(simctl().args(["list", "devices", "available", "--json"]))?;
+    let list: serde_json::Value = serde_json::from_str(&list)?;
+    let systems = list["devices"].as_object().into_iter().flatten();
+    Ok(systems
+        .filter(|(system, _)| system.contains("iOS"))
+        .flat_map(|(_, devices)| package::list(devices))
+        .map(|device| Device {
+            name: text(&device["name"]),
+            id: text(&device["udid"]),
+            is_phone: false,
+            is_ready: device["state"] == "Booted",
+        })
+        .collect())
+}
+
+fn phones() -> Result<Vec<Device>> {
+    let list = output(
+        devicectl()
+            .args(["list", "devices", "--quiet"])
+            .args(["--json-output", "/dev/stdout"]),
+    )?;
+    let list: serde_json::Value = serde_json::from_str(&list)?;
+    let devices = package::list(&list["result"]["devices"]);
+    Ok(devices
+        .filter(|device| {
+            let (hardware, connection) = (
+                &device["hardwareProperties"],
+                &device["connectionProperties"],
+            );
+            hardware["reality"] == "physical"
+                && hardware["platform"] == "iOS"
+                && connection["pairingState"] == "paired"
+                && connection["tunnelState"] != "unavailable"
+        })
+        .map(|device| Device {
+            name: text(&device["deviceProperties"]["name"]),
+            id: text(&device["hardwareProperties"]["udid"]),
+            is_phone: true,
+            is_ready: true,
+        })
+        .collect())
+}
+
+pub fn launcher(app: &App, wanted: Option<&str>) -> Result<impl FnMut(&App) -> Result + use<>> {
+    let device = match wanted.map(String::from).or(std::env::var("DEVICE").ok()) {
+        Some(wanted) => find(devices()?, &wanted)?,
+        None => {
+            let (booted, others): (Vec<_>, Vec<_>) = simulators()?
+                .into_iter()
+                .partition(|device| device.is_ready);
+            match booted.into_iter().next() {
+                Some(device) => device,
+                None => find(others, "iPhone 17")?,
+            }
+        }
+    };
+    if device.is_phone {
+        let problems = check::rust_problem(DEVICE).into_iter();
+        stop_if_any(problems.chain(team_problem(app)).collect())?;
     }
-    run(simctl().args(["bootstatus", "booted"]))?;
-    run(Command::new("open").args(["-a", "DeviceHub"]))?;
-    run(simctl().args(["install", "booted"]).arg(&bundle))?;
-    run(simctl().args(["launch", "--terminate-running-process", "booted", &app.id]))
+    let mut console = Console::default();
+    Ok(move |app: &App| {
+        let id = device.id.as_str();
+        if device.is_phone {
+            let bundle = sign(app, &bundle(app, DEVICE, false)?, id)?;
+            run(devicectl()
+                .args(["device", "install", "app", "--quiet", "--device", id])
+                .arg(bundle))?;
+            return console.show(
+                devicectl()
+                    .args(["device", "process", "launch", "--quiet", "--console"])
+                    .args(["--terminate-existing", "--device", id, &app.id]),
+            );
+        }
+        let bundle = bundle(app, SIMULATOR, false)?;
+        output(simctl().args(["bootstatus", id, "-b"]))?;
+        if console.0.is_none() {
+            run(Command::new("open").args(["-a", "DeviceHub"]))?;
+        }
+        run(simctl().args(["install", id]).arg(&bundle))?;
+        console.show(simctl().args([
+            "launch",
+            "--console-pty",
+            "--terminate-running-process",
+            id,
+            &app.id,
+        ]))
+    })
+}
+
+fn sign(app: &App, bundle: &Path, device: &str) -> Result<PathBuf> {
+    let folder = app.root.join("target/ios/signing").join(&app.package);
+    let project = folder.join("App.xcodeproj");
+    empty_folder(&folder)?;
+    fs::create_dir(&project)?;
+    fs::write(
+        project.join("project.pbxproj"),
+        include_str!("../templates/project.pbxproj"),
+    )?;
+    let entitlements = folder.join("app.entitlements");
+    plist::to_file_xml(&entitlements, &declared(app)?)?;
+    let team = app.team.as_deref().unwrap_or_default();
+    let setting = |name: &str, value: &Path| format!("{name}={}", value.display());
+    run(Command::new("xcodebuild")
+        .current_dir(&folder)
+        .args(["-quiet", "-scheme", "App", "-derivedDataPath", "build"])
+        .args(["-destination", &format!("id={device}")])
+        .args(["-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration"])
+        .arg(format!("DEVELOPMENT_TEAM={team}"))
+        .arg(format!("PRODUCT_BUNDLE_IDENTIFIER={}", app.id))
+        .arg(format!("PRODUCT_NAME={}", app.package))
+        .arg(setting("INFOPLIST_FILE", &bundle.join("Info.plist")))
+        .arg(setting("CODE_SIGN_ENTITLEMENTS", &entitlements))
+        .arg(setting("NATIF_BUNDLE", bundle))
+        .arg("build"))
+    .map_err(|_| {
+        format!("the app could not be signed for the phone, see the error above. Check that the phone is unlocked, and that the Apple account of the team {team} is in Xcode, under Settings, Accounts")
+    })?;
+    Ok(folder
+        .join("build/Build/Products/Debug-iphoneos")
+        .join(format!("{}.app", app.package)))
 }
 
 pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
-    let bundle = bundle(app, true)?;
+    let bundle = bundle(app, DEVICE, true)?;
     if !signed {
         return Ok(bundle);
     }
@@ -36,7 +168,7 @@ pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
         std::env::var(PROFILE)?,
         bundle.join("embedded.mobileprovision"),
     )?;
-    Value::Dictionary(rights(app)).to_file_xml(&entitlements)?;
+    plist::to_file_xml(&entitlements, &rights(app)?)?;
     let certificate = certificate(app)?;
     let sign = || {
         let mut codesign = Command::new("codesign");
@@ -60,14 +192,16 @@ pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
 }
 
 pub fn signing_problems(app: &App) -> Vec<String> {
-    let team = app
-        .team
-        .is_none()
-        .then(|| "the Apple team: set team in [package.metadata.natif]".into());
     let errors = [certificate(app).err(), profile_problem(app).err()];
-    team.into_iter()
+    team_problem(app)
+        .into_iter()
         .chain(errors.into_iter().flatten().map(|error| error.to_string()))
         .collect()
+}
+
+fn team_problem(app: &App) -> Option<String> {
+    let problem = "the Apple team: set team in [package.metadata.natif]";
+    app.team.is_none().then(|| problem.into())
 }
 
 fn certificate(app: &App) -> Result<String> {
@@ -86,59 +220,76 @@ fn profile_problem(app: &App) -> Result {
         format!("the App Store profile: set {PROFILE} to the path of the .mobileprovision file")
     })?;
     let content = output(Command::new("security").args(["cms", "-D", "-i", &path]))?;
-    let profile = Value::from_reader_xml(content.as_bytes())?;
+    let profile = plist::Value::from_reader_xml(content.as_bytes())?;
     let profile = profile.as_dictionary().ok_or("the profile is empty")?;
     let granted = |key: &str| {
         let rights = profile.get("Entitlements")?.as_dictionary()?;
         rights.get(key)
     };
     let id = format!("{}.{}", app.team.as_deref().unwrap_or_default(), app.id);
-    let expires = profile.get("ExpirationDate").and_then(Value::as_date);
-    let problem = if granted("application-identifier").and_then(Value::as_string) != Some(&id) {
-        format!("is not for {id}")
-    } else if expires
-        .is_none_or(|date| std::time::SystemTime::from(date) < std::time::SystemTime::now())
-    {
-        "has expired".into()
-    } else if profile.contains_key("ProvisionedDevices") {
-        "is not an App Store profile".into()
-    } else if !app.domains.is_empty() && granted("com.apple.developer.associated-domains").is_none()
-    {
-        "does not allow Associated Domains, which domains needs".into()
-    } else {
-        return Ok(());
-    };
+    let expires = profile
+        .get("ExpirationDate")
+        .and_then(plist::Value::as_date);
+    let declared = declared(app)?;
+    let mut names = declared.as_object().into_iter().flat_map(Map::keys);
+    let problem =
+        if granted("application-identifier").and_then(plist::Value::as_string) != Some(&id) {
+            format!("is not for {id}")
+        } else if expires
+            .is_none_or(|date| std::time::SystemTime::from(date) < std::time::SystemTime::now())
+        {
+            "has expired".into()
+        } else if profile.contains_key("ProvisionedDevices") {
+            "is not an App Store profile".into()
+        } else if let Some(name) = names.find(|name| granted(name).is_none()) {
+            format!("does not allow {name}")
+        } else {
+            return Ok(());
+        };
     Err(format!("a valid profile: {path} {problem}").into())
 }
 
-fn rights(app: &App) -> Dictionary {
+fn rights(app: &App) -> Result<Value> {
     let team = app.team.as_deref().unwrap_or("SIMULATOR0");
-    let id = Value::from(format!("{team}.{}", app.id));
-    let mut rights = Dictionary::from_iter([
-        ("application-identifier", id.clone()),
-        ("com.apple.developer.team-identifier", team.into()),
-        ("keychain-access-groups", Value::Array(vec![id])),
-    ]);
-    if !app.domains.is_empty() {
-        let domains = app
-            .domains
-            .iter()
-            .map(|name| format!("applinks:{name}").into());
-        rights.insert(
-            "com.apple.developer.associated-domains".into(),
-            Value::Array(domains.collect()),
-        );
-    }
-    rights
+    let id = format!("{team}.{}", app.id);
+    let mut rights = json!({
+        "application-identifier": id,
+        "com.apple.developer.team-identifier": team,
+        "keychain-access-groups": [id],
+    });
+    let declared = declared(app)?;
+    add_settings(&mut rights, declared.as_object().unwrap(), "entitlements")?;
+    Ok(rights)
 }
 
-fn bundle(app: &App, release: bool) -> Result<PathBuf> {
+fn declared(app: &App) -> Result<Value> {
+    let links = app.domains.iter().map(|name| format!("applinks:{name}"));
+    let links: Vec<_> = links.collect();
+    let mut rights = match links.is_empty() {
+        true => json!({}),
+        false => json!({ "com.apple.developer.associated-domains": links }),
+    };
+    add_settings(&mut rights, &app.ios.entitlements, "entitlements")?;
+    Ok(rights)
+}
+
+fn add_settings(base: &mut Value, added: &Map<String, Value>, setting: &str) -> Result {
+    merge(base, &json!(added), "", &|name| {
+        let name = name.trim_start_matches('/');
+        Err(format!("natif already sets {name}: remove it from ios.{setting}").into())
+    })
+}
+
+fn bundle(app: &App, target: &str, release: bool) -> Result<PathBuf> {
     let target_dir = app.root.join("target/ios");
-    let (folder, target, profile, sdk) = if release {
-        (app.dist().join("ios"), DEVICE, "release", "iphoneos")
+    let (folder, profile) = if release {
+        (app.dist().join("ios"), "release")
     } else {
-        let folder = target_dir.join("run").join(&app.package);
-        (folder, SIMULATOR, "debug", "iphonesimulator")
+        (target_dir.join("run").join(&app.package), "debug")
+    };
+    let sdk = match target {
+        DEVICE => "iphoneos",
+        _ => "iphonesimulator",
     };
     empty_folder(&folder)?;
     let bundle = folder.join("Payload").join(format!("{}.app", app.package));
@@ -152,19 +303,20 @@ fn bundle(app: &App, release: bool) -> Result<PathBuf> {
         target,
     ]);
     let components = target_dir.join("components").join(target);
+    let modules = modules(app, &target_dir.join("modules").join(&app.package))?;
     let mut links = if app.ios.packages.is_empty() {
-        compile_swift(app, sdk, &components)?
+        compile_swift(&modules, sdk, &components)?
     } else {
-        build_packages(app, sdk, &components, &folder, &bundle)?
+        build_packages(app, &modules, sdk, &components, &folder, &bundle)?
     };
     if release {
         crate::app::release(&mut cargo, true);
         cargo
             .env("CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO", "packed")
             .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
-    } else {
+    } else if target == SIMULATOR {
         let entitlements = target_dir.join(format!("{}.entitlements", app.package));
-        Value::Dictionary(rights(app)).to_file_xml(&entitlements)?;
+        plist::to_file_xml(&entitlements, &rights(app)?)?;
         links.push(format!(
             "-Wl,-sectcreate,__TEXT,__entitlements,{}",
             entitlements.display()
@@ -185,65 +337,164 @@ fn bundle(app: &App, release: bool) -> Result<PathBuf> {
         bundle.join("PrivacyInfo.xcprivacy"),
         include_str!("../templates/PrivacyInfo.xcprivacy"),
     )?;
-    info(app, release, sdk, &folder, &bundle)?.to_file_binary(bundle.join("Info.plist"))?;
+    let info = info(app, release, sdk, &folder, &bundle)?;
+    plist::to_file_binary(bundle.join("Info.plist"), &info)?;
+    add_files(&app.ios.files, &bundle, &bundle)?;
     Ok(bundle)
 }
 
-fn compile_swift(app: &App, sdk: &str, folder: &Path) -> Result<Vec<String>> {
-    let files = app.files("src/native/ios", "swift")?;
-    if files.is_empty() {
+struct Module {
+    name: String,
+    files: Vec<PathBuf>,
+    uses: Vec<String>,
+}
+
+fn modules(app: &App, folder: &Path) -> Result<Vec<Module>> {
+    let support = "Natif".to_string();
+    let (mut modules, mut imports, mut starts) = (vec![], String::new(), String::new());
+    for package in &app.packages {
+        let files = package.files("ios", "swift")?;
+        if files.is_empty() {
+            continue;
+        }
+        let name = match package.name == app.package {
+            true => "Components".into(),
+            false => format!("Extension_{}", package.name.replace('-', "_")),
+        };
+        if files.iter().any(|file| file.ends_with("Start.swift")) {
+            imports += &format!("import {name}\n");
+            starts += &format!("{name}.start(Native.shared)\n        ");
+        }
+        modules.push(Module {
+            name,
+            files,
+            uses: vec![support.clone()],
+        });
+    }
+    if modules.is_empty() {
+        return Ok(modules);
+    }
+    views(&modules)?;
+    let written = |name: &str, code: &str| {
+        let file = folder.join(name);
+        fs::write(&file, code).map(|()| vec![file])
+    };
+    empty_folder(folder)?;
+    let start = fill(
+        include_str!("../templates/Start.swift"),
+        &[("imports", imports), ("starts", starts)],
+    )?;
+    let uses = modules.iter().map(|module| module.name.clone());
+    modules.push(Module {
+        name: "NatifStart".into(),
+        files: written("Start.swift", &start)?,
+        uses: uses.chain([support.clone()]).collect(),
+    });
+    let native = include_str!("../../natif-ios/swift/Native.swift");
+    modules.insert(
+        0,
+        Module {
+            name: support,
+            files: written("Native.swift", native)?,
+            uses: vec![],
+        },
+    );
+    Ok(modules)
+}
+
+fn views(modules: &[Module]) -> Result {
+    let mut owners = HashMap::new();
+    for module in modules {
+        for file in &module.files {
+            let code = fs::read_to_string(file)?;
+            for name in code.split("@objc(Natif").skip(1) {
+                let name = name.split(')').next().unwrap_or_default().to_string();
+                if let Some(other) = owners.insert(name.clone(), file) {
+                    let (other, file) = (other.display(), file.display());
+                    return Err(format!("{other} and {file} both define @objc(Natif{name})").into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn compile_swift(modules: &[Module], sdk: &str, folder: &Path) -> Result<Vec<String>> {
+    if modules.is_empty() {
         return Ok(vec![]);
     }
-    empty_folder(folder)?;
-    let code = files
-        .iter()
-        .map(fs::read)
-        .collect::<std::io::Result<Vec<_>>>()?;
-    let library = folder.join(format!("{}.a", hash(&code.concat())));
     let target = match sdk {
         "iphoneos" => "arm64-apple-ios26.0",
         _ => "arm64-apple-ios26.0-simulator",
     };
-    run(Command::new("xcrun")
-        .args(["--sdk", sdk, "swiftc", "-target", target, "-O", "-g"])
-        .args(["-emit-library", "-static", "-parse-as-library"])
-        .args(["-module-name", "Components", "-o"])
-        .arg(&library)
-        .args(files))?;
-    let sdk = output(Command::new("xcrun").args(["--sdk", sdk, "--show-sdk-path"]))?;
-    Ok(vec![
-        format!("-Wl,-force_load,{}", library.display()),
-        format!("-L{}/usr/lib/swift", sdk.trim()),
-    ])
+    let path = output(Command::new("xcrun").args(["--sdk", sdk, "--show-sdk-path"]))?;
+    let mut links = vec![format!("-L{}/usr/lib/swift", path.trim())];
+    for Module { name, files, .. } in modules {
+        let code = files.iter().map(fs::read);
+        let code = code.collect::<std::io::Result<Vec<_>>>()?.concat();
+        let library = folder.join(format!("{name}-{}.a", hash(&code)));
+        run(Command::new("xcrun")
+            .args(["--sdk", sdk, "swiftc", "-target", target, "-O", "-g"])
+            .args(["-emit-library", "-static", "-parse-as-library"])
+            .args(["-module-name", name, "-emit-module", "-emit-module-path"])
+            .arg(folder.join(format!("{name}.swiftmodule")))
+            .arg("-I")
+            .arg(folder)
+            .arg("-o")
+            .arg(&library)
+            .args(files))?;
+        links.push(format!("-Wl,-force_load,{}", library.display()));
+    }
+    Ok(links)
 }
 
 fn build_packages(
     app: &App,
+    modules: &[Module],
     sdk: &str,
     components: &Path,
     folder: &Path,
     bundle: &Path,
 ) -> Result<Vec<String>> {
-    let (mut packages, mut products) = (String::new(), String::new());
+    let mut packages = BTreeMap::new();
+    let mut products = String::new();
     for package in &app.ios.packages {
         let (url, version) = (quoted(&package.url), quoted(&package.version));
-        packages += &format!(".package(url: {url}, exact: {version}), ");
+        packages.insert(url, version);
         let name = package.url.trim_end_matches('/').rsplit('/').next();
         let name = quoted(name.unwrap_or_default().trim_end_matches(".git"));
         for product in &package.products {
-            let product = quoted(product);
-            products += &format!(".product(name: {product}, package: {name}), ");
+            let product = format!(".product(name: {}, package: {name}), ", quoted(product));
+            if !products.contains(&product) {
+                products += &product;
+            }
         }
     }
+    let packages = packages.iter();
+    let packages =
+        packages.map(|(url, version)| format!(".package(url: {url}, exact: {version}), "));
+    let names = modules.iter().map(|module| quoted(&module.name) + ", ");
+    let targets = modules.iter().map(|module| {
+        let name = quoted(&module.name);
+        let uses: String = module.uses.iter().map(|name| quoted(name) + ", ").collect();
+        format!(".target(name: {name}, dependencies: [{uses}{products}]), ")
+    });
     let manifest = fill(
         include_str!("../templates/Package.swift"),
-        &[("packages", packages), ("products", products)],
+        &[
+            ("packages", packages.collect()),
+            ("names", names.collect()),
+            ("targets", targets.collect()),
+        ],
     )?;
     let project = components.join(hash(manifest.as_bytes()));
     empty_folder(&project.join("Sources"))?;
     fs::write(project.join("Package.swift"), manifest)?;
-    let files = app.files("src/native/ios", "swift")?;
-    copy_into(&project.join("Sources"), &files)?;
+    for module in modules {
+        let sources = project.join("Sources").join(&module.name);
+        fs::create_dir(&sources)?;
+        copy_into(&sources, &module.files)?;
+    }
     let destination = match sdk {
         "iphoneos" => "generic/platform=iOS",
         _ => "generic/platform=iOS Simulator",
@@ -297,11 +548,11 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
             ("build", app.build.to_string()),
         ],
     )?;
-    let mut info: Dictionary = plist::from_bytes(text.as_bytes())?;
+    let mut info: Map<String, Value> = plist::from_bytes(text.as_bytes())?;
+    info.retain(|name, _| !DEFAULTS.contains(&name.as_str()) || !app.ios.plist.contains_key(name));
     if let Some(scheme) = &app.scheme {
-        let schemes = Value::Array(vec![scheme.as_str().into()]);
-        let link = Dictionary::from_iter([("CFBundleURLSchemes", schemes)]);
-        info.insert("CFBundleURLTypes".into(), Value::Array(vec![link.into()]));
+        let link = json!([{ "CFBundleURLSchemes": [scheme] }]);
+        info.insert("CFBundleURLTypes".into(), link);
     }
     for (permission, reason) in &app.permissions {
         let key = match permission {
@@ -321,21 +572,29 @@ fn info(app: &App, release: bool, sdk: &str, folder: &Path, bundle: &Path) -> Re
     if !fonts.is_empty() {
         info.insert("UIAppFonts".into(), Value::Array(fonts));
     }
+    let images = bundle.join("images");
+    fs::create_dir_all(&images)?;
+    for (image, file) in assets::images(app)? {
+        let end = if image.is_dark { "-dark" } else { "" };
+        let name = format!("{}@{}x{end}", image.name, image.density);
+        fs::copy(file, images.join(name))?;
+    }
     info.extend(compile_icons(app, sdk, folder, bundle)?);
-    info.extend(app.ios.plist.clone());
     if release {
         info.extend(tool_versions()?);
     } else {
-        let local = Dictionary::from_iter([("NSAllowsLocalNetworking", true)]);
-        info.insert("NSAppTransportSecurity".into(), local.into());
+        let local = json!({ "NSAllowsLocalNetworking": true });
+        info.insert("NSAppTransportSecurity".into(), local);
     }
-    Ok(info.into())
+    let mut info = Value::Object(info);
+    add_settings(&mut info, &app.ios.plist, "plist")?;
+    Ok(info)
 }
 
-fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<Dictionary> {
+fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<Map<String, Value>> {
     let icons = assets::icons(app)?;
     if app.icon.is_none() && icons.is_empty() {
-        return Ok(Dictionary::new());
+        return Ok(Map::new());
     }
     let catalog = folder.join("Assets.xcassets");
     let partial = folder.join("icon.plist");
@@ -366,7 +625,7 @@ fn compile_icons(app: &App, sdk: &str, folder: &Path, bundle: &Path) -> Result<D
     Ok(plist::from_file(partial)?)
 }
 
-fn tool_versions() -> Result<Dictionary> {
+fn tool_versions() -> Result<Map<String, Value>> {
     let sdk = |option| output(Command::new("xcrun").args(["--sdk", "iphoneos", option]));
     let (version, sdk_build) = (sdk("--show-sdk-version")?, sdk("--show-sdk-build-version")?);
     let xcode = output(Command::new("xcodebuild").arg("-version"))?;
@@ -378,7 +637,7 @@ fn tool_versions() -> Result<Dictionary> {
     let mac = output(Command::new("sw_vers").arg("-buildVersion"))?;
     let digits = format!("{:0<4}", number.replace('.', ""));
     let name = format!("iphoneos{}", version.trim());
-    Ok(Dictionary::from_iter([
+    let versions = [
         ("DTPlatformName", "iphoneos"),
         ("DTPlatformVersion", version.trim()),
         ("DTPlatformBuild", sdk_build.trim()),
@@ -388,11 +647,19 @@ fn tool_versions() -> Result<Dictionary> {
         ("DTXcodeBuild", xcode_build),
         ("DTCompiler", "com.apple.compilers.llvm.clang.1_0"),
         ("BuildMachineOSBuild", mac.trim()),
-    ]))
+    ];
+    let versions = versions.map(|(name, value)| (name.to_string(), value.into()));
+    Ok(versions.into_iter().collect())
 }
 
 fn simctl() -> Command {
     let mut command = Command::new("xcrun");
     command.arg("simctl");
+    command
+}
+
+fn devicectl() -> Command {
+    let mut command = Command::new("xcrun");
+    command.arg("devicectl");
     command
 }

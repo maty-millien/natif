@@ -2,12 +2,15 @@ use std::marker::PhantomData;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
+use serde::{Serialize, de::DeserializeOwned};
+
 use crate::data::{States, set_states};
 use crate::device::Photo;
+use crate::native::{decode, encode};
 use crate::nav::{Page, Section, go, section};
 use crate::node::{attach, bind, create, edit, read, screen_of};
-use crate::protocol::{Icon, Id, Input, Kind, Op, Prop, Theme};
-use crate::runtime::{State, effect, send};
+use crate::protocol::{Icon, Id, Input, Kind, Op, Prop, SHIPPED, Theme};
+use crate::runtime::{State, current_scope, effect, on_close, send, within};
 use crate::style::colors::{Accent, Danger};
 use crate::style::{Color, Condition, Style, resolve, set_theme, style};
 
@@ -22,6 +25,20 @@ pub trait View: Sized + 'static {
 
     fn any(self) -> AnyView {
         AnyView(Box::new(move |parent| self.build(parent)))
+    }
+
+    fn on_open(self, action: impl FnOnce() + 'static) -> AnyView {
+        AnyView(Box::new(move |parent| {
+            self.build(parent);
+            within(current_scope(), action);
+        }))
+    }
+
+    fn on_close(self, action: impl FnOnce() + 'static) -> AnyView {
+        AnyView(Box::new(move |parent| {
+            self.build(parent);
+            on_close(action);
+        }))
     }
 
     fn theme(self, theme: Theme) -> Self {
@@ -126,6 +143,7 @@ pub struct Element<K> {
 }
 
 pub struct Plain;
+pub struct Image;
 pub struct Col;
 pub struct Row;
 pub struct Grid;
@@ -240,8 +258,14 @@ pub fn text(content: impl Value<String>) -> Element<Plain> {
     Element::new(Kind::Text).set(content, Prop::Text)
 }
 
-pub fn image(url: impl Value<String>) -> Element<Plain> {
-    Element::new(Kind::Image).set(url, Prop::Source)
+pub fn image(source: impl Value<String>) -> Element<Image> {
+    Element::new(Kind::Image).set(source, |source: String| {
+        let is_shipped = !source.is_empty() && !source.contains([':', '/']);
+        Prop::Source(match is_shipped {
+            true => format!("{SHIPPED}{source}"),
+            false => source,
+        })
+    })
 }
 
 pub fn icon(icon: impl Value<Icon>) -> Element<Plain> {
@@ -372,7 +396,21 @@ pub fn native(name: &'static str, value: impl Value<String>) -> Element<Native> 
         .set(value, Prop::Value)
 }
 
+pub fn native_data<T: Serialize>(
+    name: &'static str,
+    value: impl Fn() -> T + 'static,
+) -> Element<Native> {
+    native(name, move || encode(&value()))
+}
+
 impl Element<Native> {
+    pub fn on_data<T: DeserializeOwned>(
+        self,
+        action: impl Fn(Result<T, String>) + 'static,
+    ) -> Self {
+        self.on_event(move |text| action(decode(&text)))
+    }
+
     pub fn on_event(self, action: impl Fn(String) + 'static) -> Self {
         self.receives(action)
     }

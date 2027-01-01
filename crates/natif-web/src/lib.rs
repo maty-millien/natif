@@ -5,10 +5,12 @@ mod style;
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use js_sys::{Array, Reflect};
 use natif_core::{
-    Alert, Host, Icon, Id, Input, Kind, Op, Prop, Request, Response, Role, Store, View,
+    Alert, Host, Icon, Id, Input, Kind, Level, Op, Prop, Request, Response, Role, SHIPPED, Store,
+    View, Work,
 };
 use wasm_bindgen::{convert::FromWasmAbi, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -21,14 +23,24 @@ const PANEL: &str = "panel";
 thread_local! {
     static OPENING: Cell<bool> = const { Cell::new(false) };
     static LEAVING: Cell<Option<bool>> = const { Cell::new(None) };
+    static HAPPENED: Closure<dyn Fn(Id, bool, String)> = Closure::new(|id, ok, text| {
+        spawn_local(async move { natif_core::happened(id, if ok { Ok(text) } else { Err(text) }) })
+    });
     static POOL: DocumentFragment = document().create_document_fragment();
 }
 
 pub fn run<V: View + 'static>(app: fn() -> V) {
-    std::panic::set_hook(Box::new(|panic| {
-        console::error_1(&panic.to_string().into())
-    }));
-    let window = window().unwrap();
+    natif_core::report(|level, text| {
+        let text = text.into();
+        match level {
+            Level::Info => console::info_1(&text),
+            Level::Warning => console::warn_1(&text),
+            Level::Error | Level::Panic => console::error_1(&text),
+        }
+    });
+    let Some(window) = window() else {
+        return;
+    };
     listen(&window, "resize", |_: Event| resized());
     listen(&window, "popstate", |_: Event| returned());
     listen(&window, "click", click);
@@ -58,8 +70,22 @@ extern "C" {
         addresses: Vec<String>,
         body: Option<String>,
     ) -> Result<JsValue, JsValue>;
+    async fn wait(milliseconds: u32) -> JsValue;
+    #[wasm_bindgen(catch)]
+    async fn compute(module: JsValue, work: String) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    async fn call(name: String, input: String) -> Result<JsValue, JsValue>;
+    fn listen_native(id: Id, name: String, input: String, happened: &JsValue);
+    fn stop(id: Id);
     fn enter(node: &Element, css: String);
     fn check_font(family: &str);
+    fn show_image(node: &Element);
+}
+
+#[wasm_bindgen]
+pub fn work(work: &str) -> String {
+    let work: Work = serde_json::from_str(work).unwrap();
+    work.run()
 }
 
 struct Web;
@@ -138,6 +164,18 @@ impl Host for Web {
                 Op::Ask(id, permission) => reply(id, ask(format!("{permission:?}"))),
                 Op::Photo(id, source) => reply(id, photo(format!("{source:?}"))),
                 Op::Locate(id) => reply(id, locate()),
+                Op::Wait(id, milliseconds) => {
+                    reply(id, async move { Ok(wait(milliseconds).await) })
+                }
+                Op::Call(id, name, input) => reply(id, call(name, input)),
+                Op::Listen(id, name, input) => {
+                    HAPPENED.with(|happened| listen_native(id, name, input, happened.as_ref()))
+                }
+                Op::Unlisten(id) => stop(id),
+                Op::Work(id, work) => {
+                    let work = serde_json::to_string(&work).unwrap();
+                    reply(id, compute(wasm_bindgen::module(), work));
+                }
             }
         }
         if pushed || popped {
@@ -168,6 +206,10 @@ impl Host for Web {
         if let Err(error) = saved {
             console::warn_1(&error);
         }
+    }
+
+    fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
+        Arc::new(|id| spawn_local(async move { natif_core::woken(id) }))
     }
 }
 
@@ -274,7 +316,18 @@ fn update(node: &Element, prop: Prop) {
         }
         Prop::On(on) => write(node, "checked", on),
         Prop::Enabled(enabled) => write(node, "disabled", !enabled),
-        Prop::Source(url) => set(node, "src", &url),
+        Prop::Source(source) => match source.strip_prefix(SHIPPED) {
+            Some(name) => {
+                node.remove_attribute("src").unwrap();
+                set(node, "data-image", name);
+                show_image(node);
+            }
+            None => {
+                node.remove_attribute("data-image").unwrap();
+                node.remove_attribute("srcset").unwrap();
+                set(node, "src", &source);
+            }
+        },
         Prop::Icon(icon) => part(node, "i").set_inner_html(&icons::svg(icon)),
         Prop::Label(label) => match node.tag_name().as_str() {
             "IMG" => set(node, "alt", &label),
@@ -293,6 +346,10 @@ fn update(node: &Element, prop: Prop) {
             let classes = node.class_list();
             classes.toggle_with_force("fixed", !scrolls).unwrap();
             classes.toggle_with_force("scrolls", scrolls).unwrap();
+            let lists = node.get_elements_by_tag_name("ul");
+            (0..lists.length())
+                .filter_map(|index| lists.item(index))
+                .for_each(observe);
         }
         Prop::Tappable(true) => {
             set(node, "role", "button");
@@ -353,13 +410,11 @@ fn rows(list: &Element, keys: &[u64]) {
         .filter_map(|index| children.item(index))
         .map(|row| (row.get_attribute("data-key").unwrap(), row))
         .collect();
-    let observer = observer(list);
     for (index, key) in keys.iter().enumerate() {
         let key = key.to_string();
         let row = old.remove(&key).unwrap_or_else(|| {
             let row = document().create_element("li").unwrap();
             set(&row, "data-key", &key);
-            observer.observe(&row);
             row
         });
         place(list, &row, index);
@@ -370,9 +425,14 @@ fn rows(list: &Element, keys: &[u64]) {
             spawn_local(async move { natif_core::free_row(id(&content)) });
         }
     }
+    observe(list.clone());
 }
 
-fn observer(list: &Element) -> IntersectionObserver {
+fn observe(list: Element) {
+    spawn_local(async move { watch(&list) });
+}
+
+fn watch(list: &Element) {
     let build = |entries: Array, observer: IntersectionObserver| {
         for entry in entries {
             let entry: IntersectionObserverEntry = entry.unchecked_into();
@@ -387,9 +447,20 @@ fn observer(list: &Element) -> IntersectionObserver {
     };
     let build = Closure::<dyn Fn(Array, IntersectionObserver)>::new(build).into_js_value();
     let options = IntersectionObserverInit::new();
-    options.set_root(Some(list));
+    let is_fixed = list.closest(".fixed").unwrap().is_some();
+    let page = list.closest("section").unwrap();
+    options.set_root(if is_fixed { Some(list) } else { page.as_ref() });
     options.set_root_margin(PRELOAD);
-    IntersectionObserver::new_with_options(build.unchecked_ref(), &options).unwrap()
+    let observer = IntersectionObserver::new_with_options(build.unchecked_ref(), &options).unwrap();
+    let rows = list.children();
+    (0..rows.length())
+        .filter_map(|index| rows.item(index))
+        .filter(|row| row.first_element_child().is_none())
+        .for_each(|row| observer.observe(&row));
+    if let Ok(old) = read(list, "observer").dyn_into::<IntersectionObserver>() {
+        old.disconnect();
+    }
+    write(list, "observer", observer);
 }
 
 fn push(stack: &Element, screen: Id, path: &str) {

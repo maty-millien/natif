@@ -1,0 +1,37 @@
+<script>
+      {
+        const text = (value) => {
+          try {
+            return value?.constructor === Object || Array.isArray(value) ? JSON.stringify(value) : String(value);
+          } catch {
+            return Object.prototype.toString.call(value);
+          }
+        };
+        const send = (...values) => navigator.sendBeacon("/natif/console", values.map(text).join(" "));
+        let stopped = false;
+        const stop = (message) => {
+          if (stopped) return;
+          stopped = true;
+          const [title, details] = ["h1", "pre"].map((name) => document.createElement(name));
+          title.textContent = "The app stopped";
+          details.textContent = message;
+          details.style.cssText = "white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 16px; font-size: 1rem";
+          setTimeout(() => {
+            document.body.style.cssText = "display: block; padding: 24px; overflow: auto";
+            document.body.replaceChildren(title, details);
+          });
+        };
+        for (const level of ["debug", "log", "info", "warn", "error"]) {
+          const write = console[level];
+          console[level] = (...values) => {
+            write(...values);
+            send(...values);
+            if (String(values[0]).startsWith("panicked at")) stop(values[0]);
+          };
+        }
+        addEventListener("error", (event) => send(event.message));
+        addEventListener("unhandledrejection", (event) => send(event.reason));
+        const wait = () => fetch("/natif/reload").then(() => location.reload(), () => setTimeout(wait, 1000));
+        wait();
+      }
+    </script>

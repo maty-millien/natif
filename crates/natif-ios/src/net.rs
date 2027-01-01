@@ -1,15 +1,21 @@
+use std::env::current_exe;
 use std::fs;
+use std::ptr::NonNull;
 use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
 use objc2_foundation::*;
-use objc2_ui_kit::{UIImage, UIImageView};
+use objc2_ui_kit::{
+    UIImage, UIImageView, UIMutableTraits, UITraitCollection, UIUserInterfaceStyle,
+};
 
-use natif_core::{Id, Request, Response};
+use natif_core::{Id, Request, Response, SHIPPED};
 
 use crate::app::{app, later, node};
+use crate::log;
 use crate::node::Node;
 
 const TIMEOUT: f64 = 30.0;
@@ -124,6 +130,18 @@ pub fn load_image(node: &Rc<Node>) {
     if cached.is_some() {
         return;
     }
+    if let Some(name) = source.strip_prefix(SHIPPED) {
+        match shipped(name) {
+            Some(image) => {
+                keep(&key, &image);
+                show_image(node, Some(&image));
+            }
+            None => log(&format!(
+                "No image is named {name} in assets/images. Write the name without its end, such as .png or @2x"
+            )),
+        }
+        return;
+    }
     let Some(url) = NSURL::URLWithString(&key) else {
         return;
     };
@@ -138,9 +156,7 @@ pub fn load_image(node: &Rc<Node>) {
                 return;
             };
             let key = NSString::from_str(&source);
-            let size = unsafe { image.size() };
-            let bytes = (size.width * size.height * 4.0) as usize;
-            unsafe { app().images.setObject_forKey_cost(&image, &key, bytes) };
+            keep(&key, &image);
             if let Some(node) = self::node(id)
                 && *node.value.borrow() == source
             {
@@ -148,6 +164,45 @@ pub fn load_image(node: &Rc<Node>) {
             }
         });
     });
+}
+
+fn keep(key: &NSString, image: &UIImage) {
+    let size = unsafe { image.size() };
+    let bytes = (size.width * size.height * 4.0) as usize;
+    unsafe { app().images.setObject_forKey_cost(image, key, bytes) };
+}
+
+fn shipped(name: &str) -> Option<Retained<UIImage>> {
+    let folder = current_exe().ok()?.with_file_name("images");
+    let densities = match unsafe { UITraitCollection::currentTraitCollection().displayScale() } {
+        3.0.. => [3, 2, 1],
+        _ => [2, 3, 1],
+    };
+    let open = |end: &str| {
+        densities.iter().find_map(|density| {
+            let data = fs::read(folder.join(format!("{name}@{density}x{end}"))).ok()?;
+            UIImage::imageWithData_scale(&NSData::from_vec(data), f64::from(*density))
+        })
+    };
+    let image = open("")?;
+    if let Some(dark) = open("-dark") {
+        let scale = unsafe { dark.scale() };
+        let change = RcBlock::new(
+            move |traits: NonNull<ProtocolObject<dyn UIMutableTraits>>| {
+                let traits = unsafe { traits.as_ref() };
+                traits.setUserInterfaceStyle(UIUserInterfaceStyle::Dark);
+                traits.setDisplayScale(scale);
+            },
+        );
+        let traits =
+            unsafe { UITraitCollection::traitCollectionWithTraits(RcBlock::as_ptr(&change)) };
+        unsafe {
+            image
+                .imageAsset()?
+                .registerImage_withTraitCollection(&dark, &traits)
+        };
+    }
+    Some(image)
 }
 
 fn show_image(node: &Node, image: Option<&UIImage>) {

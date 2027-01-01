@@ -64,10 +64,9 @@ pub struct Location {
     pub longitude: f64,
 }
 
-fn request(op: impl FnOnce(Id) -> Op, done: impl FnOnce(Result<String, Refusal>) + 'static) {
+pub fn request(op: impl FnOnce(Id) -> Op, done: impl FnOnce(Reply) + 'static) {
     let id = new_id();
-    let done = in_scope(move |reply: Reply| done(reply.map_err(Refusal::from)));
-    WAITING.with_borrow_mut(|waiting| waiting.insert(id, Box::new(done)));
+    WAITING.with_borrow_mut(|waiting| waiting.insert(id, Box::new(in_scope(done))));
     batch(|| send(op(id)));
 }
 
@@ -78,7 +77,10 @@ pub fn replied(id: Id, reply: Reply) {
 }
 
 pub fn ask(permission: Permission, done: impl FnOnce(Result<(), Refusal>) + 'static) {
-    request(|id| Op::Ask(id, permission), |reply| done(reply.map(drop)));
+    request(
+        |id| Op::Ask(id, permission),
+        |reply| done(reply.map(drop).map_err(Refusal::from)),
+    );
 }
 
 pub fn take_photo(done: impl FnOnce(Result<Photo, Refusal>) + 'static) {
@@ -90,11 +92,15 @@ pub fn choose_photo(done: impl FnOnce(Result<Photo, Refusal>) + 'static) {
 }
 
 fn photo(source: PhotoSource, done: impl FnOnce(Result<Photo, Refusal>) + 'static) {
-    request(|id| Op::Photo(id, source), |reply| done(reply.map(Photo)));
+    request(
+        |id| Op::Photo(id, source),
+        |reply| done(reply.map(Photo).map_err(Refusal::from)),
+    );
 }
 
 pub fn location(done: impl FnOnce(Result<Location, Refusal>) + 'static) {
     request(Op::Locate, |reply| {
+        let reply = reply.map_err(Refusal::from);
         done(reply.and_then(|text| parse(&text).ok_or(Refusal::Unavailable)))
     });
 }

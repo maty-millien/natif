@@ -1,8 +1,10 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::{Alert, Host, Id, Kind, Op, Prop, Request, Response, Store, Tab, View};
 
@@ -32,6 +34,11 @@ struct Model {
     alerts: Vec<Alert>,
     fetches: Vec<(Id, Request)>,
     asked: Vec<Id>,
+    calls: Vec<(Id, String, String)>,
+    listeners: Vec<(Id, String)>,
+    woken: Arc<Mutex<Vec<Id>>>,
+    time: u64,
+    due: Vec<(u64, Id, String)>,
     disk: HashMap<(Store, String), String>,
 }
 
@@ -54,6 +61,11 @@ impl Host for TestHost {
             Some(value) => disk.insert(key, value.into()),
             None => disk.remove(&key),
         };
+    }
+
+    fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
+        let woken = self.0.borrow().woken.clone();
+        Arc::new(move |id| woken.lock().unwrap().push(id))
     }
 }
 
@@ -112,6 +124,14 @@ impl Model {
             Op::Alert(alert) => self.alerts.push(alert),
             Op::Fetch(id, request) => self.fetches.push((id, request)),
             Op::Ask(id, _) | Op::Photo(id, _) | Op::Locate(id) => self.asked.push(id),
+            Op::Wait(id, milliseconds) => {
+                let time = self.time + u64::from(milliseconds);
+                self.due.push((time, id, String::new()));
+            }
+            Op::Work(id, work) => self.due.push((self.time, id, work.run())),
+            Op::Call(id, name, input) => self.calls.push((id, name, input)),
+            Op::Listen(id, name, _) => self.listeners.push((id, name)),
+            Op::Unlisten(id) => self.listeners.retain(|(listener, _)| *listener != id),
         }
     }
 
@@ -134,6 +154,10 @@ impl Model {
             }
         }
     }
+}
+
+fn written(value: Result<Value, &str>) -> Result<String, String> {
+    value.map(|value| value.to_string()).map_err(String::from)
 }
 
 pub struct App<V: View> {
@@ -162,7 +186,30 @@ impl<V: View> App<V> {
         App { model, app }
     }
 
+    pub fn wait(&self, milliseconds: u32) {
+        let end = self.model.borrow().time + u64::from(milliseconds);
+        loop {
+            let woken = std::mem::take(&mut *self.model.borrow().woken.lock().unwrap());
+            if !woken.is_empty() {
+                woken.into_iter().for_each(crate::woken);
+                continue;
+            }
+            let mut model = self.model.borrow_mut();
+            let due = model.due.iter().enumerate();
+            let next = due.min_by_key(|(_, due)| due.0).map(|(index, _)| index);
+            let Some(index) = next.filter(|index| model.due[*index].0 <= end) else {
+                model.time = end;
+                return;
+            };
+            let (time, id, reply) = model.due.remove(index);
+            model.time = time;
+            drop(model);
+            crate::replied(id, Ok(reply));
+        }
+    }
+
     fn shown(&self) -> Vec<Id> {
+        self.wait(0);
         let model = self.model.borrow();
         let page = model.stacks[model.current].last().copied();
         let screen = model.panel.or(page);
@@ -231,6 +278,7 @@ impl<V: View> App<V> {
 
     #[track_caller]
     pub fn tap(&self, text: &str) {
+        self.wait(0);
         let alert = self.model.borrow_mut().alerts.pop();
         if let Some(alert) = alert {
             let button = alert.buttons.iter().position(|button| button.title == text);
@@ -281,11 +329,35 @@ impl<V: View> App<V> {
 
     #[track_caller]
     pub fn reply(&self, reply: Result<&str, &str>) {
+        self.wait(0);
         let mut model = self.model.borrow_mut();
         assert!(!model.asked.is_empty(), "the app asked for nothing");
         let id = model.asked.remove(0);
         drop(model);
         crate::replied(id, reply.map(String::from).map_err(String::from));
+    }
+
+    #[track_caller]
+    pub fn answer_native(&self, name: &str, answer: Result<Value, &str>) -> Value {
+        self.wait(0);
+        let mut model = self.model.borrow_mut();
+        let index = model.calls.iter().position(|(_, called, _)| called == name);
+        let index = index.unwrap_or_else(|| panic!("no call to {name:?} in {:?}", model.calls));
+        let (id, _, input) = model.calls.remove(index);
+        drop(model);
+        crate::replied(id, written(answer));
+        serde_json::from_str(&input).unwrap()
+    }
+
+    #[track_caller]
+    pub fn send_native(&self, name: &str, event: Result<Value, &str>) {
+        self.wait(0);
+        let mut listeners = self.model.borrow().listeners.clone();
+        listeners.retain(|(_, source)| source == name);
+        assert!(!listeners.is_empty(), "nothing listens to {name:?}");
+        for (id, _) in listeners {
+            crate::happened(id, written(event.clone()));
+        }
     }
 
     pub fn select(&self, tab: &str) {
@@ -315,6 +387,7 @@ impl<V: View> App<V> {
 
     #[track_caller]
     fn take_request(&self, url: &str) -> (Id, Request) {
+        self.wait(0);
         let fetches = &mut self.model.borrow_mut().fetches;
         match fetches
             .iter()

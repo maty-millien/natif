@@ -1,14 +1,13 @@
 #![cfg(target_os = "android")]
 
 use std::ffi::{CString, c_char, c_int};
+use std::sync::Arc;
 
-use jni::objects::{JByteArray, JClass, JObject};
+use jni::objects::{Global, JByteArray, JClass, JObject};
 use jni::{Env, EnvUnowned, JavaVM, errors::Error, errors::ThrowRuntimeExAndDefault};
 use jni::{jni_sig, jni_str};
-use natif_core::{Host, Op, Response, Store, View};
+use natif_core::{Host, Id, Level, Op, Response, Store, View, Work};
 use serde_json::{Value, json};
-
-const ERROR: c_int = 6;
 
 unsafe extern "C" {
     safe fn natif_main();
@@ -19,11 +18,30 @@ unsafe extern "C" {
     fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
 }
 
-struct Android(JavaVM);
+#[derive(Clone)]
+struct Android(JavaVM, Arc<Global<JClass<'static>>>);
 
 impl Android {
     fn with<T>(&self, action: impl FnOnce(&mut Env) -> Result<T, Error>) -> T {
         self.0.attach_current_thread(action).unwrap()
+    }
+
+    fn write(&self, level: Level, text: &str) {
+        let priority = match level {
+            Level::Info => 4,
+            Level::Warning => 5,
+            Level::Error | Level::Panic => 6,
+        };
+        let line = CString::new(text.replace('\0', "")).unwrap();
+        unsafe { __android_log_write(priority, c"natif".as_ptr(), line.as_ptr()) };
+        if level == Level::Panic {
+            let _ = self.0.attach_current_thread(|env| {
+                let text = env.byte_array_from_slice(text.as_bytes())?;
+                let arguments = [(&text).into()];
+                env.call_static_method(&*self.1, jni_str!("stop"), jni_sig!("([B)V"), &arguments)?;
+                Ok::<_, Error>(())
+            });
+        }
     }
 }
 
@@ -33,7 +51,7 @@ impl Host for Android {
         self.with(|env| {
             let batch = env.byte_array_from_slice(batch.as_bytes())?;
             env.call_static_method(
-                jni_str!("dev/natif/Natif"),
+                &*self.1,
                 jni_str!("apply"),
                 jni_sig!("([B)V"),
                 &[(&batch).into()],
@@ -81,6 +99,17 @@ impl Host for Android {
             Ok(())
         })
     }
+
+    fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
+        let android = self.clone();
+        Arc::new(move |id| {
+            android.with(|env| {
+                let id = (id as i32).into();
+                env.call_static_method(&*android.1, jni_str!("wake"), jni_sig!("(I)V"), &[id])?;
+                Ok(())
+            })
+        })
+    }
 }
 
 fn encode(op: Op) -> Value {
@@ -94,11 +123,15 @@ fn encode(op: Op) -> Value {
 }
 
 pub fn run<V: View + 'static>(app: fn() -> V) {
-    std::panic::set_hook(Box::new(|panic| {
-        let text = CString::new(panic.to_string().replace('\0', "")).unwrap();
-        unsafe { __android_log_write(ERROR, c"natif".as_ptr(), text.as_ptr()) };
-    }));
-    natif_core::start(Android(JavaVM::singleton().unwrap()), app);
+    let machine = JavaVM::singleton().unwrap();
+    let class = machine.attach_current_thread(|env| {
+        let class = env.find_class(jni_str!("dev/natif/Natif"))?;
+        env.new_global_ref(class)
+    });
+    let android = Android(machine, Arc::new(class.unwrap()));
+    let reporter = android.clone();
+    natif_core::report(move |level, text| reporter.write(level, text));
+    natif_core::start(android, app);
 }
 
 macro_rules! export {
@@ -125,6 +158,15 @@ export! {
     Java_dev_natif_Natif_replied(env, id: i32, ok: bool, text: JByteArray<'a>) {
         let text = read(env, &text)?;
         natif_core::replied(id as usize, if ok { Ok(text) } else { Err(text) })
+    }
+    Java_dev_natif_Natif_happened(env, id: i32, ok: bool, text: JByteArray<'a>) {
+        let text = read(env, &text)?;
+        natif_core::happened(id as usize, if ok { Ok(text) } else { Err(text) })
+    }
+    Java_dev_natif_Natif_woken(_env, id: i32) { natif_core::woken(id as usize) }
+    Java_dev_natif_Natif_work(env, work: JByteArray<'a>) -> JByteArray<'a> {
+        let work: Work = serde_json::from_str(&read(env, &work)?).unwrap();
+        env.byte_array_from_slice(work.run().as_bytes())?
     }
     Java_dev_natif_Natif_row(_env, list: i32, index: i32) -> i32 {
         natif_core::row(list as usize, index as usize) as i32

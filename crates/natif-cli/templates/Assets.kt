@@ -7,3 +7,4 @@ import androidx.compose.ui.text.font.FontWeight
 
 val fonts: Map<String, FontFamily> = mapOf({{fonts}})
 val icons: Map<String, Int> = mapOf({{icons}})
+val images: Map<String, Int> = mapOf({{images}})

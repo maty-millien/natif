@@ -9,7 +9,9 @@ use objc2_foundation::{NSArray, NSAttributedString, NSDictionary, NSNumber, NSSt
 use objc2_quartz_core::CAGradientLayer;
 use objc2_ui_kit::*;
 
-use natif_core::{Align, Direction, Edges, Font, Gradient, Icon, Kind, Rgb, Shadow, Style, Weight};
+use natif_core::{
+    Align, Direction, Edges, Fit, Font, Gradient, Icon, Kind, Rgb, SHIPPED, Shadow, Style, Weight,
+};
 
 use crate::app::{app, later, theme, with_node};
 use crate::log;
@@ -177,9 +179,11 @@ pub fn apply(node: &Node, style: Style) {
         Kind::Native | Kind::Slider => theme.accent,
         _ => theme.foreground,
     }));
+    let fills = matches!(style.fit, None | Some(Fit::Fill));
     let default_background = match node.kind {
         Kind::Screen => Some(theme.background),
-        Kind::Field | Kind::Select | Kind::Date | Kind::Image => Some(theme.surface),
+        Kind::Field | Kind::Select | Kind::Date => Some(theme.surface),
+        Kind::Image if fills && !node.value.borrow().starts_with(SHIPPED) => Some(theme.surface),
         _ => None,
     };
     if node.kind != Kind::Button {
@@ -191,6 +195,13 @@ pub fn apply(node: &Node, style: Style) {
     let Some(inner) = &*inner else {
         return;
     };
+    if node.kind == Kind::Image {
+        inner.setContentMode(match style.fit {
+            None | Some(Fit::Fill) => UIViewContentMode::ScaleAspectFill,
+            Some(Fit::Inside) => UIViewContentMode::ScaleAspectFit,
+            Some(Fit::Natural) => UIViewContentMode::Center,
+        });
+    }
     if matches!(node.kind, Kind::Text | Kind::Field) {
         let font = font(style);
         let _: () = unsafe { msg_send![inner, setFont: &*font] };

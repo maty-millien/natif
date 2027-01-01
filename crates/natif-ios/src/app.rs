@@ -1,6 +1,8 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::thread;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -8,7 +10,8 @@ use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{
-    NSArray, NSCache, NSNotificationCenter, NSOperationQueue, NSString, NSURLSession,
+    NSArray, NSCache, NSNotificationCenter, NSOperationQueue, NSRunLoop, NSRunLoopCommonModes,
+    NSString, NSTimer, NSURLSession, ns_string,
 };
 use objc2_ui_kit::*;
 
@@ -16,7 +19,7 @@ use natif_core::{Host, Id, Op, Store, Tab, Theme, Weight};
 
 use crate::events::Events;
 use crate::node::Node;
-use crate::{device, net, storage, style};
+use crate::{device, native, net, storage, style};
 
 pub struct App {
     pub mtm: MainThreadMarker,
@@ -75,6 +78,15 @@ pub fn later(action: impl FnOnce() + 'static) {
     unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) }
 }
 
+fn wait(id: Id, milliseconds: u32) {
+    let block = RcBlock::new(move |_| natif_core::replied(id, Ok(String::new())));
+    let seconds = f64::from(milliseconds) / 1000.0;
+    unsafe {
+        let timer = NSTimer::timerWithTimeInterval_repeats_block(seconds, false, &block);
+        NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+    }
+}
+
 pub struct Ios;
 
 impl Host for Ios {
@@ -91,6 +103,10 @@ impl Host for Ios {
     fn save(&self, store: Store, key: &str, value: Option<&str>) {
         storage::save(store, key, value)
     }
+
+    fn waker(&self) -> Arc<dyn Fn(Id) + Send + Sync> {
+        Arc::new(|id| later(move || natif_core::woken(id)))
+    }
 }
 
 impl App {
@@ -103,6 +119,40 @@ impl App {
         app().window.replace(Some(window));
         app().tint();
         first
+    }
+
+    pub fn show_error(&self, text: &str) {
+        let scene = self
+            .window
+            .borrow()
+            .as_ref()
+            .and_then(|window| window.windowScene());
+        let Some(scene) = scene else {
+            return;
+        };
+        let page = UITextView::new(self.mtm);
+        page.setText(Some(&NSString::from_str(text)));
+        page.setEditable(false);
+        let font = unsafe { UIFont::monospacedSystemFontOfSize_weight(15.0, UIFontWeightRegular) };
+        page.setFont(Some(&font));
+        page.setTextContainerInset(UIEdgeInsets {
+            top: 16.0,
+            left: 12.0,
+            bottom: 16.0,
+            right: 12.0,
+        });
+        let controller = UIViewController::new(self.mtm);
+        controller.setTitle(Some(ns_string!("The app stopped")));
+        controller.setView(Some(&page));
+        let navigation = UINavigationController::initWithRootViewController(
+            UINavigationController::alloc(self.mtm),
+            &controller,
+        );
+        let window = UIWindow::initWithWindowScene(UIWindow::alloc(self.mtm), &scene);
+        window.setWindowLevel(unsafe { UIWindowLevelAlert });
+        window.setRootViewController(Some(&navigation));
+        window.makeKeyAndVisible();
+        self.window.replace(Some(window));
     }
 
     fn new(mtm: MainThreadMarker) -> Self {
@@ -183,6 +233,14 @@ impl App {
             Op::Ask(id, permission) => device::ask(id, permission),
             Op::Photo(id, source) => device::photo(id, source),
             Op::Locate(id) => device::locate(id),
+            Op::Wait(id, milliseconds) => wait(id, milliseconds),
+            Op::Call(id, name, input) => native::call(id, &name, &input),
+            Op::Listen(id, name, input) => native::listen(id, &name, &input),
+            Op::Unlisten(id) => native::stop(id),
+            Op::Work(id, work) => drop(thread::spawn(move || {
+                let result = work.run();
+                later(move || natif_core::replied(id, Ok(result)));
+            })),
         }
     }
 

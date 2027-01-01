@@ -25,11 +25,15 @@ To work on natif itself, clone the repository and run its `scripts/new.sh my-app
 
 | Command | Result |
 |---|---|
-| `cargo run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000 |
+| `cargo run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000, then again after each change. Ctrl+C stops it |
+| `cargo run devices` | Lists the simulators, emulators and connected phones |
+| `cargo run ios "iPhone 17e"` | Opens the app on the device with this name. Also works with `android` |
 | `cargo run build <ios, android or web>` | Lists what is missing before publishing, or builds the files in `target/dist/` |
 | `cargo test` | Runs the app's tests, without a phone |
 
-Run these commands in the folder of the app. After a code change, run the command again.
+Run these commands in the folder of the app. The messages and crashes of the app are shown in the same terminal. If the app's Rust code stops on an error (a panic), the app also shows the message, the file and the line. Fix the code and save it to reopen the app. A published app never shows this screen. After an update of natif, stop the command and run it again.
+
+To use a real iPhone, pair it with Xcode and turn on its Developer Mode. Add your Apple account in the settings of Xcode, and set `team` in the app's `Cargo.toml`.
 
 A complete app is in `examples/recipes`.
 
@@ -47,7 +51,7 @@ These commands are only tested on a Mac with an Apple chip. If a tool is missing
 
 | Variable | Use |
 |---|---|
-| `DEVICE` | iPhone simulator to start, `iPhone 17` by default |
+| `DEVICE` | iPhone or simulator to use when no name is given. By default, the simulator already open, or `iPhone 17` |
 | `PORT` | Port of the local web server, 8000 by default |
 | `JAVA_HOME`, `ANDROID_HOME` | Set them if Homebrew did not install these tools |
 
@@ -101,7 +105,8 @@ A screen function runs once. After that, only what reads a changed value is upda
 | View | Settings |
 |---|---|
 | `screen(title)` | `.search(placeholder, state)`, `.action(icon, label, action)`, `.content(view)` |
-| `text(value)`, `image(url)`, `icon(Icon::Heart)`, `spinner()` | |
+| `text(value)`, `icon(Icon::Heart)`, `spinner()` | |
+| `image(source)` | `.fit(Fit::Inside)`. The source is a web address, a photo, or the name of an image of the app |
 | `button(title, action)` | `.icon`, `.plain`, `.danger` |
 | `field(state)` | `.kind(Input::Password)`, `.placeholder`, `.on_submit` |
 | `toggle(state)` | |
@@ -113,6 +118,8 @@ A screen function runs once. After that, only what reads a changed value is upda
 | `layers(views)` | Views on top of each other. The first sets the size, and the others can use `.place(Place::TopEnd)` |
 | `list(items, key, row)` | `.empty(view)` |
 
+- An image fills its space and is cropped. `Fit::Inside` shows all of it, and `Fit::Natural` keeps its own size.
+- A page with one list keeps the rest of its content in place, and the list scrolls. With several lists, even empty ones, or with a list in a `grid`, the whole page scrolls. Only the rows near the screen are created. In a `row`, a list takes the free width. A list cannot be inside a row of another list.
 - `.enabled(...)` works on `button`, `toggle`, `field`, `select`, `slider` and `date`.
 - For `select` options that change, put the `select` inside `move ||`.
 - To keep a layer away from the edge, wrap it in a `row` with `.p(...)`, and put `.place` on that row.
@@ -167,7 +174,7 @@ With `animate`, a change of style is animated, here in 250 milliseconds. `enter`
 </details>
 
 <details>
-<summary><b>Fonts and icons</b></summary>
+<summary><b>Fonts, icons and images</b></summary>
 
 Put the files next to the app's `Cargo.toml`. There is nothing to declare.
 
@@ -175,6 +182,11 @@ Put the files next to the app's `Cargo.toml`. There is nothing to declare.
 |---|---|
 | `assets/fonts/*.ttf` or `.otf`, one per weight | `.family("Young Serif")` on a view, or `Theme::accent(color).family("Young Serif")` for the whole app. The name is the family name written in the font file |
 | `assets/icons/*.svg`, square, with one color | `Icon::Custom("filter")` shows `assets/icons/filter.svg`. Texts must be turned into shapes |
+| `assets/images/*.png`, `.jpg`, `.jpeg` or `.webp` | `image("logo")` shows `assets/images/logo.png` |
+
+- For sharper images, add `logo@2x.png` and `logo@3x.png`, two and three times larger. One file is enough, and the system picks the best one.
+- `logo-dark.png` is used in dark mode. It can also have `@2x` and `@3x`.
+- Names of images can only have letters, digits, hyphens and underscores.
 
 </details>
 
@@ -196,8 +208,17 @@ fn app() -> impl View {
 ```
 
 - Pages are found automatically. The arguments have the same names and order as in the address.
+- An address can have values after a question mark, as below. Use `Option` for a value that can be missing. Without it, a link that lacks the value shows "Page not found". Other values in a link are ignored.
+- `search("pasta".into(), None)` and `open("/search?q=pasta")` open the same page. Two addresses with different values are two pages.
 - `.opens(detail(3))` opens a page on tap. `go(detail(3))`, `back()` and `open("/recipes/3")` do it from code.
 - `panel(|| screen("Filters").content(...))` opens a panel above the page, and `close_panel()` closes it. Create the values to keep in the page, because those created in the panel are lost when it closes.
+
+```rust
+#[page("/search?q={text}&page={number}")]
+fn search(text: String, number: Option<u32>) -> impl View {
+    screen("Search").content(results(text, number.unwrap_or(1)))
+}
+```
 
 </details>
 
@@ -229,7 +250,57 @@ fn recipe(id: u64) -> Call<Recipe> {
 </details>
 
 <details>
-<summary><b>Native components</b></summary>
+<summary><b>Timers and long work</b></summary>
+
+```rust
+fn total(prices: Vec<f64>) -> f64 {
+    prices.iter().sum()
+}
+
+let result = state(0.0);
+
+button("Calculate", move || {
+    spawn(async move {
+        sleep(500).await;
+        result.set(background(total, vec![2.5, 4.0]).await);
+    })
+})
+```
+
+| Need | Code |
+|---|---|
+| Run async code | `spawn(async move { ... })` |
+| Run a long calculation without freezing the page | `background(function, input).await`, inside `spawn` |
+| Wait | `sleep(500).await`, inside `spawn` |
+| Run once later, or repeat | `after(500, \|\| ...)`, `every(1000, \|\| ...)` |
+| React to a change | `effect(move \|\| ...)` runs now, then each time a value it reads with `get` changes |
+| Run code when a view appears or leaves | `.on_open(\|\| ...)` and `.on_close(\|\| ...)`, after the other settings |
+
+- Times are in milliseconds.
+- Everything stops when its page or view closes. A calculation already started finishes, but its result is dropped.
+- `background` takes a function, or a closure that uses no outside value. Its input and result need `Serialize` and `Deserialize`.
+- All sections open at launch, and a page stays open while another one is above it.
+- In tests, `app.wait(500)` moves the clock forward.
+
+</details>
+
+<details>
+<summary><b>Messages</b></summary>
+
+| Code | Use |
+|---|---|
+| `log_info("Page open")` | Follow what the app does |
+| `log_warning("No photo")` | Something unusual |
+| `log_error(error)` | Something failed |
+
+- The messages are shown in the terminal of `cargo run`.
+- In tests, `cargo test -- --nocapture` shows them all. Without it, only those of a failed test are shown.
+- Published apps also write them, in the system's log or the browser's console. Never put a password or a login token in them.
+
+</details>
+
+<details>
+<summary><b>Native components, functions and extensions</b></summary>
 
 When natif has no view for something, write it with the system's own tools and use it with `native`. This slider has one file per system, in `src/native`.
 
@@ -312,11 +383,56 @@ customElements.define("natif-slider", class extends HTMLElement {
 | Rule | iPhone | Android | Web |
 |---|---|---|---|
 | **Name for `"Slider"`** | `@objc(NatifSlider)` | `"Slider"` in `components` | `<natif-slider>` |
-| **Files** | `src/native/ios/*.swift` | `src/native/android/*.kt`, with one `components` map | `src/native/web/*.js`, which can import each other only with an npm package |
+| **Files** | `src/native/ios/*.swift` | `src/native/android/*.kt`, with one `components` map, needed only for views | `src/native/web/*.js`, which can import each other only with an npm package |
 
 - The value and the events are texts. Use JSON to send several values.
 - The size comes from the style. The default height is 200 points.
 - For a permission that natif does not ask for itself, such as contacts, declare it as below. The component must ask the user.
+
+For typed values, use `native_data("Map", move || pins.get())` and `.on_data(|pin: Result<Pin, String>| ...)`. The component receives and sends JSON.
+
+#### Functions and events
+
+```rust
+let level: Result<f64, String> = call_native("batteryLevel", ()).await;
+
+listen_native("batteryChanges", (), move |level: Result<f64, String>| { ... });
+```
+
+`call_native` is used inside `spawn`. `listen_native` stops when its page or view closes. Inputs and results can be any type with `Serialize` and `Deserialize`. Use `Bytes` for raw data.
+
+Write the native side in a start file. Its `start` function runs before the first screen, so it can also prepare a library.
+
+`src/native/ios/Start.swift`
+
+```swift
+import Natif
+import UIKit
+
+public func start(_ native: Native) {
+    native.function("batteryLevel") { () -> Float in
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        return UIDevice.current.batteryLevel
+    }
+    native.events("batteryChanges") { (send: @escaping (Float) -> Void) in
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIDevice.batteryLevelDidChangeNotification, object: nil, queue: .main
+        ) { _ in send(UIDevice.current.batteryLevel) }
+        return { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+```
+
+| System | File | Form |
+|---|---|---|
+| **iPhone** | `Start.swift` | `public func start(_ native: Native)` |
+| **Android** | `Start.kt` | `fun start(native: Native)`. `native.app` and `native.activity` give access to Android. With no input, write `{ _: Unit -> ... }` |
+| **Web** | `start.js` | `export default function start(native)` |
+
+- A function can wait for slow work. An error it throws becomes the `Err` in Rust. So does a result or an event that cannot be written in JSON, such as a number that is not valid (NaN). On the web, NaN becomes `null`.
+- `events` returns the function that stops it.
+- In tests, `app.answer_native("batteryLevel", Ok(json!(0.5)))` answers a call, and `app.send_native("batteryChanges", Ok(json!(0.4)))` sends an event.
 
 #### Libraries
 
@@ -340,6 +456,30 @@ packages = ["leaflet@1.9.4"]
 | **iPhone** | Swift packages, with an exact version. Their resources are included |
 | **Android** | Libraries from Google's repository and Maven Central |
 | **Web** | npm packages. Node must be installed. The files in `src/native/web/` can then import each other, CSS and images |
+
+#### Other settings
+
+```toml
+[package.metadata.natif.ios]
+entitlements = { "aps-environment" = "production" }
+files = { "GoogleService-Info.plist" = "GoogleService-Info.plist" }
+
+[package.metadata.natif.android]
+plugins = [{ id = "com.google.gms.google-services", version = "4.4.2" }]
+files = { "google-services.json" = "google-services.json" }
+```
+
+- In `files`, the first path is the place in the app, and the second is the file to copy. It also works for `web`.
+- For Android manifest entries, write a normal manifest in `src/native/android/AndroidManifest.xml`. It is merged with the one of natif.
+- natif stops with an error if a setting would replace one of its own.
+
+#### Extensions
+
+An extension is an ordinary Rust package, added to `[dependencies]`. It has the same `src/native` folder and the same `permissions`, `ios`, `android` and `web` settings as an app. Its `Cargo.toml` must contain `[package.metadata.natif]`, even empty.
+
+- Its Kotlin files need their own package name, such as `package com.example.battery`.
+- If two extensions give different values to a setting, write the right one in the app.
+- Start the names of functions, events and components with the name of the extension, because they are shared by the whole app.
 
 </details>
 
@@ -400,7 +540,7 @@ fingerprints = ["12:34:..."]
 | `icon` | PNG of 1024 by 1024 pixels. The other sizes are made from it |
 | `scheme` | Optional. `mynotes://recipes/3` opens the page `/recipes/3` |
 | `domains` | Optional. Links to these sites open the app |
-| `team` | Apple team ID. Needed for iPhone, and for `domains` |
+| `team` | Apple team ID. Needed for a real iPhone, to publish on iPhone, and for `domains` |
 | `fingerprints` | SHA-256 of the signing key shown by the Play Console. Needed for `domains` |
 
 The `name` under `[lib]` must be different from the name of the package. If several apps share a workspace, give each one its own, like `notes_app`.
@@ -469,7 +609,6 @@ Your server must allow requests from the site's domain (CORS).
 
 ## Current limits
 
-- One list per page.
 - The built-in words, such as "Try again", are in English.
 - The site has no page prepared by a server, so search engines may read it poorly.
 

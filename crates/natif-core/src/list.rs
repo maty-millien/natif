@@ -6,7 +6,7 @@ use std::rc::Rc;
 use fnv::FnvHasher;
 
 use crate::data::empty_view;
-use crate::node::{attach, create, edit, screen_of};
+use crate::node::{attach, create, edit, is_in_grid, read, screen_of};
 use crate::runtime::{State, current_scope, effect, on_cleanup, scoped, send, state, within};
 use crate::view::{AnyView, Value, View};
 use crate::{Id, Kind, Op, Prop};
@@ -55,6 +55,16 @@ impl<T> List<T> {
 
 impl<T: Clone + PartialEq + 'static> View for List<T> {
     fn build(self, parent: Id) {
+        let screen = screen_of(parent);
+        let in_grid = is_in_grid(parent);
+        edit(screen, |node| {
+            node.lists += 1;
+            node.scrolls_whole |= node.lists > 1 || in_grid;
+            if node.scrolls_whole {
+                send(Op::Set(screen, Prop::Scrolls(true)));
+            }
+        });
+        on_cleanup(move || edit(screen, |node| node.lists -= 1));
         let rows = state(Rows::default());
         let is_empty = state(true);
         effect(move || {
@@ -78,7 +88,11 @@ impl<T: Clone + PartialEq + 'static> View for NativeList<T> {
         let Self(rows, view) = self;
         let list = create(Some(Kind::List), Some(parent));
         let screen = screen_of(parent);
-        send(Op::Set(screen, Prop::Scrolls(false)));
+        let scrolls_whole = read(screen, |node| Some(node.scrolls_whole));
+        send(Op::Set(
+            screen,
+            Prop::Scrolls(scrolls_whole.unwrap_or_default()),
+        ));
         on_cleanup(move || send(Op::Set(screen, Prop::Scrolls(true))));
 
         let built = Rc::new(RefCell::new(HashMap::<Id, (u64, State<T>)>::new()));

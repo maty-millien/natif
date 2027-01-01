@@ -18,6 +18,8 @@ pub struct Node {
     pub slide: Option<Rc<dyn Fn(f64)>>,
     pub range: Option<(f64, f64)>,
     pub row: Option<Rc<dyn Fn(usize) -> Id>>,
+    pub lists: usize,
+    pub scrolls_whole: bool,
 }
 
 type Nodes = HashMap<Id, Node>;
@@ -121,6 +123,13 @@ pub fn screen_of(id: Id) -> Id {
         node.parent.filter(|_| node.kind != Some(Kind::Screen))
     });
     parent.map_or(id, screen_of)
+}
+
+pub fn is_in_grid(id: Id) -> bool {
+    let found = read(id, |node| {
+        Some(node.kind == Some(Kind::Grid) || node.parent.is_some_and(is_in_grid))
+    });
+    found.unwrap_or_default()
 }
 
 pub fn bind<T: 'static>(id: Id, value: impl Value<T>, prop: fn(T) -> Prop) {

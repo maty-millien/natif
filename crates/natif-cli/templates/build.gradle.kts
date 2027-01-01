@@ -1,6 +1,8 @@
 plugins {
     id("com.android.application") version "9.5.3"
     kotlin("plugin.compose") version "2.5.0"
+    kotlin("plugin.serialization") version "2.5.0"
+    {{plugins}}
 }
 
 android {
@@ -41,6 +43,10 @@ android {
     }
 }
 
+androidComponents.onVariants { variant ->
+    {{manifests}}
+}
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
@@ -49,5 +55,6 @@ dependencies {
     implementation("androidx.navigation3:navigation3-ui:1.2.2")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     {{libraries}}
 }

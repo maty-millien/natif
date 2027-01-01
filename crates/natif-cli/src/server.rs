@@ -1,20 +1,50 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
-use tiny_http::{Header, Request, Response, Server};
+use tiny_http::{Header, Request, Response};
 
 use crate::Result;
 
-pub fn serve(site: &Path) -> Result {
-    let port = std::env::var("PORT").unwrap_or("8000".into());
-    let server = Server::http(format!("127.0.0.1:{port}")).map_err(|error| {
-        format!("could not use port {port}: {error}. Set PORT to use another one")
-    })?;
-    println!("Open http://localhost:{port}");
-    for request in server.incoming_requests() {
-        let _ = answer(request, site);
+pub struct Server {
+    port: String,
+    pages: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Server {
+    pub fn start(site: PathBuf) -> Result<Self> {
+        let port = std::env::var("PORT").unwrap_or("8000".into());
+        let server = tiny_http::Server::http(format!("127.0.0.1:{port}")).map_err(|error| {
+            format!("could not use port {port}: {error}. Set PORT to use another one")
+        })?;
+        let pages = Arc::<Mutex<Vec<Request>>>::default();
+        let waiting = pages.clone();
+        thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                match request.url() {
+                    "/natif/reload" => waiting.lock().unwrap().push(request),
+                    "/natif/console" => {
+                        let mut message = String::new();
+                        let _ = request.as_reader().read_to_string(&mut message);
+                        println!("{message}");
+                        let _ = request.respond(Response::empty(204));
+                    }
+                    _ => {
+                        let _ = answer(request, &site);
+                    }
+                }
+            }
+        });
+        Ok(Self { port, pages })
     }
-    Ok(())
+
+    pub fn reload(&self) {
+        for page in self.pages.lock().unwrap().drain(..) {
+            let _ = page.respond(Response::empty(204));
+        }
+        println!("Open http://localhost:{}", self.port);
+    }
 }
 
 fn answer(request: Request, site: &Path) -> std::io::Result<()> {

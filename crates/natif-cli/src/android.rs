@@ -3,15 +3,21 @@ use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread::sleep;
+use std::time::Duration;
 
 use crate::app::{App, Permission, release};
+use crate::device::{Device, find};
+use crate::package::add_files;
 use crate::template::{android_text, fill, quoted, xml};
-use crate::{Result, assets, copy_into, empty_folder, icons, output, run};
+use crate::{Console, Result, assets, copy_into, empty_folder, icons, output, run};
 
 pub const PHONE: (&str, &str) = ("aarch64-linux-android", "arm64-v8a");
 pub const COMPUTER: (&str, &str) = ("x86_64-linux-android", "x86_64");
 
 const WAIT_FOR_BOOT: &str = "until [ \"$(getprop sys.boot_completed)\" = 1 ]; do sleep 1; done";
+
+const MESSAGES: [&str; 4] = ["natif:V", "AndroidRuntime:E", "libc:F", "*:S"];
 
 macro_rules! files {
     ($($path:literal: $source:literal,)*) => {
@@ -37,7 +43,9 @@ const FILES: &[(&str, &str)] = files! {
     "kotlin/Layouts.kt": "../../natif-android/kotlin/Layouts.kt",
     "kotlin/Device.kt": "../../natif-android/kotlin/Device.kt",
     "kotlin/Icons.kt": "../../natif-android/kotlin/Icons.kt",
+    "kotlin/Native.kt": "../../natif-android/kotlin/Native.kt",
     "kotlin/Assets.kt": "../templates/Assets.kt",
+    "kotlin/Packages.kt": "../templates/Packages.kt",
     "res/values/theme.xml": "../templates/theme.xml",
     "res/values-night/theme.xml": "../templates/theme-night.xml",
 };
@@ -79,6 +87,14 @@ impl Tools {
         Ok(Self { java, sdk, ndk })
     }
 
+    fn adb(&self) -> Command {
+        Command::new(self.sdk.join("platform-tools/adb"))
+    }
+
+    fn emulator(&self) -> Command {
+        Command::new(self.sdk.join("emulator/emulator"))
+    }
+
     fn linker(&self, target: &str) -> PathBuf {
         self.ndk
             .join("toolchains/llvm/prebuilt/darwin-x86_64/bin")
@@ -86,21 +102,95 @@ impl Tools {
     }
 }
 
-pub fn launch(app: &App) -> Result {
+pub fn devices() -> Result<Vec<Device>> {
     let tools = Tools::find()?;
-    let project = project(app, &tools, &[PHONE], None)?;
-    gradle(&tools, &project, "assembleDebug")?;
-
-    let adb = || Command::new(tools.sdk.join("platform-tools/adb"));
-    if output(adb().arg("get-state")).is_err() {
-        start_emulator(&tools)?;
-        run(adb().args(["wait-for-device", "shell", WAIT_FOR_BOOT]))?;
+    let mut devices = vec![];
+    for line in output(tools.adb().arg("devices"))?.lines() {
+        let Some(id) = line.strip_suffix("\tdevice") else {
+            continue;
+        };
+        let is_phone = !id.starts_with("emulator-");
+        let question: &[&str] = match is_phone {
+            true => &["shell", "getprop", "ro.product.model"],
+            false => &["emu", "avd", "name"],
+        };
+        let name = output(tools.adb().args(["-s", id]).args(question))?;
+        devices.push(Device {
+            name: name.lines().next().unwrap_or(id).trim().into(),
+            id: id.into(),
+            is_phone,
+            is_ready: true,
+        });
     }
-    run(adb()
-        .args(["install", "-r"])
-        .arg(project.join("build/outputs/apk/debug/app-debug.apk")))?;
-    let activity = format!("{}/dev.natif.MainActivity", app.id);
-    run(adb().args(["shell", "am", "start", "-n", &activity]))
+    let emulators = output(tools.emulator().arg("-list-avds")).unwrap_or_default();
+    for name in emulators.lines() {
+        if !devices.iter().any(|device| device.name == name) {
+            devices.push(Device {
+                name: name.into(),
+                id: name.into(),
+                is_phone: false,
+                is_ready: false,
+            });
+        }
+    }
+    Ok(devices)
+}
+
+pub fn launcher(wanted: Option<&str>) -> Result<impl FnMut(&App) -> Result + use<>> {
+    let devices = devices()?;
+    let chosen = match wanted {
+        Some(wanted) => find(devices, wanted)?,
+        None => devices
+            .into_iter()
+            .find(|device| device.is_ready || device.name == "natif")
+            .ok_or("no Android phone is connected and no emulator is named natif. Create one with `avdmanager create avd --name natif`")?,
+    };
+    let mut console = Console::default();
+    Ok(move |app: &App| {
+        let tools = Tools::find()?;
+        let project = project(app, &tools, &[PHONE], None)?;
+        gradle(&tools, &project, "assembleDebug")?;
+
+        let id = ready(&tools, &chosen.id)?;
+        let adb = || {
+            let mut adb = tools.adb();
+            adb.args(["-s", &id]);
+            adb
+        };
+        run(adb()
+            .args(["install", "-r"])
+            .arg(project.join("build/outputs/apk/debug/app-debug.apk")))?;
+        let now = output(adb().args(["shell", "date", "+%s.000"]))?;
+        console.show(
+            adb()
+                .args(["logcat", "-v", "raw", "-T", now.trim()])
+                .args(MESSAGES),
+        )?;
+        let activity = format!("{}/dev.natif.MainActivity", app.id);
+        run(adb().args(["shell", "am", "start", "-n", &activity]))
+    })
+}
+
+fn ready(tools: &Tools, wanted: &str) -> Result<String> {
+    let mut device = find(devices()?, wanted)?;
+    if !device.is_ready {
+        let mut emulator = tools
+            .emulator()
+            .args(["-avd", wanted])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()?;
+        while !device.is_ready {
+            if emulator.try_wait()?.is_some() {
+                return Err(format!("the emulator {wanted} could not start").into());
+            }
+            sleep(Duration::from_secs(1));
+            device = find(devices()?, wanted)?;
+        }
+    }
+    run(tools.adb().args(["-s", &device.id, "shell", WAIT_FOR_BOOT]))?;
+    Ok(device.id)
 }
 
 pub fn build(app: &App, signed: bool) -> Result<PathBuf> {
@@ -156,7 +246,8 @@ fn project(
     for folder in [
         "jni",
         "kotlin",
-        "kotlin/app",
+        "manifests",
+        "res",
         "res/font",
         "res/xml",
         "res/drawable",
@@ -165,6 +256,8 @@ fn project(
     ] {
         empty_folder(&project.join(folder))?;
     }
+
+    empty_folder(&project.join("src").join(name))?;
 
     for (target, abi) in targets {
         let variable = target.to_uppercase().replace('-', "_");
@@ -188,14 +281,7 @@ fn project(
         )?;
     }
 
-    let components = app.files("src/native/android", "kt")?;
-    if components.is_empty() {
-        fs::write(
-            project.join("kotlin/app/Components.kt"),
-            include_str!("../templates/Components.kt"),
-        )?;
-    }
-    copy_into(&project.join("kotlin/app"), &components)?;
+    let (packages, manifests) = copy_packages(app, &project)?;
     if let Some(icon) = &app.icon {
         icons::android(icon, &project.join("res"))?;
     }
@@ -210,7 +296,11 @@ fn project(
     };
     let libraries = app.android.libraries.iter();
     let libraries = libraries.map(|name| format!("implementation({})\n", quoted(name)));
-    let (fonts, icons) = resources(app, &project.join("res"))?;
+    let plugins = app.android.plugins.iter().map(|plugin| {
+        let (id, version) = (quoted(&plugin.id), quoted(&plugin.version));
+        format!("id({id}) version {version}\n    ")
+    });
+    let (fonts, icons, images) = resources(app, &project.join("res"))?;
     let provider = match app.permissions.contains_key(&Permission::Camera) {
         true => include_str!("../templates/provider.xml"),
         false => "",
@@ -227,16 +317,65 @@ fn project(
         ("permissions", permissions(app)),
         ("provider", provider.into()),
         ("libraries", libraries.collect()),
+        ("plugins", plugins.collect()),
+        ("packages", packages),
+        ("manifests", manifests),
         ("fonts", fonts),
         ("icons", icons),
+        ("images", images),
     ];
     for (path, template) in FILES {
         fs::write(project.join(path), fill(template, &values)?)?;
     }
+    add_files(
+        &app.android.files,
+        &project.join("src").join(name),
+        &project,
+    )?;
     Ok(project)
 }
 
-fn resources(app: &App, folder: &Path) -> Result<(String, String)> {
+fn copy_packages(app: &App, project: &Path) -> Result<(String, String)> {
+    let (mut packages, mut manifests) = (String::new(), String::new());
+    let mut owners = BTreeMap::new();
+    for package in &app.packages {
+        let name = &package.name;
+        let files = package.files("android", "kt")?;
+        let folder = project.join("kotlin").join(name);
+        empty_folder(&folder)?;
+        copy_into(&folder, &files)?;
+        for file in &files {
+            let code = fs::read_to_string(file)?;
+            let line = code.lines().find_map(|line| line.strip_prefix("package "));
+            let space = line.ok_or_else(|| format!("{} has no package", file.display()))?;
+            let space = space.trim().to_string();
+            let owner = owners.entry(space.clone()).or_insert(name);
+            if *owner != name {
+                return Err(
+                    format!("{owner} and {name} both use the Kotlin package {space}").into(),
+                );
+            }
+            if code.lines().any(|line| line.starts_with("val components")) {
+                packages += &format!("native.add({space}.components)\n    ");
+            }
+            if file.file_name().is_some_and(|name| name == "Start.kt") {
+                packages += &format!("{space}.start(native)\n    ");
+            }
+        }
+        let manifest = package.native("android").join("AndroidManifest.xml");
+        if manifest.is_file() {
+            let path = format!("manifests/{name}.xml");
+            fs::copy(manifest, project.join(&path))?;
+            manifests += &format!(
+                "variant.sources.manifests.addStaticManifestFile({})\n    ",
+                quoted(&path)
+            );
+        }
+    }
+    Ok((packages, manifests))
+}
+
+fn resources(app: &App, folder: &Path) -> Result<(String, String, String)> {
     let mut families = BTreeMap::<String, String>::new();
     for (index, font) in assets::fonts(app)?.into_iter().enumerate() {
         let extension = font.file.extension().unwrap_or_default().to_string_lossy();
@@ -266,7 +405,25 @@ fn resources(app: &App, folder: &Path) -> Result<(String, String)> {
             app.id
         );
     }
-    Ok((fonts, icons))
+    let mut names = vec![];
+    for (image, file) in assets::images(app)? {
+        let known = names.iter().position(|name| *name == image.name);
+        let index = known.unwrap_or(names.len());
+        let night = if image.is_dark { "-night" } else { "" };
+        let density = ["mdpi", "xhdpi", "xxhdpi"][usize::from(image.density) - 1];
+        let extension = file.extension().unwrap_or_default().to_string_lossy();
+        let drawable = folder.join(format!("drawable{night}-{density}"));
+        fs::create_dir_all(&drawable)?;
+        fs::copy(&file, drawable.join(format!("image_{index}.{extension}")))?;
+        if known.is_none() {
+            names.push(image.name);
+        }
+    }
+    let images = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| format!("{} to {}.R.drawable.image_{index}, ", quoted(name), app.id));
+    Ok((fonts, icons, images.collect()))
 }
 
 fn permissions(app: &App) -> String {
@@ -316,26 +473,6 @@ fn gradle(tools: &Tools, project: &Path, task: &str) -> Result {
         .env("JAVA_HOME", &tools.java)
         .env("ANDROID_HOME", &tools.sdk)
         .args(["--quiet", task]))
-}
-
-fn start_emulator(tools: &Tools) -> Result {
-    let emulator = || Command::new(tools.sdk.join("emulator/emulator"));
-    if !output(emulator().arg("-list-avds"))?
-        .lines()
-        .any(|name| name == "natif")
-    {
-        return Err(
-            "no Android phone is connected and no emulator is named natif. Create one with `avdmanager create avd --name natif`"
-                .into(),
-        );
-    }
-    emulator()
-        .args(["-avd", "natif"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    Ok(())
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
