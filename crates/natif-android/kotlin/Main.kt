@@ -84,8 +84,9 @@ class MainActivity : ComponentActivity() {
             SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
             SystemBarStyle.auto(Color.argb(0xE6, 0xFF, 0xFF, 0xFF), Color.argb(0x80, 0x1B, 0x1B, 0x1B)) { dark },
         )
-        val background = Natif.theme.getJSONObject("background").getInt(if (dark) "dark" else "light")
-        window.setBackgroundDrawable(ColorDrawable(Color.BLACK or background))
+        Natif.theme.optJSONObject("background")?.let {
+            window.setBackgroundDrawable(ColorDrawable(Color.BLACK or it.getInt(if (dark) "dark" else "light")))
+        }
         if (dark != wasDark) Natif.dark(dark)
         wasDark = dark
     }

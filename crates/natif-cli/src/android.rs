@@ -302,7 +302,7 @@ fn swap(
     output(adb().arg("push").arg(library).arg(&shared))?;
     let order = live::order(number, same_types);
     let script = format!(
-        "cd files/live && cp {shared} {number}.so && echo {} > order && mv order next; for i in $(seq 250); do grep -qs \"^{number} \" answer && break; sleep 0.02; done; cat answer",
+        "cd files/live && cp {shared} {number}.so && echo {} > order && mv order next; for i in $(seq 250); do grep -qs \"^{number} \" answer && break; sleep 0.02; done; cat answer 2>/dev/null || true",
         order.trim()
     );
     let answer = output(adb().args(["shell", &format!("run-as {} sh -c '{script}'", app.id)]))?;

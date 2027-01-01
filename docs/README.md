@@ -25,13 +25,28 @@ To work on natif itself, clone the repository and run its `scripts/new.sh my-app
 
 | Command | Result |
 |---|---|
-| `cargo run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000, then again after each change. Ctrl+C stops it |
+| `cargo run <ios, android or web>` | Opens the app in the simulator, in the emulator, or at http://localhost:8000, then shows each change you save ([Live changes](#live-changes)). Ctrl+C stops it |
 | `cargo run devices` | Lists the simulators, emulators and connected phones |
 | `cargo run ios "iPhone 17e"` | Opens the app on the device with this name. Also works with `android` |
 | `cargo run build <ios, android or web>` | Lists what is missing before publishing, or builds the files in `target/dist/` |
 | `cargo test` | Runs the app's tests, without a phone |
 
 Run these commands in the folder of the app. The messages and crashes of the app are shown in the same terminal. If the app's Rust code stops on an error (a panic), the app also shows the message, the file and the line. Fix the code and save it to reopen the app. A published app never shows this screen. After an update of natif, stop the command and run it again.
+
+### Live changes
+
+In a simulator, an emulator or a browser, a saved change to the Rust code shows in about one second. The open pages, the scroll position and the values made with `state` stay.
+
+| What | After a change |
+|---|---|
+| **Text, numbers, true or false**, and an `Option` or a `Vec` of them | Kept |
+| **Your own types** | Kept if only the inside of functions changed. Any change to a type, trait, constant or import makes them start again. In a browser, they always start again |
+| **An open panel** | Closed |
+| **Other tabs on iPhone** | Their pages stay, but their scroll position returns to the top |
+
+Values are found again by their order in the page. If you add a `state` above another one of the same type, they can be exchanged until the next restart.
+
+The app restarts, without its values, when something else changes, such as `Cargo.toml`, an image, Swift or Kotlin code, or when the new code stops on an error. The terminal says why. On a real iPhone or Android phone, the app always restarts. A published app contains none of this.
 
 To use a real iPhone, pair it with Xcode and turn on its Developer Mode. Add your Apple account in the settings of Xcode, and set `team` in the app's `Cargo.toml`.
 
@@ -806,6 +821,7 @@ Your server must allow requests from the site's domain (CORS). Browsers add two 
 | `crates/natif` | What apps import |
 | `crates/natif-core`, `crates/natif-macros` | Views, state, data, pages and the commands sent to each system |
 | `crates/natif-ios`, `crates/natif-android`, `crates/natif-web` | Display on each system |
+| `crates/natif-dylib` | The engine as a shared library, only for live changes |
 | `crates/natif-cli` | The `cargo run` commands of an app and the project templates |
 | `examples` | A blank app and a complete one |
 | `scripts/new.sh` | Creates an app |

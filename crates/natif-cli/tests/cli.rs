@@ -397,9 +397,15 @@ fn new_code_is_swapped_and_any_problem_restarts_the_app() {
 
     for (number, code) in [
         (2, "struct Note(u16);\nfn size() -> u8 { 2 }"),
-        (3, "struct Note(u16);\nfn size() -> u8 { enum Inner {} 2 }"),
-        (4, "struct Note(u16);\nconst fn size() -> u8 { 2 }"),
-        (5, "struct Note(u16);\ntrait Read {}\nfn size() -> u8 { 2 }"),
+        (3, "struct Note(u16);\nfn size() -> u8 { enum In {} 2 }"),
+        (
+            4,
+            "struct Note(u16);\nconst fn size() -> u8 { enum In {} 2 }",
+        ),
+        (
+            5,
+            "struct Note(u16);\nconst fn size() -> u8 { enum In {} 3 }",
+        ),
     ] {
         project.write("installed/live/answer", &format!("{number} done\n"));
         project.write("src/lib.rs", code);
