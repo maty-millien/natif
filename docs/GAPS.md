@@ -19,7 +19,7 @@ Most apps need these, or they are part of the engine or the tools. The first one
 
 - [ ] **Push notifications**: The code is written, but real messages through Apple and Google are still to be tested with their accounts. *Notifications and background work. Exists in: `expo-notifications`, Capacitor, Flutter.*
 - [ ] **Run on a real iPhone**: The code is written, but signing, installing and opening on a real iPhone are still to be tested with an Apple account. *Developer tools. Exists in: Expo, Flutter.*
-- [ ] **Stable version**: The rules are proposed in docs/guide/versions.md. The owner still has to approve them and release 1.0. *Moving from another framework. Exists in: Expo, Flutter.*
+- [ ] **Stable version**: A promise about changes and an upgrade guide, once people use natif. *Moving from another framework. Exists in: Expo, Flutter.*
 - [ ] **Published on crates.io**: Everything is ready and rehearsed. The owner still has to add a token and start the release. *Moving from another framework. Exists in: pub.dev, npm.*
 - [ ] **Send to the stores**: The code is written, but sending to App Store Connect and Google Play is still to be tested with real accounts. *Build, publish and follow. Exists in: Expo Submit, fastlane.*
 

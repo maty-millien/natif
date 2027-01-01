@@ -96,13 +96,13 @@ A screen function runs once. After that, only what reads a changed value is upda
 | **Device and users** | [Device](guide/device.md), [notifications](guide/notifications.md), [languages](guide/languages.md), [accessibility](guide/accessibility.md) |
 | **Check** | [Tests](guide/tests.md), [messages for the developer](guide/messages.md) |
 | **Go further** | [Native components and functions](guide/native.md), [extensions](guide/extensions.md), [settings and variants](guide/settings.md) |
-| **Publish** | [Before you publish](guide/publish/prepare.md), [iPhone](guide/publish/ios.md), [Android](guide/publish/android.md), [web](guide/publish/web.md), [versions](guide/versions.md) |
+| **Publish** | [Before you publish](guide/publish/prepare.md), [iPhone](guide/publish/ios.md), [Android](guide/publish/android.md), [web](guide/publish/web.md) |
 
 A new app has an `AGENTS.md`, with the main rules for AI agents.
 
 ## Current limits
 
-- Version 1.0 does not exist yet, so an update can ask for changes in your app. See [Versions](guide/versions.md).
+- Version 1.0 does not exist yet, so an update can ask for changes in your app.
 - What is still missing is listed in [GAPS.md](GAPS.md).
 
 ## Repository
